@@ -63,7 +63,13 @@ FROM python:3.11-slim-bookworm AS base
 # iproute2: this container shares the host network namespace, so "ip link show"
 # is how it sees whether the overlay interface is up. Without it the check
 # cannot run at all, and an absent tool reads the same as a downed interface.
+#
+# upgrade: the python base image trails Debian's security updates by weeks,
+# and every package it ships is part of this image's attack surface whether
+# the API uses it or not. The build already pulls the base fresh; this takes
+# the fixes Debian has published since the base was cut.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
         openssh-client ca-certificates iproute2 \
     && rm -rf /var/lib/apt/lists/*

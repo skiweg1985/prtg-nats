@@ -7,6 +7,10 @@
 
 FROM alpine:3.21
 
+# The Alpine base trails its own security fixes until the next point image;
+# upgrading at build time takes them now.
+RUN apk upgrade --no-cache
+
 # bash because wg-quick is a bash script, iproute2 because it uses "ip" for
 # every address and route it installs.
 RUN apk add --no-cache bash iproute2 wireguard-tools

@@ -10,3 +10,32 @@ vulnerabilities:
       parser for templates and Markdown rendering; web/Caddyfile uses neither.
       Remove once a Caddy release ships x/net 0.62 or newer.
     expired_at: 2027-02-08
+  - id: CVE-2026-116591
+    paths:
+      - usr/bin/caddy
+    statement: >-
+      klauspost/compress in Caddy 2.11.9, in its zstd decoder. web/Caddyfile
+      uses zstd only to compress responses (`encode gzip zstd`) and never
+      decompresses a request body, so no crafted input reaches the decoder.
+      Remove once a Caddy release ships klauspost/compress 1.20.2 or newer.
+    expired_at: 2027-02-14
+  - id: CVE-2026-107494
+    statement: >-
+      OpenSSL QUIC in the Alpine base of the NATS and Caddy images. Both
+      servers are Go programs with their own TLS and QUIC; libssl3 is there
+      for busybox's ssl_client, which speaks neither QUIC nor listens.
+      Remove once both images ship libssl3 3.5.10-r0 or newer.
+    expired_at: 2027-02-14
+  - id: CVE-2026-124709
+    statement: >-
+      OpenSSL QUIC stream handling, same packages and the same reason as
+      CVE-2026-107494: nothing in these images uses OpenSSL's QUIC.
+      Remove once both images ship libssl3 3.5.9-r2 or newer.
+    expired_at: 2027-02-14
+  - id: CVE-2026-140044
+    statement: >-
+      busybox httpd serving an unconfigured document root, in the Alpine base
+      of the NATS and Caddy images. Neither container starts busybox httpd;
+      the NATS health check uses busybox wget as a client only. Remove once
+      both images ship busybox 1.37.0-r32 (Caddy) or r21 (NATS) or newer.
+    expired_at: 2027-02-14
