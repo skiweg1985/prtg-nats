@@ -125,7 +125,13 @@ FIELD_SEPARATOR = "\t"
 # Version 20 replaces an outdated overlay watcher on every request. The
 # refresh that 19 added to helper-update never ran on the update to 19
 # itself, since an update runs the outgoing helper's code.
-CURRENT_HELPER_VERSION = 20
+#
+# Version 21 keeps the overlay tunnel up where wg-quick does not: the watcher
+# starts a missing interface again and looks a hub name up again once the
+# handshakes stop. overlay-remove no longer leaves the NATS rule of a probe in
+# mode "on" behind, and the watcher is no longer replaced by a truncated copy
+# when the disk is full.
+CURRENT_HELPER_VERSION = 21
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
 # current version so a probe that is merely a version or two behind is not

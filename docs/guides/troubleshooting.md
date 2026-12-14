@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting
 role: everyone
-updated: 2026-11-08
+updated: 2026-12-14
 ---
 
 # Troubleshooting
@@ -102,6 +102,17 @@ arrived as "the interface is down".
 `sudo ./prtg-nats update` rebuilds the image and the banner goes. A container
 that still cannot read it now says so in `verify` as "the hub interface cannot
 be read from here" rather than claiming it is down.
+
+### A probe has no overlay interface
+
+The usual cause is a probe that booted while it could not resolve the hub's
+name: wg-quick tries once and gives up. In mode `auto` or `on` the watcher on
+the probe starts the interface again by itself, at most every five minutes,
+and `journalctl -t prtg-nats-overlay` on the probe shows each attempt. If it
+keeps failing, `sudo systemctl status wg-quick@prtgnats0` names the reason -
+most often an endpoint name that does not resolve from that site. A probe
+helper older than version 21 does not restart the interface; update the
+helper, or run `sudo systemctl restart wg-quick@prtgnats0` on the probe.
 
 ### The overlay is up but nothing passes through it
 

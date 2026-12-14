@@ -134,6 +134,26 @@ port, which is a new flow and a new NAT entry; the interface and its routes
 stay up. The probe's journal records each move under the tag
 `prtg-nats-overlay`. A tunnel that never had a handshake is left alone.
 
+### A tunnel that is gone, or a hub that moved
+
+wg-quick looks the hub's name up once, when it brings the interface up, and
+does not try again. A probe that boots while its site has no DNS - often the
+very outage the overlay is there for - ends up without the interface at all.
+In `auto` and `on` the watcher starts a missing interface again by itself, at
+most every five minutes, so a start that keeps failing does not run every
+minute.
+
+A hub reached by name can also move to another address, for example a
+dynamic DNS entry after the platform's line reconnected. Once a tunnel has
+gone more than three minutes without a handshake, the watcher looks the name
+up again along with the new source port, and points the tunnel at the new
+address if the answer changed. This also covers a tunnel that never had a
+handshake. A hub configured by address has nothing to look up.
+
+Both are recorded in the journal under `prtg-nats-overlay`, like the source
+port moves. They need probe helper version 21: the platform offers the
+update, and a sensor rollout brings a probe up to it first.
+
 ## 4. Read what it is doing
 
 **Infrastructure → Overlay** lists every peer with two separate answers: the
@@ -232,6 +252,12 @@ Both go over the probe's ordinary address on purpose: the request takes down
 the tunnel that would otherwise carry it. A probe that does not answer there
 is refused rather than left unreachable. `--force` overrides that when you
 know what you are doing.
+
+Removing a probe from the overlay also removes its routing rule for the NATS
+address, whatever mode it was in. Before helper version 21, a probe in `on`
+kept that rule until its next reboot, and was put on the tunnel right away
+when it joined the overlay again. From version 21 on, the next `overlay mode`
+or `overlay add` for that probe clears such a leftover.
 
 **Retiring a probe takes its peer too.** `./prtg-nats probe unenroll` and
 **Retire** in the interface remove the inventory entry, and the hub is
