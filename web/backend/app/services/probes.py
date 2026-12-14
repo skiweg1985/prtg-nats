@@ -64,6 +64,7 @@ from app.persistence.models.inventory import (
     ProbeRecord,
 )
 from app.persistence.models.jobs import Job, ResourceLock
+from app.services.overlay import record_overlay_state
 from app.services.return_channel import channel_states
 
 logger = get_logger(__name__)
@@ -603,6 +604,7 @@ class ProbeService:
         connection = self.connection_for(inventory)
         info = await self._helper.probe_info(connection)
         observed = parse_probe_info(nats_username, info, now)
+        record_overlay_state(self._runtime, inventory, info.values)
         try:
             sensor_response = await self._helper.sensor_list(connection)
         except ProbeUnreachableError:

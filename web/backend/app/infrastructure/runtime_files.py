@@ -616,6 +616,16 @@ class RuntimeFileStore:
             },
         )
 
+    def write_probe_overlay_state(self, nats_username: str, last_state: str) -> None:
+        """Record what the probe last said its tunnel is doing, and only that.
+
+        Separate from write_probe_overlay because the regular probe-info pass
+        writes it: that pass knows the state and nothing about the peer, and
+        rewriting address, key and mode from a copy read minutes earlier could
+        undo an overlay job that changed them in between.
+        """
+        self._update_probe_values(nats_username, {"OVERLAY_LAST_STATE": last_state})
+
     def write_probe_nats_host(self, nats_username: str, host: str) -> None:
         """Record the address this probe should use instead of NATS_FQDN.
 

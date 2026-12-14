@@ -37,7 +37,7 @@ from app.persistence.models.jobs import Job
 from app.persistence.session import session_scope
 from app.services.events import get_broadcaster
 from app.services.jobs import JobRequest, JobService, ResourceRef
-from app.services.overlay import StaleTunnel, stale_tunnels
+from app.services.overlay import OverlayService, StaleTunnel, stale_tunnels
 from app.services.probes import ProbeService
 from app.services.system import SystemService
 from app.workers.handlers import channel_repair
@@ -125,6 +125,8 @@ class InventorySync:
 
         if stale:
             await self._refresh_many(stale)
+
+        await self._reconcile_overlay_hub()
 
         # Asked before the transaction opens, for the same reason.
         connected = await self._nats.connected_users()
@@ -237,6 +239,22 @@ class InventorySync:
                 )
             )
             logger.info("channel repair queued", extra={"probe": summary.nats_username})
+
+    async def _reconcile_overlay_hub(self) -> None:
+        """Bring the hub in line with settings and image on every pass.
+
+        Not only at API start: an update that rebuilds just the overlay image
+        leaves the API container as it was, and a hub that died needs no
+        restart of anything else to come back.
+        """
+        try:
+            await OverlayService(
+                self._settings, self._helper, self._docker
+            ).reconcile_hub()
+        except Exception as exc:
+            logger.warning(
+                "could not reconcile the overlay hub", extra={"error": str(exc)}
+            )
 
     async def _stale_tunnels(self) -> list[StaleTunnel] | None:
         """Tunnels that stopped handshaking, or None when the hub did not say.

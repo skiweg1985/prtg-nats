@@ -422,6 +422,26 @@ class DockerAdapter:
             running: bool = response.json()["State"]["Running"]
             return running
 
+    async def overlay_hub_image_id(self) -> str | None:
+        """The image the running hub was created from, None without a hub."""
+        async with self._client() as client:
+            response = await client.get(f"/containers/{OVERLAY_CONTAINER}/json")
+            if response.status_code == 404:
+                return None
+            response.raise_for_status()
+            image: str | None = response.json().get("Image")
+            return image
+
+    async def image_id(self, image: str) -> str | None:
+        """The id a local image name points at now, None if it is absent."""
+        async with self._client() as client:
+            response = await client.get(f"/images/{image}/json")
+            if response.status_code == 404:
+                return None
+            response.raise_for_status()
+            image_id: str | None = response.json().get("Id")
+            return image_id
+
     async def overlay_handshakes(self) -> dict[str, int] | None:
         """The hub's last handshake per peer key, as Unix time, 0 for never.
 
