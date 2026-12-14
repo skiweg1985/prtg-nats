@@ -116,7 +116,7 @@ Run the checks for the area changed:
 ./tests/check-static.sh
 ./tests/check-job-messages.py
 npx --yes markdownlint-cli2 "**/*.md"
-cd web/backend && ruff check . && ruff format --check . && mypy app && pytest -q
+cd web/backend && ruff check . && ruff format --check . && mypy app && pytest -q -n auto
 cd web/frontend && npm run lint && npm run typecheck && npm run test && npm run i18n:check
 ```
 

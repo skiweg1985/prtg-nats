@@ -72,23 +72,33 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq binutils shellcheck >/dev/null
 
-      - name: Build and validate every supported probe artifact
+      - name: Check the build scripts
+        run: shellcheck --severity=warning tools/iperf3/*.sh
+
+      # Compiling iPerf3 for every probe architecture took four to five
+      # minutes on each run, and its inputs - the pinned Debian snapshot and
+      # tools/iperf3 - rarely change. The layers go to the Actions cache;
+      # "Images this repository builds" reads the same scope, because the API
+      # image carries this stage too.
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build every supported probe artifact
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: web/backend/Dockerfile
+          target: iperf-artifacts
+          outputs: type=local,dest=${{ runner.temp }}/iperf-artifacts
+          cache-from: type=gha,scope=iperf
+          cache-to: type=gha,scope=iperf,mode=max
+
+      - name: Validate them
         env:
-          DOCKER_BUILDKIT: "1"
+          ARTIFACTS: ${{ runner.temp }}/iperf-artifacts/tools/iperf3/artifacts
         run: |
-          shellcheck --severity=warning tools/iperf3/*.sh
-          artifact_export="$(mktemp -d)"
-          docker build \
-            --file web/backend/Dockerfile \
-            --target iperf-artifacts \
-            --output "type=local,dest=${artifact_export}" \
-            .
-          bash tools/iperf3/check-artifacts.sh \
-            "${artifact_export}/tools/iperf3/artifacts"
-          amd64_output="$(
-            "${artifact_export}/tools/iperf3/artifacts/linux-amd64-glibc/iperf3" \
-              --version 2>&1
-          )"
+          bash tools/iperf3/check-artifacts.sh "${ARTIFACTS}"
+          amd64_output="$("${ARTIFACTS}/linux-amd64-glibc/iperf3" --version 2>&1)"
           source tools/iperf3/versions.env
           grep -Fq "iperf ${IPERF_VERSION}" <<<"${amd64_output}"
           grep -Fiq 'authentication' <<<"${amd64_output}"
@@ -143,8 +153,10 @@ jobs:
       - name: Provide the image the Docker API tests start
         run: docker pull --quiet alpine:3.22
 
+      # Spread over the runner's cores. tests/conftest.py already takes the
+      # deliberately slow key generation and password hashing out of the run.
       - name: Test
-        run: pytest -q
+        run: pytest -q -n auto
 
       # A schema change without a migration is a deployment that fails on the
       # customer's machine rather than here.

@@ -16,6 +16,7 @@ from cryptography import x509
 from app.core.config import Settings
 from app.core.errors import ConflictError
 from app.domain import probe_config
+from app.infrastructure import nats_runtime
 from app.infrastructure.nats_runtime import (
     BCRYPT_PATTERN,
     NatsRuntime,
@@ -217,7 +218,11 @@ def test_management_key_is_openssh_ed25519(settings: Settings) -> None:
 # --- NATS runtime ------------------------------------------------------------
 
 
-def test_password_hash_matches_the_shape_nats_accepts() -> None:
+def test_password_hash_matches_the_shape_nats_accepts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # conftest lowers the cost for speed; this test is about the real one.
+    monkeypatch.setattr(nats_runtime, "BCRYPT_ROUNDS", 11)
     password = generate_password()
     assert re.match(r"^[0-9a-f]{64}$", password)
 
