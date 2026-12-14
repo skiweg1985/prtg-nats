@@ -1,7 +1,7 @@
 ---
 title: Documentation
 role: everyone
-updated: 2026-11-08
+updated: 2026-12-14
 ---
 
 # PRTG-NATS documentation
@@ -42,6 +42,7 @@ automation path.
 | job states, locks, retries, and logs | [Jobs and deployments](web/jobs.md) |
 | translation rules | [Languages and translation](web/i18n.md) |
 | how the user guide under `/docs` is built | [The user guide under /docs](web/guide.md) |
+| how versions are numbered, released and rolled out | [Releases](releases.md) |
 
 Exact CLI flags come from `./prtg-nats help` and subcommand help. The OpenAPI
 contract at `/api/openapi.json` owns the complete API schema; the human pages
