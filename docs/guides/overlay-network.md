@@ -54,6 +54,10 @@ from the new build. The tunnels drop for up to about a minute, until each
 probe's keepalive finds the new hub and handshakes again; a probe in `on`
 loses NATS for that time. The same check starts a hub that died.
 
+Changing the address range - allowed only while no probe holds an address
+from it - replaces the hub straight away. The running hub takes a new port or
+a new peer without a restart, but not a new address of its own.
+
 The same thing from the command line, for automation and recovery:
 
 ```bash
@@ -103,7 +107,10 @@ sudo ./prtg-nats overlay mode mpp-berlin-01 on
 In the interface, **Change mode** sits in the overlay area for a selection of
 probes and in the Overlay row of each probe's own page. Both start the same
 job behind the same confirmation, so a switch to `off` that would cut the
-probe's only working route is refused from either place.
+probe's only working route is refused from either place. While the overlay is
+turned off, `auto` and `on` are refused as well: there is no hub for the
+tunnel to reach, and `on` would take NATS away from the probe. `off` is always
+accepted.
 
 `auto` is the default and the one worth understanding. The probe keeps
 measuring the direct path to NATS every minute, on the interface that path
@@ -159,7 +166,9 @@ update, and a sensor rollout brings a probe up to it first.
 **Infrastructure → Overlay** lists every peer with two separate answers: the
 mode it was given, and the path it is on right now. The path is what the probe
 reported the last time the platform asked it, which happens at least every
-five minutes while it is reachable.
+five minutes while it is reachable. The time beside it is that last answer,
+renewed on every answer even when the path stayed the same - a probe that
+stopped answering keeps its last path, and the time is how you tell.
 
 The row worth noticing is a probe in `auto` that reports `tunnel`. It is
 working - and it means that probe's ordinary route is down and the overlay is
@@ -170,7 +179,10 @@ interface would have told you.
 than three minutes. The hub reports the same thing on its own, without asking
 the probe, and the dashboard shows it as an alert: critical for a probe in
 `on`, which has lost NATS with it, and a warning for one in `auto`, which has
-fallen back to the direct path.
+fallen back to the direct path. A hub that was just started or replaced has
+not heard from any probe yet, so it cannot tell a dead tunnel from one that
+has not dialled in. An alert that was up before stays up until that tunnel
+handshakes again; a probe without an alert gets none for the wait.
 
 ```bash
 sudo ./prtg-nats overlay show mpp-berlin-01
@@ -233,9 +245,10 @@ installation whose certificate predates this is fixed with
 `./prtg-nats renew-certificate`.
 
 The reservation lives as long as the invitation. Revoke it, or let it expire,
-and the key stops working - so a command that was never used does not leave a
-way onto the overlay behind. Reissue it and you get a new key; the old script
-is then worth nothing.
+and the key stops working - within about a minute of the expiry, since every
+inventory pass removes the keys of invitations that ran out. A command that
+was never used does not leave a way onto the overlay behind. Reissue it and
+you get a new key; the old script is then worth nothing.
 
 Everything after that is the same as any other probe: the peer becomes an
 ordinary one the moment the probe reports in, and `overlay show` treats it

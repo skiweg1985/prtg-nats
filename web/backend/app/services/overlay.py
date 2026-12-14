@@ -15,10 +15,12 @@ rights runs on this host.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from app.core.config import Settings
 from app.core.errors import (
     ConflictError,
+    OverlayDisabledError,
     ProbeHelperOutdatedError,
     ProbeUnreachableError,
     RuntimeStateError,
@@ -93,28 +95,43 @@ class StaleTunnel:
     age: int
 
 
-def stale_tunnels(
+@dataclass(frozen=True, slots=True)
+class TunnelReport:
+    """What the hub can say about the tunnels, and what it cannot."""
+
+    stale: tuple[StaleTunnel, ...] = ()
+    # Peers the hub has no handshake for at all. That is every peer for a
+    # while after the hub was started or replaced, so it says nothing about
+    # the tunnel: a dead one stays here for good rather than turning stale,
+    # and an alert raised before the restart is neither confirmed nor
+    # cleared by it.
+    unknown: frozenset[str] = frozenset()
+
+
+def tunnel_report(
     peers: tuple[OverlayPeer, ...], handshakes: dict[str, int], now: int
-) -> list[StaleTunnel]:
+) -> TunnelReport:
     """Peers whose tunnel had a handshake and lost it, as the hub sees them.
 
-    A peer that never had one is left out on purpose. Right after the hub
+    A peer that never had one is not reported stale. Right after the hub
     starts, every peer reads "never" until it has dialled in, which takes a
     keepalive or two; a probe that cannot reach the hub at all already shows
     as unreachable, and a missing handshake on the probe's own report says so
     too. What only the hub can tell is the tunnel that worked and stopped.
     """
-    found = []
+    stale = []
+    unknown = set()
     for peer in peers:
         if peer.pending or peer.mode == "off":
             continue
         last = handshakes.get(peer.public_key, 0)
         if last <= 0:
+            unknown.add(peer.nats_username)
             continue
         age = now - last
         if age > HANDSHAKE_MAX_AGE_SECONDS:
-            found.append(StaleTunnel(peer.nats_username, peer.mode, age))
-    return found
+            stale.append(StaleTunnel(peer.nats_username, peer.mode, age))
+    return TunnelReport(stale=tuple(stale), unknown=frozenset(unknown))
 
 
 class OverlayService:
@@ -172,7 +189,12 @@ class OverlayService:
             )
         self._overlay.write_settings(wanted)
         self.initialise()
-        await self.reconcile_hub()
+        # The hub applies a changed file with "wg syncconf", which takes the
+        # key, the port and the peers but drops Address: a new range would
+        # reach the file and never the interface, leaving the hub on its old
+        # address and route. Only a new container brings the interface up
+        # from the file again.
+        await self.reconcile_hub(force=wanted.subnet != current.subnet)
         return self._overlay.status()
 
     async def disable(self) -> OverlayStatus:
@@ -195,7 +217,7 @@ class OverlayService:
         await self.reconcile_hub()
         return self._overlay.status()
 
-    async def reconcile_hub(self) -> None:
+    async def reconcile_hub(self, *, force: bool = False) -> None:
         """Make the running hub agree with the settings and the image.
 
         Called on every enable and disable, when the API starts and on every
@@ -209,6 +231,9 @@ class OverlayService:
         minute - the peers, keys and addresses live in the runtime, not the
         container, and each probe's keepalive handshakes with the new hub on
         its own once the old session stops answering.
+
+        ``force`` replaces a running hub whatever its image, for a change the
+        running interface cannot take over from the file.
         """
         if self._docker is None or not self._docker.available:
             return
@@ -219,7 +244,7 @@ class OverlayService:
                 await self._docker.remove_overlay_hub()
                 logger.info("overlay hub stopped")
             return
-        replacing = running and await self._hub_image_outdated()
+        replacing = running and (force or await self._hub_image_outdated())
         if running and not replacing:
             return
         if not await self._docker.image_exists(OVERLAY_IMAGE):
@@ -237,9 +262,7 @@ class OverlayService:
         container_id = await self._docker.create_overlay_hub()
         await self._docker.start_container(container_id)
         logger.info(
-            "overlay hub replaced with the current image"
-            if replacing
-            else "overlay hub started",
+            "overlay hub replaced" if replacing else "overlay hub started",
             extra={"container": container_id},
         )
 
@@ -321,6 +344,8 @@ class OverlayService:
         is refused rather than stranded.
         """
         mode = validate_mode(mode)
+        settings = self._overlay.settings()
+        require_enabled_for(mode, settings)
         inventory = self._runtime.read_probe(username)
         if not inventory.on_overlay:
             raise ConflictError(
@@ -328,7 +353,6 @@ class OverlayService:
                 details="this probe is not on the overlay",
             )
         site = self._runtime.site_settings()
-        settings = self._overlay.settings()
         endpoint = settings.endpoint
         if not endpoint or not site.nats_host_ip:
             raise RuntimeStateError(details="the overlay is not fully configured")
@@ -391,6 +415,7 @@ class OverlayService:
                 public_key=inventory.overlay_public_key or "",
                 mode=inventory.overlay_mode,
                 last_state=state.summary,
+                last_state_at=datetime.now(UTC),
             )
         return state
 
@@ -494,6 +519,21 @@ class OverlayService:
         await self._helper.access_source(connection, ",".join(sources))
 
 
+def require_enabled_for(mode: str, settings: OverlaySettings) -> None:
+    """Refuse a mode that needs the hub while the overlay is off.
+
+    "on" sends NATS into a tunnel with nobody at the other end, which takes
+    the probe out of PRTG; "auto" builds that tunnel and waits on it. "off"
+    always passes: taking a probe off the overlay must stay possible exactly
+    when the overlay is not there.
+    """
+    if mode != "off" and not settings.enabled:
+        raise OverlayDisabledError(
+            params={"mode": mode},
+            details="the overlay is not enabled for this installation",
+        )
+
+
 def peer_state(username: str, values: dict[str, str]) -> PeerState:
     """The overlay fields of an overlay-info or probe-info answer."""
     age = values.get("overlay_handshake_age", "none")
@@ -511,18 +551,24 @@ def peer_state(username: str, values: dict[str, str]) -> PeerState:
 
 
 def record_overlay_state(
-    runtime: RuntimeFileStore, inventory: ProbeInventory, values: dict[str, str]
+    runtime: RuntimeFileStore,
+    inventory: ProbeInventory,
+    values: dict[str, str],
+    observed_at: datetime,
 ) -> None:
     """Keep the overlay page's "current path" as fresh as this probe-info.
 
     It used to be written only by an overlay job on that probe, so a probe
     attached before its first handshake read "no handshake" for weeks with a
     tunnel that worked the whole time. probe-info carries the same fields, so
-    every regular look at the probe now renews it. Written only on a change:
-    the inventory file is shared with the shell tooling.
+    every regular look at the probe now renews it.
+
+    Written on every answer, not only on a change: the time beside the state
+    says when the probe last confirmed it, and a state that held for a month
+    would otherwise carry the date it first appeared. Two keys, once per
+    probe and pass - the rest of the file is left as it is.
     """
     if not inventory.on_overlay or "overlay_mode" not in values:
         return
     state = peer_state(inventory.nats_username, values).summary
-    if state != inventory.overlay_last_state:
-        runtime.write_probe_overlay_state(inventory.nats_username, state)
+    runtime.write_probe_overlay_state(inventory.nats_username, state, observed_at)

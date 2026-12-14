@@ -1454,6 +1454,10 @@
       "incomplete.cause": "The stack has not been set up in this directory, or the backend cannot read it.",
       "incomplete.action": "Run the stack setup on the server and check that runtime/ is mounted readable."
     },
+    "overlay": {
+      "disabled": "The overlay is off for this installation.",
+      "disabled.action": "An administrator has to turn the overlay on before a probe can go to \"Auto\" or \"On\". \"Off\" is always possible."
+    },
     "jobs": {
       "unknown_type": "This job type is not known to the platform.",
       "orphaned": "The worker did not report back. The job was ended and its locks were released.",

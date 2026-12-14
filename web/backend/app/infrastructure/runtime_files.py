@@ -105,6 +105,9 @@ class ProbeInventory:
     overlay_public_key: str | None = None
     overlay_mode: str = "off"
     overlay_last_state: str | None = None
+    # When the probe last confirmed that state - renewed by every answer, not
+    # only by a change, so a state from last month cannot pass for today's.
+    overlay_last_state_at: datetime | None = None
     # What this probe should call the NATS server, where that is not
     # NATS_FQDN. A site with no route to this platform also has no name server
     # that knows it, so an outpost enrolled over the tunnel is configured with
@@ -408,6 +411,7 @@ class RuntimeFileStore:
             overlay_public_key=values.get("OVERLAY_PUBLIC_KEY") or None,
             overlay_mode=values.get("OVERLAY_MODE") or "off",
             overlay_last_state=values.get("OVERLAY_LAST_STATE") or None,
+            overlay_last_state_at=_as_datetime(values.get("OVERLAY_LAST_STATE_AT")),
             nats_host_override=values.get("NATS_HOST_OVERRIDE") or None,
             prtg_object_id=values.get("PRTG_OBJECT_ID") or None,
         )
@@ -583,6 +587,7 @@ class RuntimeFileStore:
             "OVERLAY_PUBLIC_KEY",
             "OVERLAY_MODE",
             "OVERLAY_LAST_STATE",
+            "OVERLAY_LAST_STATE_AT",
             "NATS_HOST_OVERRIDE",
             "PRTG_OBJECT_ID",
         )
@@ -599,12 +604,17 @@ class RuntimeFileStore:
         public_key: str,
         mode: str,
         last_state: str = "",
+        last_state_at: datetime | None = None,
     ) -> None:
         """Record the overlay peer, leaving the rest of the inventory alone.
 
         A partial update rather than a full rewrite: the overlay job knows the
         peer and nothing else, and reconstructing the access key just to write
         an address next to it would be a way to lose it.
+
+        No state clears the time with it. A mode change writes the peer before
+        it asks the probe, and a time left standing would vouch for a state
+        that no longer exists.
         """
         self._update_probe_values(
             nats_username,
@@ -613,18 +623,31 @@ class RuntimeFileStore:
                 "OVERLAY_PUBLIC_KEY": public_key,
                 "OVERLAY_MODE": mode,
                 "OVERLAY_LAST_STATE": last_state,
+                "OVERLAY_LAST_STATE_AT": (
+                    _format_datetime(last_state_at or datetime.now(UTC))
+                    if last_state
+                    else ""
+                ),
             },
         )
 
-    def write_probe_overlay_state(self, nats_username: str, last_state: str) -> None:
-        """Record what the probe last said its tunnel is doing, and only that.
+    def write_probe_overlay_state(
+        self, nats_username: str, last_state: str, observed_at: datetime
+    ) -> None:
+        """Record what the probe last said its tunnel is doing, and when.
 
         Separate from write_probe_overlay because the regular probe-info pass
         writes it: that pass knows the state and nothing about the peer, and
         rewriting address, key and mode from a copy read minutes earlier could
         undo an overlay job that changed them in between.
         """
-        self._update_probe_values(nats_username, {"OVERLAY_LAST_STATE": last_state})
+        self._update_probe_values(
+            nats_username,
+            {
+                "OVERLAY_LAST_STATE": last_state,
+                "OVERLAY_LAST_STATE_AT": _format_datetime(observed_at),
+            },
+        )
 
     def write_probe_nats_host(self, nats_username: str, host: str) -> None:
         """Record the address this probe should use instead of NATS_FQDN.
@@ -677,6 +700,7 @@ class RuntimeFileStore:
                 "OVERLAY_PUBLIC_KEY": "",
                 "OVERLAY_MODE": "off",
                 "OVERLAY_LAST_STATE": "",
+                "OVERLAY_LAST_STATE_AT": "",
             },
         )
 
@@ -778,7 +802,7 @@ class RuntimeFileStore:
             f"IPERF_PASSWORD={password}\n"
             f"IPERF_MANAGED={'true' if managed else 'false'}\n"
             f"IPERF_SSH_PORT={ssh_port}\n"
-            f"IPERF_UPDATED={datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n"
+            f"IPERF_UPDATED={_format_datetime(datetime.now(UTC))}\n"
         )
         record.touch(mode=0o600, exist_ok=True)
         record.chmod(0o600)
@@ -1128,10 +1152,19 @@ def _as_int(value: str | None, default: int) -> int:
         return default
 
 
+# The shape "date -u +%Y-%m-%dT%H:%M:%SZ" writes, so the shell tooling and
+# this side read and write the same timestamps.
+_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
 def _as_datetime(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        return datetime.strptime(value, _TIMESTAMP_FORMAT).replace(tzinfo=UTC)
     except ValueError:
         return None
+
+
+def _format_datetime(value: datetime) -> str:
+    return value.astimezone(UTC).strftime(_TIMESTAMP_FORMAT)

@@ -12,6 +12,7 @@ network namespace, which is the same decision ``system.update`` guards.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, status
@@ -30,10 +31,10 @@ from app.api.deps.common import (
 )
 from app.api.schemas.common import ApiModel, JobAccepted
 from app.core.permissions import Permission
-from app.infrastructure.overlay import OverlayRuntime, OverlayStatus
-from app.infrastructure.runtime_files import RuntimeFileStore
+from app.infrastructure.overlay import OverlayPeer, OverlayRuntime, OverlayStatus
+from app.infrastructure.runtime_files import ProbeInventory, RuntimeFileStore
 from app.services.jobs import JobRequest, ResourceRef
-from app.services.overlay import OverlayService
+from app.services.overlay import OverlayService, require_enabled_for
 from app.workers.handlers import overlay as overlay_jobs
 
 router = APIRouter(prefix="/overlay", tags=["infrastructure"])
@@ -49,6 +50,9 @@ class OverlayPeerOut(ApiModel):
     # What the probe last reported it was doing, which is not the same as the
     # mode: "auto" says when the tunnel may be used, this says whether it is.
     last_state: str | None = None
+    # When the probe last confirmed it. A state is only as good as its age,
+    # and a probe that stopped answering keeps the last one it gave.
+    last_state_at: datetime | None = None
 
 
 class OverlayOut(ApiModel):
@@ -109,9 +113,8 @@ async def read_overlay(
 
 
 def _overlay_out(state: OverlayStatus, runtime: RuntimeFileStore) -> OverlayOut:
-    modes = {
-        probe.nats_username: probe.overlay_last_state
-        for probe in runtime.read_all_probes()
+    probes: dict[str, ProbeInventory] = {
+        probe.nats_username: probe for probe in runtime.read_all_probes()
     }
     return OverlayOut(
         enabled=state.enabled,
@@ -123,16 +126,18 @@ def _overlay_out(state: OverlayStatus, runtime: RuntimeFileStore) -> OverlayOut:
         hub_public_key=state.hub_public_key,
         default_mode=state.default_mode,
         interface_up=state.interface_up,
-        peers=[
-            OverlayPeerOut(
-                nats_username=peer.nats_username,
-                address=peer.address,
-                public_key=peer.public_key,
-                mode=peer.mode,
-                last_state=modes.get(peer.nats_username),
-            )
-            for peer in state.peers
-        ],
+        peers=[_peer_out(peer, probes.get(peer.nats_username)) for peer in state.peers],
+    )
+
+
+def _peer_out(peer: OverlayPeer, probe: ProbeInventory | None) -> OverlayPeerOut:
+    return OverlayPeerOut(
+        nats_username=peer.nats_username,
+        address=peer.address,
+        public_key=peer.public_key,
+        mode=peer.mode,
+        last_state=probe.overlay_last_state if probe else None,
+        last_state_at=probe.overlay_last_state_at if probe else None,
     )
 
 
@@ -269,6 +274,7 @@ async def attach_probes(
 )
 async def change_mode(
     payload: OverlayModeIn,
+    settings: SettingsDep,
     probes: ProbeServiceDep,
     jobs: JobServiceDep,
     audit: AuditDep,
@@ -276,7 +282,15 @@ async def change_mode(
         PrincipalDep, Depends(require_permission(Permission.OVERLAY_MANAGE))
     ],
 ) -> JobAccepted:
-    """Change when the selected probes' NATS traffic takes the tunnel."""
+    """Change when the selected probes' NATS traffic takes the tunnel.
+
+    A mode that needs the hub is refused here while the overlay is off,
+    before a job exists: the answer is the same for every probe in the
+    selection, and a job that fails once per probe says it less clearly.
+    The job checks again, for the command line and for an overlay turned
+    off while the job waited in the queue.
+    """
+    require_enabled_for(payload.mode, OverlayRuntime(settings).settings())
     return await _overlay_job(
         payload,
         probes,

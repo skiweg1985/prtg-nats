@@ -544,7 +544,7 @@ def test_a_tunnel_without_a_recent_handshake_is_not_reported_as_the_tunnel() -> 
 
 def test_the_hub_names_the_tunnels_that_had_a_handshake_and_lost_it() -> None:
     from app.infrastructure.overlay import OverlayPeer
-    from app.services.overlay import stale_tunnels
+    from app.services.overlay import tunnel_report
 
     now = 1_800_000_000
     peers = (
@@ -564,12 +564,15 @@ def test_the_hub_names_the_tunnels_that_had_a_handshake_and_lost_it() -> None:
         "key-invited": now - 40_000,
     }
 
-    found = stale_tunnels(peers, handshakes, now)
+    report = tunnel_report(peers, handshakes, now)
 
-    assert [(t.nats_username, t.mode, t.age) for t in found] == [
+    assert [(t.nats_username, t.mode, t.age) for t in report.stale] == [
         ("site-on", "on", 40_000),
         ("site-auto", "auto", 600),
     ]
+    # "Never" is not "stale", but it is not "fine" either: the sync needs the
+    # difference to keep an alert through a hub replacement.
+    assert report.unknown == {"site-never"}
 
 
 def test_the_handshake_table_is_read_line_by_line() -> None:

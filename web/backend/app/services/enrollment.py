@@ -54,6 +54,12 @@ TOKEN_BYTES = 32
 # its own rather than waiting to be found.
 DEFAULT_TTL_MINUTES = 60
 
+# How old a reservation has to be before a prune may take it. Far longer than
+# the request that issues an invitation takes to commit, far shorter than the
+# five minutes an invitation lives at the least - so it never keeps an
+# expired key, and never drops one whose invitation is still being written.
+RESERVATION_SETTLE_SECONDS = 60
+
 PROBE = "probe"
 IPERF = "iperf"
 
@@ -199,7 +205,9 @@ class EnrollmentService:
         if not overlay.pending_peers():
             return ()
         open_ids = {record.id for record in await self.list_open(PROBE)}
-        dropped = overlay.prune_pending_peers(open_ids)
+        dropped = overlay.prune_pending_peers(
+            open_ids, settle_seconds=RESERVATION_SETTLE_SECONDS
+        )
         # Rendering needs the hub key. Without one there is no hub to render
         # for, and the keys are gone either way - which is the part that
         # matters here.

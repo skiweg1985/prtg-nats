@@ -236,6 +236,17 @@ class ProbePackageOperationsPendingError(AppError):
     http_status = status.HTTP_409_CONFLICT
 
 
+class OverlayDisabledError(ConflictError):
+    """A probe was to be moved onto a tunnel that has no hub at the other end.
+
+    Separated from the general conflict because the way out is a different
+    page: nothing about the probe is wrong, the overlay itself is off. "off"
+    is never refused, so a probe can always be taken off it.
+    """
+
+    code = "overlay.disabled"
+
+
 class DockerUnavailableError(AppError):
     """The Docker socket is not mounted, so server lifecycle actions are off."""
 

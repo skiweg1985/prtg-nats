@@ -11,7 +11,9 @@ leaving the queue after a probe was unenrolled.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import aiosqlite
@@ -21,6 +23,7 @@ from app.core.config import Settings
 from app.core.errors import ProbeUnreachableError
 from app.infrastructure.docker import DockerAdapter
 from app.infrastructure.nats import NatsMonitoringClient
+from app.infrastructure.overlay import OverlayRuntime, PendingPeer, generate_keypair
 from app.infrastructure.probe_helper import (
     HelperRequest,
     HelperTransport,
@@ -29,7 +32,8 @@ from app.infrastructure.probe_helper import (
 )
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
-from app.persistence.models.inventory import ProbeObservedState
+from app.persistence.models.inventory import EnrollmentToken, ProbeObservedState
+from app.services import probes as probes_module
 from app.services.probes import ProbeService
 from app.workers.inventory_sync import InventorySync
 from tests.conftest import ScriptedTransport, write_probe_inventory
@@ -319,6 +323,60 @@ async def test_a_tunnel_that_stopped_handshaking_raises_an_alert_from_the_hub(
     assert await _tunnel_alerts(session_factory) == []
 
 
+async def test_a_hub_replacement_does_not_clear_a_dead_tunnel_alert(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir: Path,
+    monkeypatch,  # type: ignore[no-untyped-def]
+) -> None:
+    """A new hub reads "never" for every peer, and a dead tunnel stays there.
+
+    Clearing on that answer lost the alert for good: the tunnel that died
+    before the replacement never handshakes with the new hub, so nothing
+    would ever raise it again.
+    """
+    _put_on_overlay(project_dir, settings, "on")
+    answer: dict[str, dict[str, int]] = {
+        "table": {OVERLAY_KEY: int(time.time()) - 40_000}
+    }
+
+    async def handshakes(self: DockerAdapter) -> dict[str, int] | None:
+        return answer["table"]
+
+    monkeypatch.setattr(DockerAdapter, "overlay_handshakes", handshakes)
+    sync = build_sync(settings, SlowTransport(0.0, fail=True))
+
+    await sync.run_once()
+    assert await _tunnel_alerts(session_factory) == [(PROBE, "critical")]
+
+    answer["table"] = {OVERLAY_KEY: 0}
+    await sync.run_once()
+    assert await _tunnel_alerts(session_factory) == [(PROBE, "critical")]
+
+    answer["table"] = {OVERLAY_KEY: int(time.time()) - 10}
+    await sync.run_once()
+    assert await _tunnel_alerts(session_factory) == []
+
+
+async def test_a_peer_that_never_handshaked_raises_nothing(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir: Path,
+    monkeypatch,  # type: ignore[no-untyped-def]
+) -> None:
+    """Right after the hub starts every peer reads "never"; that is no alarm."""
+    _put_on_overlay(project_dir, settings, "on")
+
+    async def handshakes(self: DockerAdapter) -> dict[str, int] | None:
+        return {OVERLAY_KEY: 0}
+
+    monkeypatch.setattr(DockerAdapter, "overlay_handshakes", handshakes)
+
+    await build_sync(settings, SlowTransport(0.0)).run_once()
+
+    assert await _tunnel_alerts(session_factory) == []
+
+
 async def test_in_auto_a_dead_tunnel_is_a_warning_not_an_outage(
     settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
@@ -335,3 +393,100 @@ async def test_in_auto_a_dead_tunnel_is_a_warning_not_an_outage(
     await build_sync(settings, SlowTransport(0.0)).run_once()
 
     assert await _tunnel_alerts(session_factory) == [(PROBE, "warning")]
+
+
+# --- What a pass must not get wrong on the side ------------------------------
+
+
+async def test_a_probe_that_answered_stays_reachable_when_its_state_cannot_be_noted(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir: Path,
+    monkeypatch,  # type: ignore[no-untyped-def]
+) -> None:
+    """Writing the overlay state is bookkeeping; the probe did answer."""
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(probes_module, "record_overlay_state", broken)
+    write_probe_inventory(project_dir, PROBE)
+
+    async with session_factory() as db:
+        observed = await ProbeService(
+            db,
+            settings,
+            RuntimeFileStore(settings),
+            ProbeHelperClient(ScriptedTransport()),
+            SensorCatalog(settings.sensor_source_dir),
+        ).refresh_observed_state(PROBE)
+
+    assert observed.reachable, observed.error_details
+
+
+async def test_an_expired_invitation_loses_its_overlay_key_on_the_next_pass(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir: Path,
+) -> None:
+    """ADR 0010: the key lives as long as the invitation, not until a restart."""
+    _put_on_overlay(project_dir, settings, "auto")
+    overlay = OverlayRuntime(settings)
+    overlay.ensure_hub_key()
+    async with session_factory() as db:
+        expired = EnrollmentToken(
+            kind="probe",
+            token_hash="0" * 64,
+            payload={"nats_username": "mpp-outpost-01"},
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
+        )
+        db.add(expired)
+        await db.commit()
+        token_id = expired.id
+    private_key, public_key = generate_keypair()
+    overlay.write_pending_peer(
+        PendingPeer(
+            token_id=token_id,
+            nats_username="mpp-outpost-01",
+            address="10.83.1.9",
+            private_key=private_key,
+            public_key=public_key,
+            mode="on",
+        )
+    )
+    # Issued long enough ago to be past the settling window.
+    written = time.time() - 600
+    os.utime(overlay.pending_dir / token_id, (written, written))
+    overlay.write_hub_config()
+    assert public_key in overlay.config_path.read_text(encoding="utf-8")
+
+    await build_sync(settings, SlowTransport(0.0)).run_once()
+
+    assert overlay.pending_peers() == ()
+    assert public_key not in overlay.config_path.read_text(encoding="utf-8")
+
+
+async def test_a_reservation_whose_invitation_is_still_being_written_is_kept(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir: Path,
+) -> None:
+    """The file is there before the issuing request commits its invitation."""
+    _put_on_overlay(project_dir, settings, "auto")
+    overlay = OverlayRuntime(settings)
+    overlay.ensure_hub_key()
+    private_key, public_key = generate_keypair()
+    overlay.write_pending_peer(
+        PendingPeer(
+            token_id="not-committed-yet",
+            nats_username="mpp-outpost-02",
+            address="10.83.1.10",
+            private_key=private_key,
+            public_key=public_key,
+            mode="on",
+        )
+    )
+
+    await build_sync(settings, SlowTransport(0.0)).run_once()
+
+    assert [peer.token_id for peer in overlay.pending_peers()] == ["not-committed-yet"]

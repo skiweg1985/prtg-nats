@@ -35,9 +35,10 @@ from app.infrastructure.sensor_catalog import SensorCatalog
 from app.persistence.models.inventory import Alert, ProbeObservedState, ProbeRecord
 from app.persistence.models.jobs import Job
 from app.persistence.session import session_scope
+from app.services.enrollment import EnrollmentService
 from app.services.events import get_broadcaster
 from app.services.jobs import JobRequest, JobService, ResourceRef
-from app.services.overlay import OverlayService, StaleTunnel, stale_tunnels
+from app.services.overlay import OverlayService, TunnelReport, tunnel_report
 from app.services.probes import ProbeService
 from app.services.system import SystemService
 from app.workers.handlers import channel_repair
@@ -126,11 +127,12 @@ class InventorySync:
         if stale:
             await self._refresh_many(stale)
 
+        await self._prune_overlay_reservations()
         await self._reconcile_overlay_hub()
 
         # Asked before the transaction opens, for the same reason.
         connected = await self._nats.connected_users()
-        tunnels = await self._stale_tunnels()
+        tunnels = await self._tunnel_report()
 
         async with session_scope() as db:
             probes = ProbeService(
@@ -240,6 +242,24 @@ class InventorySync:
             )
             logger.info("channel repair queued", extra={"probe": summary.nats_username})
 
+    async def _prune_overlay_reservations(self) -> None:
+        """Take the key of every invitation that ran out off the hub.
+
+        A reservation is a working way onto the overlay, and an invitation
+        expires at a moment nothing else is watching - at API start and on
+        the next invitation alone, a key could outlive its invitation by
+        weeks (ADR 0010). Cheap when there is nothing reserved, which is
+        almost always: no database query then. The prune re-renders the hub
+        configuration, and the hub picks the change up on its own.
+        """
+        try:
+            async with session_scope() as db:
+                await EnrollmentService(db, self._settings).prune_overlay_reservations()
+        except Exception as exc:
+            logger.warning(
+                "could not prune the overlay reservations", extra={"error": str(exc)}
+            )
+
     async def _reconcile_overlay_hub(self) -> None:
         """Bring the hub in line with settings and image on every pass.
 
@@ -256,15 +276,15 @@ class InventorySync:
                 "could not reconcile the overlay hub", extra={"error": str(exc)}
             )
 
-    async def _stale_tunnels(self) -> list[StaleTunnel] | None:
-        """Tunnels that stopped handshaking, or None when the hub did not say.
+    async def _tunnel_report(self) -> TunnelReport | None:
+        """What the hub says about the tunnels, or None when it did not say.
 
         None keeps the alerts as they are rather than clearing them: a hub
         that cannot be asked for a minute has not fixed anybody's tunnel.
         """
         overlay = OverlayRuntime(self._settings)
         if not overlay.settings().enabled:
-            return []
+            return TunnelReport()
         try:
             handshakes = await self._docker.overlay_handshakes()
         except Exception:
@@ -273,14 +293,14 @@ class InventorySync:
         if handshakes is None:
             return None
         now = int(datetime.now(UTC).timestamp())
-        return stale_tunnels(overlay.peers(), handshakes, now)
+        return tunnel_report(overlay.peers(), handshakes, now)
 
     async def _update_alerts(  # type: ignore[no-untyped-def]
         self,
         db,
         summaries,
         system: SystemService,
-        tunnels: list[StaleTunnel] | None = None,
+        tunnels: TunnelReport | None = None,
     ) -> None:
         """Raise what is wrong, clear what is not.
 
@@ -336,7 +356,7 @@ class InventorySync:
                 "params": {"days_remaining": str(certificate.days_remaining or 0)},
             }
 
-        for tunnel in tunnels or []:
+        for tunnel in tunnels.stale if tunnels else ():
             wanted[("overlay.tunnel_stale", tunnel.nats_username)] = {
                 # In "on" the tunnel is the only way to NATS, so the probe is
                 # gone from PRTG; in "auto" it has fallen back and still works.
@@ -380,7 +400,12 @@ class InventorySync:
             if key in wanted:
                 continue
             # Without an answer from the hub its alerts are neither confirmed
-            # nor refuted; they stay until it answers again.
-            if tunnels is None and key[0] == "overlay.tunnel_stale":
+            # nor refuted; they stay until it answers again. The same holds
+            # for a peer the hub has no handshake for: after a hub replacement
+            # that is every peer, and a tunnel that died before it never
+            # handshakes again - clearing here would lose that alert for good.
+            if key[0] == "overlay.tunnel_stale" and (
+                tunnels is None or key[1] in tunnels.unknown
+            ):
                 continue
             await db.delete(alert)

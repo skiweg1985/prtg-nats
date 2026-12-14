@@ -1,7 +1,7 @@
 ---
 title: Command reference
 role: operator
-updated: 2026-11-08
+updated: 2026-12-14
 ---
 
 # Command reference
@@ -155,6 +155,7 @@ overrides that for an operator who means it.
 `disable` stops the hub and leaves every peer as it is - re-enabling does not
 mean visiting each probe again. Probes left in mode `on` reach NATS only
 through a tunnel that is no longer there, so put them back to `auto` first.
+While the overlay is off, `mode` accepts only `off`.
 
 Both need the `overlay.enable` permission, which only the administrator role
 carries: they create and remove a container with network-admin rights in this
