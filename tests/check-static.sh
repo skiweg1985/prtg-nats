@@ -1486,6 +1486,22 @@ sensor_commit_retry_lock_order() {
 check "a tombstoned commit locks before inspecting its transaction" \
   "$(sensor_commit_retry_lock_order)" "lock-first"
 
+# The overlay functions of the shipped helper, for the scenarios below. The
+# watcher is a heredoc inside render_overlay_watch, so that one is cut at the
+# heredoc's end rather than at the first closing brace.
+overlay_helper_functions() {
+  awk '/^render_overlay_watch\(\)/ { on = 1 }
+    on { print }
+    on && /^WATCHEOF$/ { tail = 1 }
+    tail && /^}$/ { exit }' libexec/prtg-nats-probe-helper
+  local name=""
+  for name in replace_file overlay_watch_valid write_overlay_watch \
+    keep_overlay_watch_current remove_overlay_rules stop_overlay_watch \
+    remove_overlay; do
+    sed -n "/^${name}()/,/^}/p" libexec/prtg-nats-probe-helper
+  done
+}
+
 # helper-update runs the outgoing helper's code, so a new watcher reaches a
 # probe only if the new helper installs it itself. These run the shipped
 # functions against a sandbox: an old watcher is replaced, a current one is
@@ -1497,13 +1513,7 @@ overlay_watch_self_heal_scenario() {
     OVERLAY_CONFIG_ENV="${sandbox}/overlay.env"
     OVERLAY_WATCH_PATH="${sandbox}/watch"
     # shellcheck disable=SC1090  # process substitution selects shipped code
-    source <(awk '/^write_overlay_watch\(\)/ { on = 1 }
-      on { print }
-      on && /^WATCHEOF$/ { tail = 1 }
-      tail && /^}$/ { exit }' libexec/prtg-nats-probe-helper)
-    # shellcheck disable=SC1090
-    source <(sed -n '/^keep_overlay_watch_current()/,/^}/p' \
-      libexec/prtg-nats-probe-helper)
+    source <(overlay_helper_functions)
 
     keep_overlay_watch_current
     [[ -e "${OVERLAY_WATCH_PATH}" ]] && printf 'absent-written ' ||
@@ -1531,6 +1541,235 @@ check "the watcher is kept current before every request" \
   "$(grep -c '^keep_overlay_watch_current || true$' \
     libexec/prtg-nats-probe-helper)" "1"
 
+# keep_overlay_watch_current runs after `||`, where errexit is off. A write
+# that fails half way - a full disk - or a result that is not valid shell has
+# to leave the old watcher in place, and no temporary file behind.
+overlay_watch_failed_write_scenario() {
+  local sandbox=""
+  sandbox="$(mktemp -d)"
+  (
+    OVERLAY_CONFIG_ENV="${sandbox}/overlay.env"
+    OVERLAY_WATCH_PATH="${sandbox}/watch"
+    # shellcheck disable=SC1090
+    source <(overlay_helper_functions)
+    : > "${OVERLAY_CONFIG_ENV}"
+    printf '#!/usr/bin/env bash\n# the old watcher\n' > "${OVERLAY_WATCH_PATH}"
+
+    render_overlay_watch() {
+      printf '#!/usr/bin/env bash\nset -Eeuo pipefail\n'
+      return 1
+    }
+    keep_overlay_watch_current &&
+      printf 'failed-accepted ' || printf 'failed-refused '
+    grep -q 'the old watcher' "${OVERLAY_WATCH_PATH}" &&
+      printf 'old-kept ' || printf 'old-replaced '
+
+    render_overlay_watch() {
+      printf '#!/usr/bin/env bash\nif true; then\n'
+    }
+    keep_overlay_watch_current &&
+      printf 'invalid-accepted ' || printf 'invalid-refused '
+    grep -q 'the old watcher' "${OVERLAY_WATCH_PATH}" &&
+      printf 'old-kept ' || printf 'old-replaced '
+    printf 'leftovers=%s' "$(find "${sandbox}" -name 'watch.*' | wc -l)"
+  )
+  rm -rf -- "${sandbox}"
+}
+
+check "a failed watcher write keeps the old watcher" \
+  "$(overlay_watch_failed_write_scenario)" \
+  "failed-refused old-kept invalid-refused old-kept leftovers=0"
+
+# The watcher in mode "on" adds the NATS rule rather than removing it. The
+# removal used to run it after wg-quick's PostDown, which put the rule back
+# for good. Here the watcher is a stand-in that does just that, so running it
+# again during the removal leaves a rule behind.
+overlay_remove_rule_scenario() {
+  local sandbox=""
+  sandbox="$(mktemp -d)"
+  # shellcheck disable=SC2034  # read by the sourced helper functions
+  (
+    rules="${sandbox}/rules"
+    OVERLAY_INTERFACE=prtgnats0
+    OVERLAY_UNIT=prtg-nats-overlay
+    OVERLAY_RULE_PRIORITY=100
+    OVERLAY_ROUTING_TABLE_ID=51820
+    OVERLAY_CONFIG="${sandbox}/prtgnats0.conf"
+    OVERLAY_CONFIG_ENV="${sandbox}/overlay.env"
+    OVERLAY_PRIVATE_KEY="${sandbox}/overlay.key"
+    OVERLAY_WATCH_PATH="${sandbox}/watch"
+    OVERLAY_RT_TABLES="${sandbox}/rt_tables"
+    STATE_DIR="${sandbox}"
+    SENSOR_UNIT_DIR="${sandbox}"
+    # shellcheck disable=SC1090
+    source <(overlay_helper_functions)
+    systemctl() { :; }
+    ip() {
+      [[ "$1 $2" == "rule del" ]] || return 1
+      grep -qx -- "$4 $6" "${rules}" || return 2
+      awk -v rule="$4 $6" '!gone && $0 == rule { gone = 1; next } { print }' \
+        "${rules}" > "${rules}.next"
+      mv -f -- "${rules}.next" "${rules}"
+    }
+    printf 'MODE=on\nNATS_HOST_IP=192.0.2.10\n' > "${OVERLAY_CONFIG_ENV}"
+    : > "${OVERLAY_CONFIG}"
+    printf '#!/bin/sh\nprintf "100 51820\\n" >> "%s"\n' "${rules}" \
+      > "${OVERLAY_WATCH_PATH}"
+    chmod 0755 "${OVERLAY_WATCH_PATH}"
+    # The current rule and one for an earlier NATS address.
+    printf '100 51820\n100 51820\n' > "${rules}"
+
+    remove_overlay
+    remove_overlay
+    printf 'rules=%s files=%s' "$(wc -l < "${rules}")" \
+      "$(find "${sandbox}" -mindepth 1 ! -name rules | wc -l)"
+  )
+  rm -rf -- "${sandbox}"
+}
+
+check "removing the overlay in mode on leaves no rule, and can be repeated" \
+  "$(overlay_remove_rule_scenario)" \
+  "OK overlay-removed
+OK overlay-removed
+rules=0 files=0"
+
+# The rendered watcher against stand-ins for ip, wg, systemctl and getent.
+# Its paths are fixed to /etc and /var, so they are pointed into the sandbox.
+# Every stand-in records how it was called; the scenarios count the calls.
+overlay_watcher_sandbox() {
+  local sandbox="$1"
+  local tool=""
+
+  mkdir -p "${sandbox}/bin"
+  # shellcheck disable=SC1090
+  source <(overlay_helper_functions)
+  render_overlay_watch |
+    sed -e "s|^CONFIG=.*|CONFIG=\"${sandbox}/overlay.env\"|" \
+      -e "s|^STATE=.*|STATE=\"${sandbox}/overlay-state\"|" \
+      -e "s|^WG_CONFIG=.*|WG_CONFIG=\"${sandbox}/wg.conf\"|" \
+      > "${sandbox}/watch"
+  chmod 0755 "${sandbox}/watch"
+  for tool in ip wg systemctl getent logger; do
+    cat > "${sandbox}/bin/${tool}" <<STUBEOF
+#!/usr/bin/env bash
+sandbox="${sandbox}"
+printf '%s %s\n' "${tool}" "\$*" >> "\${sandbox}/calls"
+STUBEOF
+  done
+  cat >> "${sandbox}/bin/ip" <<'STUBEOF'
+case "$1 $2" in
+  "link show") [[ -e "${sandbox}/link-up" ]] ;;
+  "rule show") [[ ! -e "${sandbox}/rule" ]] ||
+    printf '100:\tfrom all to 192.0.2.10 lookup prtgnats\n' ;;
+  "rule add") touch "${sandbox}/rule" ;;
+  "rule del") rm -f -- "${sandbox}/rule" ;;
+esac
+STUBEOF
+  cat >> "${sandbox}/bin/wg" <<'STUBEOF'
+case "$*" in
+  *latest-handshakes)
+    printf 'HUBKEY\t%s\n' "$(($(date +%s) - $(cat "${sandbox}/handshake-age")))" ;;
+  *endpoints) printf 'HUBKEY\t192.0.2.20:51820\n' ;;
+  *listen-port) printf '40000\n' ;;
+esac
+STUBEOF
+  cat >> "${sandbox}/bin/systemctl" <<'STUBEOF'
+[[ ! -e "${sandbox}/start-works" ]] || touch "${sandbox}/link-up"
+[[ -e "${sandbox}/start-works" ]]
+STUBEOF
+  cat >> "${sandbox}/bin/getent" <<'STUBEOF'
+printf '192.0.2.30      STREAM hub.example.test\n'
+printf '192.0.2.30      DGRAM\n'
+STUBEOF
+  chmod 0755 "${sandbox}"/bin/*
+  printf 'MODE=on\nNATS_HOST_IP=192.0.2.10\nNATS_PORT=23561\n' \
+    > "${sandbox}/overlay.env"
+  printf '[Peer]\nPublicKey = HUBKEY\nEndpoint = hub.example.test:51820\n' \
+    > "${sandbox}/wg.conf"
+  printf '0\n' > "${sandbox}/handshake-age"
+}
+
+overlay_watcher_calls() {
+  local sandbox="$1"
+  local pattern="$2"
+
+  grep -c -- "${pattern}" "${sandbox}/calls" 2>/dev/null || true
+}
+
+# wg-quick resolves the hub's name only when it starts, and nothing restarts
+# it. A probe that booted without DNS has no interface; the watcher starts it
+# again, but not every minute while that keeps failing, never in mode "off",
+# and hands over to the run PostUp starts once it works.
+overlay_watcher_restart_scenario() {
+  local sandbox=""
+  sandbox="$(mktemp -d)"
+  (
+    overlay_watcher_sandbox "${sandbox}"
+    PATH="${sandbox}/bin:${PATH}"
+
+    "${sandbox}/watch"
+    "${sandbox}/watch"
+    printf 'failing=%s ' "$(overlay_watcher_calls "${sandbox}" 'restart')"
+
+    sed -i 's/^RESTART_ATTEMPT=.*/RESTART_ATTEMPT=1/' "${sandbox}/overlay-state"
+    touch "${sandbox}/start-works"
+    : > "${sandbox}/calls"
+    "${sandbox}/watch"
+    printf 'later=%s handed-over=%s ' \
+      "$(overlay_watcher_calls "${sandbox}" 'restart')" \
+      "$(overlay_watcher_calls "${sandbox}" 'ip rule add')"
+
+    rm -f -- "${sandbox}/link-up"
+    sed -i 's/^RESTART_ATTEMPT=.*/RESTART_ATTEMPT=1/' "${sandbox}/overlay-state"
+    sed -i 's/^MODE=.*/MODE=off/' "${sandbox}/overlay.env"
+    : > "${sandbox}/calls"
+    "${sandbox}/watch"
+    printf 'off=%s' "$(overlay_watcher_calls "${sandbox}" 'restart')"
+  )
+  rm -rf -- "${sandbox}"
+}
+
+check "the watcher brings a missing interface back, at most every few minutes" \
+  "$(overlay_watcher_restart_scenario)" \
+  "failing=1 later=1 handed-over=0 off=0"
+
+# A hub reached by name gets its endpoint looked up again once the handshakes
+# stop, alongside the new source port. An address has nothing to look up, and
+# a live tunnel is left alone.
+overlay_watcher_reresolve_scenario() {
+  local sandbox=""
+  sandbox="$(mktemp -d)"
+  (
+    overlay_watcher_sandbox "${sandbox}"
+    PATH="${sandbox}/bin:${PATH}"
+    touch "${sandbox}/link-up"
+
+    "${sandbox}/watch"
+    printf 'fresh=%s ' "$(overlay_watcher_calls "${sandbox}" '^wg set')"
+
+    printf '600\n' > "${sandbox}/handshake-age"
+    : > "${sandbox}/calls"
+    "${sandbox}/watch"
+    printf 'name=%s,%s ' \
+      "$(overlay_watcher_calls "${sandbox}" \
+        'wg set prtgnats0 peer HUBKEY endpoint 192.0.2.30:51820')" \
+      "$(overlay_watcher_calls "${sandbox}" 'wg set prtgnats0 listen-port 0')"
+
+    printf '[Peer]\nPublicKey = HUBKEY\nEndpoint = 192.0.2.20:51820\n' \
+      > "${sandbox}/wg.conf"
+    : > "${sandbox}/calls"
+    "${sandbox}/watch"
+    printf 'address=%s,%s' \
+      "$(overlay_watcher_calls "${sandbox}" 'endpoint')" \
+      "$(overlay_watcher_calls "${sandbox}" 'wg set prtgnats0 listen-port 0')"
+  )
+  rm -rf -- "${sandbox}"
+}
+
+check "the watcher looks a hub name up again once the handshakes stop" \
+  "$(overlay_watcher_reresolve_scenario)" \
+  "fresh=0 name=1,1 address=0,1"
+
 # prtgmpprobe 4.x no longer speaks NATS. The pin keeps a probe on 3.x, and
 # the upgrade refuses a 4.x candidate even where the pin was deleted.
 mpp_pin_scenario() {
@@ -1547,6 +1786,7 @@ mpp_pin_scenario() {
     dpkg-query() { return 1; }
     # shellcheck disable=SC1090  # process substitution selects shipped code
     source <(sed -n '/^keep_mpp_pin()/,/^}/p
+      /^replace_file()/,/^}/p
       /^package_major()/,/^}/p' libexec/prtg-nats-probe-helper)
 
     mkdir -p "${sandbox}/preferences.d"
