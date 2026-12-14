@@ -17,20 +17,71 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from argon2 import PasswordHasher
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import NameOID
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import security
 from app.core.config import Settings, get_settings
+from app.infrastructure import nats_runtime
 from app.infrastructure.probe_helper import HelperRequest, HelperTarget
 from app.infrastructure.probe_helper.protocol import CURRENT_HELPER_VERSION
 from app.persistence import session as session_module
 from app.persistence.models import Base
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+# Every test that sets up a runtime creates a 4096-bit CA and a 3072-bit server
+# key, and every request that signs something parses one again with the full
+# RSA consistency check. That was most of the suite's run time and says
+# nothing about the code under test, so both come from a small per-size pool
+# here. A pool rather than one key, so a rotation still sees a different key.
+_RSA_POOL_SIZE = 3
+_rsa_pool: dict[int, list[rsa.RSAPrivateKey]] = {}
+_rsa_next: dict[int, int] = {}
+_parsed_keys: dict[tuple[bytes, bytes | None], Any] = {}
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _cheap_cryptography() -> Iterator[None]:
+    generate = rsa.generate_private_key
+    load = serialization.load_pem_private_key
+
+    def pooled(public_exponent: int, key_size: int, *args: Any, **kwargs: Any) -> Any:
+        pool = _rsa_pool.setdefault(key_size, [])
+        index = _rsa_next.get(key_size, 0) % _RSA_POOL_SIZE
+        _rsa_next[key_size] = index + 1
+        if index == len(pool):
+            pool.append(generate(public_exponent, key_size, *args, **kwargs))
+        return pool[index]
+
+    def parsed(data: bytes, password: bytes | None = None, **kwargs: Any) -> Any:
+        if kwargs:
+            return load(data, password, **kwargs)
+        key = _parsed_keys.get((bytes(data), password))
+        if key is None:
+            # Only a key that parsed is kept; a broken one fails every time.
+            key = load(data, password)
+            _parsed_keys[(bytes(data), password)] = key
+        return key
+
+    patch = pytest.MonkeyPatch()
+    patch.setattr(rsa, "generate_private_key", pooled)
+    # The same reasoning for the password hashes: sign-in and every NATS
+    # account hash at production cost, which is deliberately slow. The test
+    # that checks the bcrypt cost NATS expects puts the real one back.
+    patch.setattr(
+        security, "_hasher", PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+    )
+    patch.setattr(nats_runtime, "BCRYPT_ROUNDS", 4)
+    patch.setattr(serialization, "load_pem_private_key", parsed)
+    yield
+    patch.undo()
 
 
 @pytest.fixture

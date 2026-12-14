@@ -101,7 +101,7 @@ docker build -f web/updater/Dockerfile -t prtg-nats-updater:current .
 The management API:
 
 ```bash
-cd web/backend && ruff check . && ruff format --check . && mypy app && pytest -q
+cd web/backend && ruff check . && ruff format --check . && mypy app && pytest -q -n auto
 ```
 
 The interface:
