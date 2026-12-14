@@ -69,6 +69,13 @@ the direction `npm run i18n:check` does not cover:
 ./tests/check-job-messages.py
 ```
 
+That every file naming the version names the same one - see
+[docs/releases.md](docs/releases.md):
+
+```bash
+./tests/check-version.py
+```
+
 What `compose.yaml` exposes to which service - needs Docker Compose, writes a
 throwaway `.env`, so run it in a checkout without one:
 
@@ -150,6 +157,14 @@ command in [docs/reference/cli.md](docs/reference/cli.md), a new endpoint in
 
 **Comments.** Explain why something is the way it is, not what the line does.
 The existing comments in `ci.yaml` and `prtg-nats` set the tone.
+
+## Releases
+
+Before choosing a branch for a release, opening a release pull request,
+setting a version, tagging or rolling out, read
+[docs/releases.md](docs/releases.md) - it decides over any general release
+habit. Feature and fix pull requests keep targeting `dev` and leave the
+version files and `CHANGELOG.md` alone.
 
 ## Agent skills
 

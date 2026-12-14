@@ -52,6 +52,9 @@ jobs:
       - name: Check the job log messages against the translations
         run: ./tests/check-job-messages.py
 
+      - name: Check that every version file names the same version
+        run: ./tests/check-version.py
+
       - name: Check Markdown
         run: npx --yes markdownlint-cli2@0.24.0 "**/*.md"
 

@@ -1,0 +1,152 @@
+---
+title: Releases
+role: maintainer
+updated: 2026-12-14
+---
+
+# Releases
+
+`main` holds the released state: a merge into `main` means this state is
+released. `dev` collects the daily work, and every feature and fix pull
+request targets it, as before. Which version runs on an installation is
+decided by the branch it follows, see [Rolling out](#rolling-out).
+
+While the project is a pilot, versions stay at `0.x`. The repository owner
+decides on `1.0.0` when the platform is accepted for regular operation.
+
+## Version numbers
+
+The version is written in these places, and all of them carry the same
+number:
+
+- `web/backend/pyproject.toml` - `version`
+- `web/frontend/package.json` - `version`
+- `web/frontend/package-lock.json` - `version` at the top and under
+  `packages[""]`
+- `CHANGELOG.md` - the first `##` heading
+
+`./tests/check-version.py` compares them and runs in CI with the static
+checks. `grep -rn '<old version>'` finds a place the list forgot.
+
+The interface does not read these files. The build stamps
+`git describe --tags` into the image, and the *Updates* page shows it:
+`v0.2.0` for a build exactly on the tag, `v0.2.0-3-gabc1234` three commits
+past it. The tag is what makes a version visible on an installation.
+
+What a change means for the people using it decides the step. Fixes and
+small compatible improvements of an existing workflow are a patch (`0.2.0`
+to `0.2.1`). A new compatible workflow - a new sensor, a new page, a new
+command - is a minor release (`0.2.0` to `0.3.0`). With several changes, the
+highest step counts. An incompatible change is explained in the changelog;
+in the pilot it raises at least the second number, from `1.0.0` on the first.
+
+## Test versions
+
+A state of `dev` that goes onto a real installation for testing before the
+release is a test version: `<next version>-dev.<N>`, for example
+`0.2.0-dev.1`, counting up with every state that goes out.
+
+1. Fetch first and count from the remote, never from an earlier checkout -
+   several people and agents work on `dev` at the same time:
+
+   ```bash
+   git fetch origin --tags
+   git tag -l 'v0.2.0-dev.*' --sort=-v:refname | head -1
+   git show origin/dev:web/backend/pyproject.toml | grep '^version'
+   ```
+
+   `<N>` is the higher of the two numbers plus one.
+2. A pull request into `dev` sets the number in every version file and adds
+   a section at the top of `CHANGELOG.md` with what came in since the
+   previous test version. The version change is a commit of its own. A
+   conflict in a version file or the changelog means somebody else took the
+   number: rebase onto `origin/dev`, count again, take the next one.
+3. After the merge, the merge commit gets an annotated tag
+   `v0.2.0-dev.<N>` and a GitHub release marked as a pre-release, see
+   [Tag and release](#tag-and-release).
+
+When a change raises the step while test versions are collected - a new
+workflow after `0.2.1-dev.2`, say - the next test version is `0.3.0-dev.1`.
+The old number gets no release; its tags stay.
+
+## Releasing
+
+1. Whoever looks after the release opens a pull request from `dev` into
+   `main`. It sets the number without a suffix in every version file and
+   merges the changelog sections of all test versions since the last release
+   into one section `<version> - <kind> (<date>)`, including those with a
+   number that was skipped.
+2. The pull request names the person responsible for the release, what was
+   tested and on which installation, and what was not tested. A database
+   migration in the range needs its way back stated, see
+   [When an update does not come back](guides/operations.md#when-an-update-does-not-come-back).
+3. The responsible person reviews scope and test results, approves and
+   merges with a merge commit - not squash, not rebase, so that `main` and
+   `dev` keep one history. The ruleset blocks direct and force pushes to
+   `main` and `dev`; the approval itself happens in the pull request.
+   Releasing is that person's decision, not an agent's.
+4. The merge commit on `main` gets the annotated tag `v<version>` and a
+   GitHub release, see [Tag and release](#tag-and-release).
+5. A pull request from `main` into `dev` brings the merge commit back. It
+   changes no file; without it `git describe` on `dev` never sees the release
+   tag, and the next release pull request starts from a diverged history.
+
+A single urgent fix can branch from `main` and go straight into `main` as a
+patch release. It is brought back into `dev` the same way.
+
+## Tag and release
+
+The tag goes on the exact merge commit, even when the branch has moved on
+since, and it is pushed before the release is created. A published tag is
+never moved or rewritten; a correction is a new version.
+
+```bash
+git fetch origin
+M=$(git rev-parse origin/main)                       # or the dev merge commit
+git log --oneline -1 "$M"                            # must be the merge
+git show "${M}:web/backend/pyproject.toml" | grep '^version'
+git ls-remote --tags origin "v0.2.0"                 # must be empty
+git tag -a "v0.2.0" "$M" -m "prtg-nats 0.2.0 - minor release" &&
+  git push origin "refs/tags/v0.2.0" &&
+  gh release create v0.2.0 --verify-tag --prerelease \
+    --title "prtg-nats 0.2.0" --notes-file notes.md
+```
+
+Write `"${M}:path"` with braces: in zsh `$M:w` is a modifier, not a path.
+The notes are the changelog section of the version, plus migration steps,
+known limits and the way back where they apply. A test version's notes say
+it lies on `dev`. Pilot releases and test versions are pre-releases.
+
+## Rolling out
+
+An installation follows the branch its checkout is on, or the one set in
+`PRTG_NATS_WEB_UPDATE_BRANCH` (see the
+[configuration reference](reference/configuration.md)). The *Updates* page
+always moves to the head of that branch, not to a tag:
+
+- An installation that follows `main` gets exactly the latest release with
+  every update.
+- An installation that follows `dev` is a test installation. It gets the test
+  versions and everything merged between them.
+
+To roll out, open *Updates* in the interface and start the update - the same
+steps as under
+[Updating the repository](guides/operations.md#updating-the-repository).
+Before and after, compare what the page reports: the version shown must be
+the tag, and the running image, the checkout and the branch must name the
+same commit. Then check the API log for errors and a probe for a current
+reading.
+
+A rollback is the rollout of the previous tag from the command line, after
+restoring the runtime archive the update took if the newer version migrated
+the database:
+
+```bash
+cd /opt/prtg-nats
+sudo git checkout --detach v0.1.0
+sudo ./prtg-nats update
+```
+
+The release tag is not moved for it. Afterwards `git switch main` puts the
+checkout back on the branch, so the next update from the interface works
+again.
