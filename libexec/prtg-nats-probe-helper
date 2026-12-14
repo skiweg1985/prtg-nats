@@ -4681,27 +4681,36 @@ rule_selectors() {
   printf 'to %s ipproto tcp dport %s\n' "${CORE_HOST_IP}" "${CORE_PORT}"
 }
 
+# Read whole before it is searched. "ip rule show | grep -q" under pipefail
+# fails whenever grep finds its line and exits before ip has written the
+# rest: ip dies of SIGPIPE and the pipeline reports the rule as missing. On a
+# probe with the three rules of a 4.x setup that was every third call, and
+# the watcher reported the direct path while the tunnel carried the traffic.
 rule_with() {
-  ip rule show 2>/dev/null |
-    grep -qF -- "${PRIORITY}:"$'\t'"from all $1 lookup ${TABLE}"
+  local rules="$1" selector="$2"
+
+  grep -qF -- "${PRIORITY}:"$'\t'"from all ${selector} lookup ${TABLE}" \
+    <<< "${rules}"
 }
 
 # All of them, not just one: a probe whose NATS rule survived while the core
 # rules did not would report the tunnel while its probe traffic went direct.
 rule_present() {
-  local selector=""
+  local rules="" selector=""
 
+  rules="$(ip rule show 2>/dev/null)" || return 1
   while IFS= read -r selector; do
-    rule_with "${selector}" || return 1
+    rule_with "${rules}" "${selector}" || return 1
   done < <(rule_selectors)
 }
 
 add_rule() {
-  local selector=""
+  local rules="" selector=""
   local -a words=()
 
+  rules="$(ip rule show 2>/dev/null)" || rules=""
   while IFS= read -r selector; do
-    rule_with "${selector}" && continue
+    rule_with "${rules}" "${selector}" && continue
     read -r -a words <<< "${selector}"
     ip rule add "${words[@]}" lookup "${TABLE}" \
       priority "${PRIORITY}" 2>/dev/null || true
