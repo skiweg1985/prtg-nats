@@ -30,6 +30,7 @@ from app.core.logging import get_logger
 from app.infrastructure import known_hosts
 from app.infrastructure.docker import OVERLAY_IMAGE, DockerAdapter
 from app.infrastructure.overlay import (
+    CORE_ADAPTER_PORT,
     OverlayPeer,
     OverlayRuntime,
     OverlaySettings,
@@ -317,6 +318,8 @@ class OverlayService:
             subnet=settings.subnet,
             nats_host_ip=site.nats_host_ip,
             nats_port=site.nats_port,
+            core_host_ip=self._overlay.core_host_ip(),
+            core_port=CORE_ADAPTER_PORT,
         )
         public_key = validate_public_key(response.required("overlay_public_key"))
 
@@ -336,7 +339,7 @@ class OverlayService:
     async def set_mode(
         self, username: str, mode: str, *, force: bool = False
     ) -> PeerState:
-        """Change when this probe's NATS traffic takes the tunnel.
+        """Change when this probe's NATS or core traffic takes the tunnel.
 
         Switching to ``off`` deliberately goes over the ordinary address: the
         request takes the tunnel down, and sending it through that same tunnel
@@ -370,6 +373,8 @@ class OverlayService:
             subnet=settings.subnet,
             nats_host_ip=site.nats_host_ip,
             nats_port=site.nats_port,
+            core_host_ip=self._overlay.core_host_ip(),
+            core_port=CORE_ADAPTER_PORT,
         )
         self._runtime.write_probe_overlay(
             username,

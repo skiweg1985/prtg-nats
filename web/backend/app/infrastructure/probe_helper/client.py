@@ -474,6 +474,8 @@ class ProbeHelperClient:
         subnet: str,
         nats_host_ip: str,
         nats_port: int,
+        core_host_ip: str | None = None,
+        core_port: int | None = None,
         keepalive: int = 25,
     ) -> HelperResponse:
         """Write the tunnel configuration and put the probe in that mode.
@@ -481,19 +483,25 @@ class ProbeHelperClient:
         The probe answers with the public half of a key it generated itself,
         which is the only way the platform ever learns it - the private half
         has no reason to exist here.
+
+        The core is sent only when there is one. A helper from before
+        prtgmpprobe 4.x ignores the two lines; one from after routes the
+        core's probe adapter through the tunnel next to NATS.
         """
-        payload = "".join(
-            f"{key}={value}\n"
-            for key, value in (
-                ("HUB_PUBLIC_KEY", hub_public_key),
-                ("ENDPOINT", endpoint),
-                ("ADDRESS", address),
-                ("SUBNET", subnet),
-                ("NATS_HOST_IP", nats_host_ip),
-                ("NATS_PORT", str(nats_port)),
-                ("KEEPALIVE", str(keepalive)),
-            )
-        )
+        fields: list[tuple[str, str]] = [
+            ("HUB_PUBLIC_KEY", hub_public_key),
+            ("ENDPOINT", endpoint),
+            ("ADDRESS", address),
+            ("SUBNET", subnet),
+            ("NATS_HOST_IP", nats_host_ip),
+            ("NATS_PORT", str(nats_port)),
+        ]
+        if core_host_ip:
+            fields.append(("CORE_HOST_IP", core_host_ip))
+            if core_port is not None:
+                fields.append(("CORE_PORT", str(core_port)))
+        fields.append(("KEEPALIVE", str(keepalive)))
+        payload = "".join(f"{key}={value}\n" for key, value in fields)
         return await self._call(
             connection,
             HelperCommand.OVERLAY_CONFIGURE,

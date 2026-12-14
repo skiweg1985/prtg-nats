@@ -1135,6 +1135,11 @@ async def test_a_tunnel_invitation_comes_as_steps_not_as_a_wall(
     assert reserved.private_key in steps[1]["command"]
     assert reserved.private_key not in issued["command"]
 
+    # The core rides along: a prtgmpprobe 4.x on a site with no way in has no
+    # other path to it either.
+    assert ",192.0.2.20/32" in steps[1]["command"]
+    assert "ip route replace 192.0.2.20/32 dev prtgnats0" in steps[1]["command"]
+
     # Short enough to paste. The old block was two orders of magnitude larger.
     assert all(len(step["command"]) < 1200 for step in steps)
 

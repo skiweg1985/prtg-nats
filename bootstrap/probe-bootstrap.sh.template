@@ -49,6 +49,11 @@ OVERLAY_SUBNET="@@OVERLAY_SUBNET@@"
 OVERLAY_ENDPOINT="@@OVERLAY_ENDPOINT@@"
 OVERLAY_HUB_KEY="@@OVERLAY_HUB_KEY@@"
 OVERLAY_NATS_HOST_IP="@@OVERLAY_NATS_HOST_IP@@"
+# The PRTG core's probe adapter, which prtgmpprobe 4.x dials instead of NATS.
+# Empty where the platform has no PRTG_CORE_IP; the helper then routes NATS
+# alone.
+OVERLAY_CORE_HOST_IP="@@OVERLAY_CORE_HOST_IP@@"
+OVERLAY_CORE_PORT="@@OVERLAY_CORE_PORT@@"
 # Set for a probe that reached this platform through the tunnel rather than
 # around it - a site with no site-to-site VPN. The operator brought the tunnel
 # up before running this, from two commands the interface showed, so the only
@@ -215,6 +220,10 @@ if [ "${OVERLAY_ENABLED}" = "true" ]; then
     printf 'SUBNET=%s\n' "${OVERLAY_SUBNET}"
     printf 'NATS_HOST_IP=%s\n' "${OVERLAY_NATS_HOST_IP}"
     printf 'NATS_PORT=%s\n' "${NATS_PORT}"
+    if [ -n "${OVERLAY_CORE_HOST_IP}" ]; then
+      printf 'CORE_HOST_IP=%s\n' "${OVERLAY_CORE_HOST_IP}"
+      printf 'CORE_PORT=%s\n' "${OVERLAY_CORE_PORT}"
+    fi
   } > "${STAGE}/overlay.request"
 
   if {

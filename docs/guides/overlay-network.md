@@ -23,6 +23,15 @@ With the overlay, the probe dials out and holds the tunnel open. It gets an
 address this platform can always reach, and a path to NATS that does not
 depend on its site's WAN.
 
+`prtgmpprobe` 4.x no longer speaks NATS - it dials the PRTG core's probe
+adapter on port `23563`, QUIC over UDP or TLS over TCP. The overlay carries
+that as well: the probe keeps dialling the core's real address, so the
+adapter certificate still matches, and only routes it through the tunnel.
+The hub lets it through to `PRTG_CORE_IP` and masquerades it, so the core
+answers this host and needs no route back into the overlay. Every probe on
+the tunnel then reaches the core from this host's address; PRTG tells them
+apart by their own keys, not by the address.
+
 ## Before you start
 
 - A UDP port reachable from the probes - `51820` unless you change it. This
@@ -36,6 +45,10 @@ depend on its site's WAN.
   probes. Debian and Ubuntu carry it in the main archive. On RHEL 9 it comes
   from EPEL, and a probe without it is refused with that sentence rather than
   having a repository added behind your back.
+- For `prtgmpprobe` 4.x: `PRTG_CORE_IP` in `.env`, IP forwarding on this host
+  (Docker switches it on), and port `23563` over UDP and TCP from this host
+  to the core. Only the adapter port is forwarded; anything else a probe
+  sends to the core keeps its ordinary route.
 
 ## 1. Turn it on
 
@@ -94,7 +107,7 @@ probe cannot reach this platform to fetch the script in the first place. See
 Each probe has a mode, changeable at any time and without re-enrolling
 anything:
 
-| Mode | Tunnel | NATS traffic | Use it when |
+| Mode | Tunnel | Probe traffic | Use it when |
 | --- | --- | --- | --- |
 | `off` | not built | always direct | the probe should not be on the overlay |
 | `auto` | up | only while the direct path is down | the usual case |
@@ -112,12 +125,24 @@ turned off, `auto` and `on` are refused as well: there is no hub for the
 tunnel to reach, and `on` would take NATS away from the probe. `off` is always
 accepted.
 
+Probe traffic is what the installed `prtgmpprobe` dials: NATS for 3.x, the
+core's probe adapter for 4.x. Both are routed together, so a probe moved from
+3.x to 4.x keeps its mode.
+
 `auto` is the default and the one worth understanding. The probe keeps
-measuring the direct path to NATS every minute, on the interface that path
-actually uses, without disturbing whatever traffic is flowing. Three failures
-in a row move NATS onto the tunnel; three successes move it back. It will not
+measuring the direct path every minute, on the interface that path actually
+uses, without disturbing whatever traffic is flowing. Three failures in a row
+move probe traffic onto the tunnel; three successes move it back. It will not
 move onto a tunnel that has no recent handshake - trading one broken path for
 another achieves nothing.
+
+What it measures follows the probe. A 3.x probe opens a TCP connection to
+NATS. A 4.x probe asks the core's adapter over QUIC, or opens a TCP
+connection where it is configured for TCP - an open TCP port says nothing
+about UDP, and sites exist where a firewall passes one and drops the other.
+A 4.x probe that moves between the tunnel and the direct path keeps its
+connection to the core as long as both work: QUIC follows the new address
+without a reconnect.
 
 `on` never falls back. A tunnel that stops handshaking in that mode is
 reported as a problem rather than worked around, because `on` that quietly
@@ -266,8 +291,8 @@ the tunnel that would otherwise carry it. A probe that does not answer there
 is refused rather than left unreachable. `--force` overrides that when you
 know what you are doing.
 
-Removing a probe from the overlay also removes its routing rule for the NATS
-address, whatever mode it was in. Before helper version 21, a probe in `on`
+Removing a probe from the overlay also removes its routing rules for the
+NATS address and the core, whatever mode it was in. Before helper version 21, a probe in `on`
 kept that rule until its next reboot, and was put on the tunnel right away
 when it joined the overlay again. From version 21 on, the next `overlay mode`
 or `overlay add` for that probe clears such a leftover.

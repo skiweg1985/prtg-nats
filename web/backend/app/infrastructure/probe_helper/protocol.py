@@ -131,7 +131,7 @@ FIELD_SEPARATOR = "\t"
 # handshakes stop. overlay-remove no longer leaves the NATS rule of a probe in
 # mode "on" behind, and the watcher is no longer replaced by a truncated copy
 # when the disk is full.
-CURRENT_HELPER_VERSION = 21
+CURRENT_HELPER_VERSION = 22
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
 # current version so a probe that is merely a version or two behind is not

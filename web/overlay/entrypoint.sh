@@ -13,6 +13,15 @@
 # point - the API opens its SSH connections from there. It also means the
 # interface outlives this container unless it is taken down on the way out,
 # hence the trap.
+#
+# It also forwards prtgmpprobe 4.x traffic to the PRTG core. A 3.x probe
+# speaks to the NATS server on this host, which the tunnel reaches by itself;
+# a 4.x probe dials the core's probe adapter, which lives elsewhere. The probe
+# keeps dialling the core's real address - so the adapter certificate still
+# matches - and only routes it through the tunnel. Here it is let through and
+# masqueraded, so the core answers this host and needs no route back into the
+# overlay. Every probe on the tunnel then reaches the core from this host's
+# address; QUIC and the probe's own key tell them apart, not the address.
 
 set -Eeuo pipefail
 
@@ -24,12 +33,85 @@ fi
 
 INTERFACE="${OVERLAY_INTERFACE:-prtgnats0}"
 CONFIG="/etc/wireguard/${INTERFACE}.conf"
+# Written by the platform from PRTG_CORE_IP; absent where none is configured.
+FORWARD="/etc/wireguard/core-forward"
 POLL_SECONDS="${OVERLAY_POLL_SECONDS:-5}"
+# Every rule this container adds carries it, which is how it finds them again
+# - after a restart, or when the core moves - without touching anybody else's.
+RULE_COMMENT="prtg-nats-overlay"
 
 say() { printf '%s overlay: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
+# The rules that let tunnel traffic through to the core, as iptables argument
+# lists, one per line. Docker sets the FORWARD policy to DROP and leaves
+# DOCKER-USER for rules of this kind; a host without Docker gets them in
+# FORWARD itself.
+forward_rules() {
+  local core="$1" port="$2" subnet="$3" chain="FORWARD"
+
+  iptables -S DOCKER-USER >/dev/null 2>&1 && chain="DOCKER-USER"
+  printf 'filter %s -i %s -d %s -p udp --dport %s\n' \
+    "${chain}" "${INTERFACE}" "${core}" "${port}"
+  printf 'filter %s -i %s -d %s -p tcp --dport %s\n' \
+    "${chain}" "${INTERFACE}" "${core}" "${port}"
+  printf 'filter %s -o %s -s %s -m conntrack --ctstate ESTABLISHED,RELATED\n' \
+    "${chain}" "${INTERFACE}" "${core}"
+  printf 'nat POSTROUTING -s %s -d %s\n' "${subnet}" "${core}"
+}
+
+# Every rule of ours, whatever it was written for. Read back from
+# iptables-save rather than remembered: a container that was killed never got
+# to remove what it had added.
+remove_forwarding() {
+  local table="" line=""
+  local -a words=()
+
+  for table in filter nat; do
+    while IFS= read -r line; do
+      read -r -a words <<< "${line/#-A /}"
+      iptables -t "${table}" -D "${words[@]}" 2>/dev/null || true
+    done < <(iptables-save -t "${table}" 2>/dev/null |
+      grep -F -- "--comment ${RULE_COMMENT}" | tr -d '"')
+  done
+}
+
+# Checked on every pass, not only when the file changes: Docker recreates its
+# chains when its daemon restarts, and a rule lost that way would otherwise
+# stay lost until the next change to the core address.
+ensure_forwarding() {
+  local core="" port="" subnet="" rule="" table="" target=""
+  local -a words=()
+
+  [[ -f "${FORWARD}" ]] || return 0
+  core="$(sed -n 's/^CORE_HOST_IP=//p' "${FORWARD}" | head -n 1)"
+  port="$(sed -n 's/^CORE_PORT=//p' "${FORWARD}" | head -n 1)"
+  [[ "${core}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && "${port}" =~ ^[0-9]{1,5}$ ]] ||
+    return 0
+  subnet="$(ip -4 route show dev "${INTERFACE}" proto kernel 2>/dev/null |
+    awk '{ print $1; exit }')"
+  [[ -n "${subnet}" ]] || return 0
+  while IFS= read -r rule; do
+    read -r -a words <<< "${rule}"
+    table="${words[0]}"
+    words=("${words[@]:1}")
+    target="ACCEPT"
+    [[ "${table}" == "filter" ]] || target="MASQUERADE"
+    iptables -t "${table}" -C "${words[@]}" -m comment \
+      --comment "${RULE_COMMENT}" -j "${target}" 2>/dev/null && continue
+    iptables -t "${table}" -I "${words[0]}" 1 "${words[@]:1}" -m comment \
+      --comment "${RULE_COMMENT}" -j "${target}" ||
+      say "could not add the forwarding rule: ${rule}"
+  done < <(forward_rules "${core}" "${port}" "${subnet}")
+}
+
+forward_fingerprint() {
+  [[ -f "${FORWARD}" ]] || return 0
+  sha256sum "${FORWARD}" | awk '{ print $1 }'
+}
+
 shut_down() {
   trap - EXIT INT TERM
+  remove_forwarding
   if ip link show "${INTERFACE}" >/dev/null 2>&1; then
     say "taking ${INTERFACE} down"
     wg-quick down "${INTERFACE}" || true
@@ -61,7 +143,25 @@ wg-quick up "${INTERFACE}"
 fingerprint="$(config_fingerprint)"
 say "up with $(wg show "${INTERFACE}" peers | grep -c . || true) peers"
 
+# Whatever an earlier container left, then what the file asks for now.
+remove_forwarding
+ensure_forwarding
+forwarding="$(forward_fingerprint)"
+if [[ -n "${forwarding}" ]]; then
+  say "forwarding $(sed -n 's/^CORE_HOST_IP=//p' "${FORWARD}"):$(sed -n 's/^CORE_PORT=//p' "${FORWARD}") from the tunnel"
+fi
+if [[ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" != "1" ]]; then
+  say "net.ipv4.ip_forward is off on this host; probes cannot reach the core"
+  say "through the tunnel until it is switched on"
+fi
+
 while sleep "${POLL_SECONDS}"; do
+  if [[ "$(forward_fingerprint)" != "${forwarding}" ]]; then
+    say "core address changed, replacing the forwarding rules"
+    remove_forwarding
+    forwarding="$(forward_fingerprint)"
+  fi
+  ensure_forwarding
   current="$(config_fingerprint)"
   [[ "${current}" != "${fingerprint}" ]] || continue
   # An empty fingerprint means the file is gone; that is an operator removing

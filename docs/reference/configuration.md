@@ -43,7 +43,7 @@ finish without them.
 | --- | --- | --- | --- | --- | --- |
 | `NATS_FQDN` | Name of the NATS server. Has to resolve in DNS; it becomes the SAN of the server certificate, and the PRTG core and every probe connect through it | hostname | – | yes | `nats.example.com` |
 | `NATS_HOST_IP` | Host address the containers publish their ports on | IPv4 address | – | yes | `192.0.2.10` |
-| `PRTG_CORE_IP` | Address of the PRTG core, used for firewall rules and documentation | IPv4 address | – | yes | `192.0.2.20` |
+| `PRTG_CORE_IP` | Address of the PRTG core. The overlay routes `prtgmpprobe` 4.x traffic to it, and it is used for firewall rules and documentation | IPv4 address | – | yes | `192.0.2.20` |
 
 `NATS_FQDN` and `NATS_PORT` are the single source for the NATS endpoint. They
 apply at once to the server configuration, the Docker port binding, the check
@@ -126,9 +126,10 @@ mounts it and has no business being able to read the CA key next door.
 | `hub-key` | the hub's private key, and the one thing here that cannot be regenerated |
 | `hub.pub` | its public half, which every probe is configured with |
 | `prtgnats0.conf` | the rendered interface and one peer block per probe |
+| `core-forward` | `PRTG_CORE_IP` and the probe adapter port, which the hub lets through to the core |
 
-`prtgnats0.conf` is generated from the probe inventory, so it can always be
-rebuilt. `hub-key` cannot: a runtime restored without it means every probe has
+`prtgnats0.conf` and `core-forward` are generated from the probe inventory
+and `.env`, so they can always be rebuilt. `hub-key` cannot: a runtime restored without it means every probe has
 to be put on the overlay again.
 
 ## PRTG core
