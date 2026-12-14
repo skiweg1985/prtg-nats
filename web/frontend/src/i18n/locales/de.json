@@ -1170,6 +1170,7 @@
       "offWarning": "Das Abschalten läuft über die gewöhnliche Adresse der Probe. Antwortet sie dort nicht, wird der Wechsel abgelehnt, statt die Probe unerreichbar zu machen.",
       "removeBody_one": "{{count}} Probe aus dem Overlay nehmen. Sie erreicht diese Installation weiterhin auf dem gewöhnlichen Weg.",
       "removeBody_other": "{{count}} Probes aus dem Overlay nehmen. Sie erreichen diese Installation weiterhin auf dem gewöhnlichen Weg.",
+      "asOfUnknown": "Stand unbekannt",
       "columns": {
         "probe": "Probe",
         "address": "Overlay-Adresse",
@@ -1204,6 +1205,12 @@
         "mode": "Modus ändern",
         "refresh": "Aktualisieren",
         "remove": "Aus dem Overlay nehmen"
+      },
+      "job": {
+        "running": "Der Job läuft.",
+        "failed": "Der Job ist fehlgeschlagen.",
+        "partial": "Bei einigen Probes ist der Job fehlgeschlagen.",
+        "open": "Job öffnen"
       },
       "disabled": {
         "title": "Das Overlay ist für diese Installation aus",

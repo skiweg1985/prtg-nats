@@ -1,6 +1,6 @@
 import { FIELD } from './field-query'
 import { QueryClient } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
@@ -21,33 +21,52 @@ import { changeLanguage } from '@/i18n'
 
 let enabled = true
 let interfaceUp: boolean | null = true
+let defaultMode = 'auto'
 let modeRequests: unknown[] = []
+let attachRequests: unknown[] = []
 let enableRequests: unknown[] = []
 let permissions = ['overlay.read', 'overlay.manage', 'overlay.enable', 'probe.read']
 
-const PEERS = [
-  {
-    nats_username: 'mpp-berlin',
-    address: '10.83.1.0',
-    public_key: 'A'.repeat(43) + '=',
-    mode: 'auto',
-    last_state: 'direct',
-  },
-  {
-    nats_username: 'mpp-hamburg',
-    address: '10.83.1.1',
-    public_key: 'B'.repeat(43) + '=',
-    mode: 'auto',
-    last_state: 'tunnel',
-  },
-  {
-    nats_username: 'mpp-koeln',
-    address: '10.83.1.2',
-    public_key: 'C'.repeat(43) + '=',
-    mode: 'on',
-    last_state: 'no_handshake',
-  },
-]
+const minutesAgo = (minutes: number) =>
+  new Date(Date.now() - minutes * 60_000).toISOString()
+
+function freshPeers() {
+  return [
+    {
+      nats_username: 'mpp-berlin',
+      address: '10.83.1.0',
+      public_key: 'A'.repeat(43) + '=',
+      mode: 'auto',
+      last_state: 'direct',
+      last_state_at: minutesAgo(2) as string | null,
+    },
+    {
+      nats_username: 'mpp-hamburg',
+      address: '10.83.1.1',
+      public_key: 'B'.repeat(43) + '=',
+      mode: 'auto',
+      last_state: 'tunnel',
+      last_state_at: minutesAgo(2) as string | null,
+    },
+    {
+      nats_username: 'mpp-koeln',
+      address: '10.83.1.2',
+      public_key: 'C'.repeat(43) + '=',
+      mode: 'on',
+      last_state: 'no_handshake',
+      last_state_at: minutesAgo(2) as string | null,
+    },
+  ]
+}
+
+let PEERS = freshPeers()
+
+// Enrolled, but not on the overlay - what the add dialog offers.
+const PROBES = [...PEERS.map((peer) => peer.nats_username), 'mpp-muenchen']
+
+let jobStatus = 'successful'
+// What the job changes, applied only once it has run - the 202 comes first.
+let onJobDone: () => void = () => {}
 
 const server = setupServer(
   http.get('/api/v1/auth/state', () =>
@@ -67,8 +86,8 @@ const server = setupServer(
       },
     }),
   ),
-  http.get('/api/v1/overlay', () =>
-    HttpResponse.json({
+  http.get('/api/v1/overlay', () => {
+    return HttpResponse.json({
       enabled,
       endpoint: 'nats.example.test:51820',
       endpoint_host: 'nats.example.test',
@@ -76,16 +95,16 @@ const server = setupServer(
       subnet: '10.83.0.0/16',
       hub_address: '10.83.0.1',
       hub_public_key: 'D'.repeat(43) + '=',
-      default_mode: 'auto',
+      default_mode: defaultMode,
       interface_up: interfaceUp,
       peers: PEERS,
-    }),
-  ),
+    })
+  }),
   http.get('/api/v1/probes', () =>
     HttpResponse.json(
-      PEERS.map((peer, index) => ({
+      PROBES.map((username, index) => ({
         id: `P${index}`,
-        nats_username: peer.nats_username,
+        nats_username: username,
         display_name: null,
         host: 'probe.example.test',
         probe_name: null,
@@ -117,6 +136,47 @@ const server = setupServer(
       { status: 202 },
     )
   }),
+  http.post('/api/v1/overlay/peers/refresh', () =>
+    HttpResponse.json(
+      { job_id: 'J1', status: 'queued', events_url: '/api/v1/jobs/J1/events' },
+      { status: 202 },
+    ),
+  ),
+  http.post('/api/v1/overlay/peers', async ({ request }) => {
+    attachRequests.push(await request.json())
+    return HttpResponse.json(
+      { job_id: 'J2', status: 'queued', events_url: '/api/v1/jobs/J2/events' },
+      { status: 202 },
+    )
+  }),
+  http.get('/api/v1/jobs/:id', ({ params }) => {
+    onJobDone()
+    onJobDone = () => {}
+    return HttpResponse.json({
+      id: params.id,
+      type: 'overlay.mode',
+      status: jobStatus,
+      target_type: null,
+      target_id: null,
+      target_label: null,
+      progress: 100,
+      current_step: null,
+      requested_by_name: 'admin',
+      trigger: 'manual',
+      created_at: '2026-12-14T10:00:00Z',
+      started_at: '2026-12-14T10:00:00Z',
+      finished_at: '2026-12-14T10:00:05Z',
+      duration_seconds: 5,
+      blocked_reason_key: null,
+      blocked_by_job_id: null,
+      error_code: null,
+      steps: [],
+      payload: {},
+      result: null,
+      error_params: null,
+      error_details: null,
+    })
+  }),
 )
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'bypass' }))
@@ -124,8 +184,13 @@ afterEach(() => {
   server.resetHandlers()
   enabled = true
   interfaceUp = true
+  defaultMode = 'auto'
   modeRequests = []
+  attachRequests = []
   enableRequests = []
+  PEERS = freshPeers()
+  jobStatus = 'successful'
+  onJobDone = () => {}
   permissions = ['overlay.read', 'overlay.manage', 'overlay.enable', 'probe.read']
 })
 afterAll(() => server.close())
@@ -257,5 +322,138 @@ describe('the overlay page', () => {
     // that keeps a probe from being switched off through the tunnel that the
     // switch takes down. That override is a command-line decision.
     expect(modeRequests).toEqual([{ probe_ids: ['P0'], mode: 'off' }])
+  })
+})
+
+describe('the overlay page after an action', () => {
+  it('adds only the probes ticked in the dialog, not those selected in the table', async () => {
+    // The table and the dialog shared one selection. Berlin, picked in the
+    // table, rode along into "add" and had its mode quietly reset.
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    defaultMode = 'on'
+    wrap()
+
+    await user.click(await screen.findByLabelText('mpp-berlin', FIELD))
+    await user.click(await screen.findByRole('button', { name: 'Add to the overlay' }))
+    const dialog = within(await screen.findByRole('dialog'))
+
+    // Nothing ticked here yet, whatever the table holds.
+    const confirm = dialog.getByRole('button', { name: 'Add to the overlay' })
+    expect(confirm).toBeDisabled()
+    expect(dialog.queryByText('mpp-berlin')).not.toBeInTheDocument()
+    // It starts on the installation's default, not on a fixed "auto".
+    expect(dialog.getByRole('radio', { name: /On/ })).toBeChecked()
+
+    await user.click(dialog.getByLabelText('mpp-muenchen'))
+    await user.click(confirm)
+
+    await waitFor(() => expect(attachRequests).toEqual([{ probe_ids: ['P3'], mode: 'on' }]))
+    // The table selection is the table's.
+    expect(screen.getByLabelText('mpp-berlin', FIELD)).toBeChecked()
+  })
+
+  it('starts the mode dialog on the mode the selected probes share', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    wrap()
+
+    await user.click(await screen.findByLabelText('mpp-koeln', FIELD))
+    await user.click(screen.getByRole('button', { name: 'Change mode' }))
+    expect(screen.getByRole('radio', { name: /On/ })).toBeChecked()
+  })
+
+  it('does not offer a mode change while the overlay is off', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    enabled = false
+    wrap()
+
+    await user.click(await screen.findByLabelText('mpp-berlin', FIELD))
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change mode' })).not.toBeInTheDocument()
+  })
+
+  it('shows the new state once the job is over, not the one from before it', async () => {
+    // The list was refreshed on the 202, before the job had touched a probe,
+    // and then not again until somebody reloaded the page.
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    onJobDone = () => {
+      PEERS[0] = { ...PEERS[0], mode: 'on' }
+    }
+    wrap()
+
+    await user.click(await screen.findByLabelText('mpp-berlin', FIELD))
+    await user.click(screen.getByRole('button', { name: 'Change mode' }))
+    await user.click(screen.getByRole('radio', { name: /On/ }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+
+    const row = () => within(screen.getByText('mpp-berlin').closest('tr') as HTMLElement)
+    await waitFor(() => expect(row().getByText('On')).toBeInTheDocument())
+    // Worked: nothing to say beyond the list itself.
+    expect(screen.queryByText(/The job/)).not.toBeInTheDocument()
+  })
+
+  it('says so when the job failed for some probes, and leads to it', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    jobStatus = 'partially_successful'
+    wrap()
+
+    await user.click(await screen.findByLabelText('mpp-berlin', FIELD))
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    expect(await screen.findByText('The job failed for some probes.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open the job' })).toHaveAttribute(
+      'href',
+      '/jobs/J1',
+    )
+  })
+
+  it('shows why a request was refused instead of closing silently', async () => {
+    await changeLanguage('en')
+    server.use(
+      http.post('/api/v1/overlay/peers/mode', () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: 'common.conflict',
+              message_key: 'errors.common.conflict',
+              params: {},
+              fields: [],
+              details: 'another job holds this probe',
+              correlation_id: 'C1',
+              retryable: false,
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    wrap()
+
+    await user.click(await screen.findByLabelText('mpp-berlin', FIELD))
+    await user.click(screen.getByRole('button', { name: 'Change mode' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+
+    expect(await screen.findByText('What failed')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('dates a path nobody has confirmed for a while', async () => {
+    await changeLanguage('en')
+    PEERS[1] = { ...PEERS[1], last_state_at: minutesAgo(120) }
+    PEERS[2] = { ...PEERS[2], last_state_at: null }
+    wrap()
+
+    expect(await screen.findByText('mpp-berlin')).toBeInTheDocument()
+    const table = within(screen.getByRole('table'))
+    expect(table.getByText('As of 2 hours ago')).toBeInTheDocument()
+    expect(table.getByText('As of unknown')).toBeInTheDocument()
+    // Berlin was confirmed two minutes ago and carries no date.
+    const berlin = within(table.getByText('mpp-berlin').closest('tr') as HTMLElement)
+    expect(berlin.queryByText(/^As of/)).not.toBeInTheDocument()
   })
 })
