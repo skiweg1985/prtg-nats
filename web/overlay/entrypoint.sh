@@ -39,8 +39,23 @@ POLL_SECONDS="${OVERLAY_POLL_SECONDS:-5}"
 # Every rule this container adds carries it, which is how it finds them again
 # - after a restart, or when the core moves - without touching anybody else's.
 RULE_COMMENT="prtg-nats-overlay"
+# Set by choose_iptables. The rules have to go into the backend Docker uses:
+# an ACCEPT in nf_tables does not stop a DROP in Docker's legacy chains, and
+# the packet would be dropped while this log claimed it was forwarded.
+IPTABLES="iptables"
+IPTABLES_SAVE="iptables-save"
 
 say() { printf '%s overlay: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+
+# The backend whose FORWARD chain Docker filters in: wherever DOCKER-USER
+# exists. A host without Docker has neither, and nf_tables is the default.
+choose_iptables() {
+  if ! iptables -S DOCKER-USER >/dev/null 2>&1 &&
+    iptables-legacy -S DOCKER-USER >/dev/null 2>&1; then
+    IPTABLES="iptables-legacy"
+    IPTABLES_SAVE="iptables-legacy-save"
+  fi
+}
 
 # The rules that let tunnel traffic through to the core, as iptables argument
 # lists, one per line. Docker sets the FORWARD policy to DROP and leaves
@@ -49,7 +64,7 @@ say() { printf '%s overlay: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 forward_rules() {
   local core="$1" port="$2" subnet="$3" chain="FORWARD"
 
-  iptables -S DOCKER-USER >/dev/null 2>&1 && chain="DOCKER-USER"
+  "${IPTABLES}" -S DOCKER-USER >/dev/null 2>&1 && chain="DOCKER-USER"
   printf 'filter %s -i %s -d %s -p udp --dport %s\n' \
     "${chain}" "${INTERFACE}" "${core}" "${port}"
   printf 'filter %s -i %s -d %s -p tcp --dport %s\n' \
@@ -69,8 +84,8 @@ remove_forwarding() {
   for table in filter nat; do
     while IFS= read -r line; do
       read -r -a words <<< "${line/#-A /}"
-      iptables -t "${table}" -D "${words[@]}" 2>/dev/null || true
-    done < <(iptables-save -t "${table}" 2>/dev/null |
+      "${IPTABLES}" -t "${table}" -D "${words[@]}" 2>/dev/null || true
+    done < <("${IPTABLES_SAVE}" -t "${table}" 2>/dev/null |
       grep -F -- "--comment ${RULE_COMMENT}" | tr -d '"')
   done
 }
@@ -79,7 +94,7 @@ remove_forwarding() {
 # chains when its daemon restarts, and a rule lost that way would otherwise
 # stay lost until the next change to the core address.
 ensure_forwarding() {
-  local core="" port="" subnet="" rule="" table="" target=""
+  local core="" port="" routes="" subnet="" rule="" table="" target=""
   local -a words=()
 
   [[ -f "${FORWARD}" ]] || return 0
@@ -87,8 +102,12 @@ ensure_forwarding() {
   port="$(sed -n 's/^CORE_PORT=//p' "${FORWARD}" | head -n 1)"
   [[ "${core}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && "${port}" =~ ^[0-9]{1,5}$ ]] ||
     return 0
-  subnet="$(ip -4 route show dev "${INTERFACE}" proto kernel 2>/dev/null |
-    awk '{ print $1; exit }')"
+  # Read whole, then cut: a pipe into a reader that stops early fails under
+  # pipefail, and a failure here would end this loop and every tunnel with it.
+  routes="$(ip -4 route show dev "${INTERFACE}" proto kernel 2>/dev/null)" ||
+    routes=""
+  subnet="${routes%%$'\n'*}"
+  subnet="${subnet%% *}"
   [[ -n "${subnet}" ]] || return 0
   while IFS= read -r rule; do
     read -r -a words <<< "${rule}"
@@ -96,9 +115,9 @@ ensure_forwarding() {
     words=("${words[@]:1}")
     target="ACCEPT"
     [[ "${table}" == "filter" ]] || target="MASQUERADE"
-    iptables -t "${table}" -C "${words[@]}" -m comment \
+    "${IPTABLES}" -t "${table}" -C "${words[@]}" -m comment \
       --comment "${RULE_COMMENT}" -j "${target}" 2>/dev/null && continue
-    iptables -t "${table}" -I "${words[0]}" 1 "${words[@]:1}" -m comment \
+    "${IPTABLES}" -t "${table}" -I "${words[0]}" 1 "${words[@]:1}" -m comment \
       --comment "${RULE_COMMENT}" -j "${target}" ||
       say "could not add the forwarding rule: ${rule}"
   done < <(forward_rules "${core}" "${port}" "${subnet}")
@@ -144,6 +163,7 @@ fingerprint="$(config_fingerprint)"
 say "up with $(wg show "${INTERFACE}" peers | grep -c . || true) peers"
 
 # Whatever an earlier container left, then what the file asks for now.
+choose_iptables
 remove_forwarding
 ensure_forwarding
 forwarding="$(forward_fingerprint)"

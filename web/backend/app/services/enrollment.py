@@ -512,7 +512,7 @@ class EnrollmentService:
             "@@OVERLAY_ENDPOINT@@": endpoint,
             "@@OVERLAY_HUB_KEY@@": overlay.ensure_hub_key(),
             "@@OVERLAY_NATS_HOST_IP@@": site.nats_host_ip or "",
-            "@@OVERLAY_CORE_HOST_IP@@": site.prtg_core_ip or "",
+            "@@OVERLAY_CORE_HOST_IP@@": overlay.core_host_ip() or "",
             "@@OVERLAY_CORE_PORT@@": str(CORE_ADAPTER_PORT),
             "@@OVERLAY_FIRST@@": "true" if pending else "false",
         }
@@ -661,9 +661,10 @@ class EnrollmentService:
         # here - nothing else of the core is reachable from such a site.
         # The helper replaces all of this with its own routing at enrolment.
         core_route: tuple[str, ...] = ()
-        if site.prtg_core_ip:
-            allowed = f"{allowed},{site.prtg_core_ip}/32"
-            core_route = (f"ip route replace {site.prtg_core_ip}/32 dev {INTERFACE}",)
+        core = overlay.core_host_ip()
+        if core:
+            allowed = f"{allowed},{core}/32"
+            core_route = (f"ip route replace {core}/32 dev {INTERFACE}",)
         # One "sh -c" rather than a line each: every one of these needs root,
         # and ten sudo prompts for one logical step is worse than one.
         # "ip link delete" first so a second run replaces the interface

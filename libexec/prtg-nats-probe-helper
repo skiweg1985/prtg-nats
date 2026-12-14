@@ -4631,8 +4631,7 @@ STATE="/var/lib/prtg-nats-probe-state/overlay-state"
 # shellcheck source=/dev/null
 source "${CONFIG}"
 
-# prtgmpprobe 4.x reads this file and 3.x never does, which makes it the
-# cheapest reliable answer to which of the two is installed.
+# Where prtgmpprobe 4.x keeps its configuration, read for the transport.
 MPP_CONFIG="${MPP_CONFIG:-/etc/paessler/mpprobe/prtg-probe.toml}"
 MODE="${MODE:-off}"
 INTERFACE="${INTERFACE:-prtgnats0}"
@@ -4712,8 +4711,15 @@ add_rule() {
   while IFS= read -r selector; do
     rule_with "${rules}" "${selector}" && continue
     read -r -a words <<< "${selector}"
+    # Logged rather than fatal: a kernel or iproute2 without port selectors
+    # (before 4.17) cannot route the core this way, and that is no reason to
+    # leave NATS without its rule. It shows up as a route that never becomes
+    # active, and this line says why.
     ip rule add "${words[@]}" lookup "${TABLE}" \
-      priority "${PRIORITY}" 2>/dev/null || true
+      priority "${PRIORITY}" 2>/dev/null ||
+      logger -t prtg-nats-overlay \
+        "could not add the rule ${selector}; this system may not support it" \
+        2>/dev/null || true
   done < <(rule_selectors)
 }
 
@@ -4729,18 +4735,59 @@ remove_rule() {
   done
 }
 
+# The major version of the installed prtgmpprobe, or nothing. Asked of the
+# package manager, not inferred from a file: prtg-probe.toml is a conffile and
+# stays behind when a probe goes back to 3.x, which is the very case the pin
+# in this helper exists for.
+installed_major() {
+  local version=""
+
+  if command -v dpkg-query >/dev/null 2>&1; then
+    version="$(dpkg-query -W -f='${Version}' prtgmpprobe 2>/dev/null)" ||
+      version=""
+  fi
+  if [[ -z "${version}" ]] && command -v rpm >/dev/null 2>&1; then
+    version="$(rpm -q --qf '%{VERSION}' prtgmpprobe 2>/dev/null)" ||
+      version=""
+  fi
+  [[ "${version}" =~ ^([0-9]+)\. ]] && printf '%s' "${BASH_REMATCH[1]}"
+  return 0
+}
+
+# The transport 4.x is configured with: "protocol" under [transport], quoted
+# either way TOML allows, in any case. Anything else is QUIC, its default.
+configured_protocol() {
+  local protocol=""
+
+  [[ -r "${MPP_CONFIG}" ]] || {
+    printf 'quic'
+    return 0
+  }
+  protocol="$(awk '
+    /^[[:space:]]*\[/ { section = ($0 ~ /^[[:space:]]*\[transport\][[:space:]]*(#.*)?$/) }
+    section && /^[[:space:]]*protocol[[:space:]]*=/ {
+      value = $0
+      sub(/^[^=]*=[[:space:]]*/, "", value)
+      gsub(/["\047]/, "", value)
+      sub(/[[:space:]#].*$/, "", value)
+      print tolower(value)
+      exit
+    }' "${MPP_CONFIG}" 2>/dev/null)" || protocol=""
+  [[ "${protocol}" == "tcp" ]] || protocol="quic"
+  printf '%s' "${protocol}"
+}
+
 # What the probe on this system actually dials, and so what the direct path
 # has to be measured against: the core's adapter for 4.x, the NATS server for
 # 3.x. Measuring the other one would move traffic for a path nobody uses.
 # Prints "kind host port protocol".
 direct_target() {
-  local protocol=""
+  local major=""
 
-  if [[ -n "${CORE_HOST_IP:-}" && -f "${MPP_CONFIG}" ]]; then
-    protocol="$(sed -n 's/^[[:space:]]*protocol[[:space:]]*=[[:space:]]*"\([a-z]*\)".*/\1/p' \
-      "${MPP_CONFIG}" 2>/dev/null | head -n 1)" || protocol=""
-    [[ "${protocol}" == "tcp" ]] || protocol="quic"
-    printf 'core %s %s %s\n' "${CORE_HOST_IP}" "${CORE_PORT}" "${protocol}"
+  major="$(installed_major)"
+  if [[ -n "${CORE_HOST_IP:-}" && -n "${major}" ]] && ((major >= 4)); then
+    printf 'core %s %s %s\n' "${CORE_HOST_IP}" "${CORE_PORT}" \
+      "$(configured_protocol)"
     return 0
   fi
   printf 'nats %s %s tcp\n' "${NATS_HOST_IP}" "${NATS_PORT}"

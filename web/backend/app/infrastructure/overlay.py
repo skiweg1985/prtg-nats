@@ -27,6 +27,7 @@ and the API owns it, so the overlay's own switch belongs there as well.
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import shutil
 import subprocess
@@ -573,8 +574,25 @@ class OverlayRuntime:
         PRTG_CORE_IP and nothing else: the hub forwards to exactly this
         address, so a probe that routed another one would send its traffic
         into a tunnel that drops it.
+
+        Only an IPv4 address counts. The setting used to be documentation, so
+        a name or an IPv6 address in it was harmless until now - and the
+        helper refuses the whole overlay request over one it cannot route,
+        which would take NATS-only probes down with it. Such a value is left
+        out and logged, and the overlay carries NATS as before.
         """
-        return self._runtime.site_settings().prtg_core_ip
+        value = self._runtime.site_settings().prtg_core_ip
+        if not value:
+            return None
+        try:
+            return str(ipaddress.IPv4Address(value.strip()))
+        except ValueError:
+            logger.warning(
+                "PRTG_CORE_IP is not an IPv4 address; the overlay does not "
+                "route the core",
+                extra={"value": value[:64]},
+            )
+            return None
 
     def render_core_forward(self) -> str:
         core = self.core_host_ip()
@@ -599,8 +617,12 @@ class OverlayRuntime:
             and self.core_forward_path.read_text(encoding="utf-8") == content
         ):
             return
-        self.core_forward_path.write_text(content, encoding="utf-8")
-        self.core_forward_path.chmod(0o644)
+        # Renamed into place: the hub reads this file every few seconds, and
+        # one it caught half-written would make it drop its rules for a pass.
+        staged = self.core_forward_path.with_name(".core-forward.tmp")
+        staged.write_text(content, encoding="utf-8")
+        staged.chmod(0o644)
+        os.replace(staged, self.core_forward_path)
 
     # --- Status -------------------------------------------------------------
 

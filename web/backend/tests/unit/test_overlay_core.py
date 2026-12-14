@@ -115,3 +115,26 @@ async def test_the_probe_is_told_the_core_only_when_there_is_one() -> None:
     # A helper from before 4.x reads the same request it always did.
     assert "CORE_" not in without
     assert "NATS_HOST_IP=192.0.2.10\n" in without
+
+
+def test_a_core_that_is_not_an_address_is_left_out_not_sent(
+    settings: Settings, project_dir
+) -> None:
+    """PRTG_CORE_IP used to be documentation, so a name in it was harmless.
+
+    The helper refuses a whole overlay request over a core it cannot route,
+    which would take NATS-only probes down with it. Left out, the overlay
+    carries NATS exactly as before.
+    """
+    overlay = _enable(settings)
+    for value in ("prtg-core.example.test", "2001:db8::20", "192.0.2.300"):
+        _site(project_dir, core=value)
+        assert overlay.core_host_ip() is None
+        overlay.write_hub_config()
+        assert "CORE_HOST_IP" not in overlay.core_forward_path.read_text(
+            encoding="utf-8"
+        )
+    # And nothing half-written is left beside it.
+    assert [
+        path.name for path in overlay.directory.iterdir() if "tmp" in path.name
+    ] == []

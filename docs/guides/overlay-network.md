@@ -291,11 +291,11 @@ the tunnel that would otherwise carry it. A probe that does not answer there
 is refused rather than left unreachable. `--force` overrides that when you
 know what you are doing.
 
-Removing a probe from the overlay also removes its routing rules for the
-NATS address and the core, whatever mode it was in. Before helper version 21, a probe in `on`
-kept that rule until its next reboot, and was put on the tunnel right away
-when it joined the overlay again. From version 21 on, the next `overlay mode`
-or `overlay add` for that probe clears such a leftover.
+Removing a probe from the overlay also removes its routing rules for the NATS
+address and the core, whatever mode it was in. Before helper version 21, a
+probe in `on` kept that rule until its next reboot, and was put on the tunnel
+right away when it joined the overlay again. From version 21 on, the next
+`overlay mode` or `overlay add` for that probe clears such a leftover.
 
 **Retiring a probe takes its peer too.** `./prtg-nats probe unenroll` and
 **Retire** in the interface remove the inventory entry, and the hub is

@@ -13,9 +13,9 @@ RUN apk upgrade --no-cache
 
 # bash because wg-quick is a bash script, iproute2 because it uses "ip" for
 # every address and route it installs, iptables for the forwarding to the
-# PRTG core. Alpine's iptables speaks nf_tables, as Docker on current hosts
-# does; rules in the legacy backend would sit beside Docker's and never match.
-RUN apk add --no-cache bash iproute2 iptables wireguard-tools
+# PRTG core. Both backends: the rules have to sit beside Docker's, which is
+# nf_tables on current hosts and legacy on older ones.
+RUN apk add --no-cache bash iproute2 iptables iptables-legacy wireguard-tools
 
 COPY web/overlay/entrypoint.sh /usr/local/bin/prtg-nats-overlay
 RUN chmod 0755 /usr/local/bin/prtg-nats-overlay

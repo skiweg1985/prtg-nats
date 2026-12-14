@@ -245,6 +245,11 @@ class OverlayService:
                 await self._docker.remove_overlay_hub()
                 logger.info("overlay hub stopped")
             return
+        # Here rather than only beside a peer change: PRTG_CORE_IP lives in
+        # .env, and a changed core has to reach the hub on the next pass, not
+        # whenever somebody next happens to add a probe.
+        if self._overlay.has_hub_key():
+            self._overlay.write_core_forward()
         replacing = running and (force or await self._hub_image_outdated())
         if running and not replacing:
             return

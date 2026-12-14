@@ -128,9 +128,9 @@ mounts it and has no business being able to read the CA key next door.
 | `prtgnats0.conf` | the rendered interface and one peer block per probe |
 | `core-forward` | `PRTG_CORE_IP` and the probe adapter port, which the hub lets through to the core |
 
-`prtgnats0.conf` and `core-forward` are generated from the probe inventory
-and `.env`, so they can always be rebuilt. `hub-key` cannot: a runtime restored without it means every probe has
-to be put on the overlay again.
+`prtgnats0.conf` and `core-forward` are generated from the probe inventory and
+`.env`, so they can always be rebuilt. `hub-key` cannot: a runtime restored
+without it means every probe has to be put on the overlay again.
 
 ## PRTG core
 
