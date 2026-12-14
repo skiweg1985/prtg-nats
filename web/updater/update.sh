@@ -208,8 +208,13 @@ phase_checkout() {
 # export_build_stamp in prtg-nats sets on the shell path. GIT_VERSION was
 # missing here, so an installation updated from the interface showed a bare
 # commit even when it stood exactly on a release tag.
+#
+# Every value may come out empty, never fail: these used to be prefix
+# assignments, where a failing git did not stop the script, and a stamp is
+# not worth aborting an update over - a checkout git refuses to read for
+# another owner is enough to make it fail.
 export_build_stamp() {
-  GIT_COMMIT="$(git rev-parse HEAD)"
+  GIT_COMMIT="$(git rev-parse HEAD 2>/dev/null || printf '')"
   GIT_REF="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || printf '')"
   GIT_VERSION="$(git describe --tags --dirty 2>/dev/null || printf '')"
   export GIT_COMMIT GIT_REF GIT_VERSION
