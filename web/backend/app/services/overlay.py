@@ -196,21 +196,31 @@ class OverlayService:
         return self._overlay.status()
 
     async def reconcile_hub(self) -> None:
-        """Make the running hub agree with the settings.
+        """Make the running hub agree with the settings and the image.
 
-        Called on every enable and disable, and once when the API starts - a
-        host that rebooted, or a stack update that took the container with it,
-        should not need anybody to notice.
+        Called on every enable and disable, when the API starts and on every
+        inventory pass - a host that rebooted, or a stack update that took the
+        container with it, should not need anybody to notice.
+
+        A running hub is replaced when the image was rebuilt under it. Nothing
+        else would: compose builds the image but never starts this container,
+        so every update left the hub on the image it was first created from,
+        security fixes and all. Replacing it costs the tunnels up to about a
+        minute - the peers, keys and addresses live in the runtime, not the
+        container, and each probe's keepalive handshakes with the new hub on
+        its own once the old session stops answering.
         """
         if self._docker is None or not self._docker.available:
             return
         wanted = self._overlay.settings().enabled
         running = await self._docker.overlay_hub_running()
-        if wanted == running:
-            return
         if not wanted:
-            await self._docker.remove_overlay_hub()
-            logger.info("overlay hub stopped")
+            if running:
+                await self._docker.remove_overlay_hub()
+                logger.info("overlay hub stopped")
+            return
+        replacing = running and await self._hub_image_outdated()
+        if running and not replacing:
             return
         if not await self._docker.image_exists(OVERLAY_IMAGE):
             raise RuntimeStateError(
@@ -226,7 +236,24 @@ class OverlayService:
         await self._docker.remove_overlay_hub()
         container_id = await self._docker.create_overlay_hub()
         await self._docker.start_container(container_id)
-        logger.info("overlay hub started", extra={"container": container_id})
+        logger.info(
+            "overlay hub replaced with the current image"
+            if replacing
+            else "overlay hub started",
+            extra={"container": container_id},
+        )
+
+    async def _hub_image_outdated(self) -> bool:
+        """Whether the hub runs an older image than the one compose last built.
+
+        False when either side cannot be told: a hub that works is not taken
+        down on a guess.
+        """
+        if self._docker is None:
+            return False
+        current = await self._docker.image_id(OVERLAY_IMAGE)
+        used = await self._docker.overlay_hub_image_id()
+        return bool(current and used and current != used)
 
     def status(self) -> OverlayStatus:
         return self._overlay.status()
@@ -356,7 +383,7 @@ class OverlayService:
         """Ask the probe what the overlay is doing and record the answer."""
         inventory = self._runtime.read_probe(username)
         response = await self._helper.overlay_info(ProbeConnection.for_probe(inventory))
-        state = _peer_state(username, response.values)
+        state = peer_state(username, response.values)
         if inventory.on_overlay:
             self._runtime.write_probe_overlay(
                 username,
@@ -467,7 +494,8 @@ class OverlayService:
         await self._helper.access_source(connection, ",".join(sources))
 
 
-def _peer_state(username: str, values: dict[str, str]) -> PeerState:
+def peer_state(username: str, values: dict[str, str]) -> PeerState:
+    """The overlay fields of an overlay-info or probe-info answer."""
     age = values.get("overlay_handshake_age", "none")
     return PeerState(
         nats_username=username,
@@ -480,3 +508,21 @@ def _peer_state(username: str, values: dict[str, str]) -> PeerState:
         route_active=values.get("overlay_route_active") == "true",
         direct_ok=values.get("overlay_direct_ok") or "unknown",
     )
+
+
+def record_overlay_state(
+    runtime: RuntimeFileStore, inventory: ProbeInventory, values: dict[str, str]
+) -> None:
+    """Keep the overlay page's "current path" as fresh as this probe-info.
+
+    It used to be written only by an overlay job on that probe, so a probe
+    attached before its first handshake read "no handshake" for weeks with a
+    tunnel that worked the whole time. probe-info carries the same fields, so
+    every regular look at the probe now renews it. Written only on a change:
+    the inventory file is shared with the shell tooling.
+    """
+    if not inventory.on_overlay or "overlay_mode" not in values:
+        return
+    state = peer_state(inventory.nats_username, values).summary
+    if state != inventory.overlay_last_state:
+        runtime.write_probe_overlay_state(inventory.nats_username, state)

@@ -1,7 +1,7 @@
 ---
 title: Connect probes over the overlay
 role: operator
-updated: 2026-11-12
+updated: 2026-12-14
 ---
 
 # Connect probes over the overlay
@@ -47,6 +47,12 @@ which is also why the button needs an administrator.
 
 It refuses an endpoint that is `NATS_HOST_IP`: the tunnel would have to carry
 its own endpoint, and a probe switching over would lose both paths at once.
+
+The platform keeps the hub on the current image by itself. A stack update
+rebuilds the overlay image, and within a minute the hub is replaced with one
+from the new build. The tunnels drop for up to about a minute, until each
+probe's keepalive finds the new hub and handshakes again; a probe in `on`
+loses NATS for that time. The same check starts a hub that died.
 
 The same thing from the command line, for automation and recovery:
 
@@ -131,7 +137,9 @@ stay up. The probe's journal records each move under the tag
 ## 4. Read what it is doing
 
 **Infrastructure → Overlay** lists every peer with two separate answers: the
-mode it was given, and the path it is on right now.
+mode it was given, and the path it is on right now. The path is what the probe
+reported the last time the platform asked it, which happens at least every
+five minutes while it is reachable.
 
 The row worth noticing is a probe in `auto` that reports `tunnel`. It is
 working - and it means that probe's ordinary route is down and the overlay is
