@@ -1,7 +1,7 @@
 ---
 title: REST API
 role: developer
-updated: 2026-11-09
+updated: 2026-12-14
 ---
 
 # REST API
@@ -902,12 +902,17 @@ different questions. The mode is what the probe was told: `off`, `auto` or
 `on`. The state is what it last reported doing - `direct`, `tunnel`, `down`,
 `no_handshake`, or `stale` for a tunnel whose last handshake is more than
 three minutes old. A probe in `auto` reporting `tunnel` is working, and it
-also means its ordinary route is down.
+also means its ordinary route is down. `last_state_at` is when the probe last
+reported that state, in UTC; every answer renews it, a changed state or not.
+Both are `null` until the probe has been asked, and again right after a mode
+change, until it has answered under the new mode.
 
 The four actions all take `probe_ids`, a list, because moving a site onto the
 tunnel is the realistic operation. `POST /overlay/peers/mode` additionally
 takes `force`: a switch to `off` goes over the probe's ordinary address, and
-without `force` it is refused when the probe does not answer there.
+without `force` it is refused when the probe does not answer there. While the
+overlay is turned off, `auto` and `on` are refused with `overlay.disabled`
+(409) before a job exists; `off` is always accepted.
 
 An endpoint carries `managed`. It is false for one somebody else operates,
 registered here rather than set up from here: its password is not ours to

@@ -1,7 +1,7 @@
 ---
 title: A probe with no other path enrols over the tunnel
 role: developer
-updated: 2026-09-01
+updated: 2026-12-14
 status: accepted
 ---
 
@@ -99,8 +99,9 @@ the probe. The WireGuard key is the smaller secret in that envelope.
 **Reservations expire with their invitation.** A reservation is a working way
 onto the overlay. An invitation stops being usable after an hour; the key it
 handed out would not, so it is dropped when the invitation is revoked, when it
-is redeemed, whenever a new invitation is issued, and once at API start for
-the ones that ran out while nothing was running.
+is redeemed, whenever a new invitation is issued, on every inventory pass for
+the ones that simply ran out, and once at API start for the ones that ran out
+while nothing was running.
 
 **It is opt-in, not automatic.** An installation with an overlay still enrols
 the ordinary way by default. Probes that can reach the platform have no reason

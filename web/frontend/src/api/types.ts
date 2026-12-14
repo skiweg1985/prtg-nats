@@ -886,6 +886,8 @@ export interface OverlayPeer {
    * when the tunnel may be used, this says whether it is being used.
    */
   last_state: string | null
+  /** When the probe last confirmed that state, ISO 8601 in UTC. */
+  last_state_at: string | null
 }
 
 export type OverlayMode = 'off' | 'auto' | 'on'

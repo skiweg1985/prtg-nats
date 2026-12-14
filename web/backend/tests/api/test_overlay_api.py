@@ -126,6 +126,10 @@ async def test_a_peer_reports_its_mode_and_the_path_it_is_on(
     assert peer["address"] == "10.83.1.0"
     assert peer["mode"] == "auto"
     assert peer["last_state"] == "tunnel"
+    # When the probe said so, in UTC, so a state from last month cannot pass
+    # for today's.
+    assert peer["last_state_at"].endswith("Z")
+    assert RuntimeFileStore(settings).read_probe(PROBE).overlay_last_state_at
 
 
 @pytest.mark.parametrize(
@@ -164,6 +168,41 @@ async def test_an_action_on_an_unknown_probe_fails_before_a_job_exists(
 
     jobs = await client.get("/api/v1/jobs")
     assert jobs.json() == []
+
+
+@pytest.mark.parametrize("mode", ["auto", "on"])
+async def test_a_mode_that_needs_the_hub_is_refused_while_the_overlay_is_off(
+    client: AsyncClient, project_dir: Path, mode: str
+) -> None:
+    """ "on" with no hub takes NATS away from the probe; say so before a job."""
+    write_site(project_dir)
+    write_probe_inventory(project_dir, PROBE)
+    await sign_in(client)
+    probe_id = (await client.get("/api/v1/probes")).json()[0]["id"]
+
+    answer = await client.post(
+        "/api/v1/overlay/peers/mode", json={"probe_ids": [probe_id], "mode": mode}
+    )
+
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["error"]["code"] == "overlay.disabled"
+    assert (await client.get("/api/v1/jobs")).json() == []
+
+
+async def test_off_is_never_refused_for_the_overlay_being_off(
+    client: AsyncClient, project_dir: Path
+) -> None:
+    """Taking a probe off the tunnel has to work exactly when there is none."""
+    write_site(project_dir)
+    write_probe_inventory(project_dir, PROBE)
+    await sign_in(client)
+    probe_id = (await client.get("/api/v1/probes")).json()[0]["id"]
+
+    answer = await client.post(
+        "/api/v1/overlay/peers/mode", json={"probe_ids": [probe_id], "mode": "off"}
+    )
+
+    assert answer.status_code == 202, answer.text
 
 
 async def test_an_invitation_reserves_an_address_before_the_probe_exists(

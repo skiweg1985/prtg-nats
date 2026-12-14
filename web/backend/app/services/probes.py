@@ -604,7 +604,15 @@ class ProbeService:
         connection = self.connection_for(inventory)
         info = await self._helper.probe_info(connection)
         observed = parse_probe_info(nats_username, info, now)
-        record_overlay_state(self._runtime, inventory, info.values)
+        # The probe has answered; failing to note its tunnel state must not
+        # turn that answer into "unreachable" and a critical alert.
+        try:
+            record_overlay_state(self._runtime, inventory, info.values, now)
+        except Exception as error:
+            logger.warning(
+                "could not record the overlay state",
+                extra={"probe": nats_username, "error": str(error)},
+            )
         try:
             sensor_response = await self._helper.sensor_list(connection)
         except ProbeUnreachableError:

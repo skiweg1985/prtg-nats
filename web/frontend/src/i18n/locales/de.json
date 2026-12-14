@@ -1454,6 +1454,10 @@
       "incomplete.cause": "Der Stack wurde in diesem Verzeichnis nie eingerichtet, oder das Backend kann ihn nicht lesen.",
       "incomplete.action": "Die Einrichtung auf dem Server ausführen und prüfen, ob runtime/ lesbar eingebunden ist."
     },
+    "overlay": {
+      "disabled": "Das Overlay ist für diese Installation aus.",
+      "disabled.action": "Ein Administrator muss das Overlay einschalten, bevor eine Probe auf „Auto“ oder „An“ gehen kann. „Aus“ geht jederzeit."
+    },
     "jobs": {
       "unknown_type": "Diese Job-Art ist der Plattform nicht bekannt.",
       "orphaned": "Der Worker hat sich nicht zurückgemeldet. Der Job wurde beendet und seine Sperren freigegeben.",

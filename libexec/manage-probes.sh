@@ -112,7 +112,8 @@ write_inventory() {
     # reason; dropping the overlay address here would strand the probe behind
     # its own tunnel, and with ADR 0011 it is also the first management route.
     for carried_key in OVERLAY_ADDRESS OVERLAY_PUBLIC_KEY OVERLAY_MODE \
-      OVERLAY_LAST_STATE NATS_HOST_OVERRIDE PRTG_OBJECT_ID; do
+      OVERLAY_LAST_STATE OVERLAY_LAST_STATE_AT NATS_HOST_OVERRIDE \
+      PRTG_OBJECT_ID; do
       carried_value="$(read_optional_env_value "${destination}" "${carried_key}")"
       [[ -z "${carried_value}" ]] ||
         printf '%s=%s\n' "${carried_key}" "${carried_value}"

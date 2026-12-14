@@ -1,7 +1,7 @@
 ---
 title: Configuration reference
 role: operator
-updated: 2026-11-08
+updated: 2026-12-14
 ---
 
 # Configuration reference
@@ -106,7 +106,8 @@ probe's ordinary address.
 
 The address range cannot be changed while probes hold addresses from it; take
 them off the overlay first. Anything narrower than `/30` or wider than `/8` is
-refused.
+refused. A change replaces the running hub: it applies a new port and new
+peers in place, but its own address only when the interface is created again.
 
 Turning the overlay on needs the `overlay.enable` permission, which only the
 administrator role carries. It creates a container with network-admin rights

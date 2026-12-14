@@ -30,6 +30,7 @@ import ipaddress
 import re
 import shutil
 import subprocess
+import time
 from base64 import b64decode, b64encode
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -413,25 +414,41 @@ class OverlayRuntime:
         path.unlink()
         return True
 
-    def prune_pending_peers(self, keep: Iterable[str]) -> tuple[str, ...]:
+    def prune_pending_peers(
+        self, keep: Iterable[str], *, settle_seconds: float = 0
+    ) -> tuple[str, ...]:
         """Drop every reservation whose invitation is no longer open.
 
         Not housekeeping. A reservation is a working overlay key, and an
         invitation expires while the key it handed out would not - so the key
         has to go when the invitation does. Called wherever the set of open
-        invitations changes, and once at startup for the ones that expired
-        while nothing was running.
+        invitations changes, on every inventory pass, and once at startup for
+        the ones that expired while nothing was running.
+
+        ``settle_seconds`` spares a reservation written that recently. The
+        file is written before the request that issues the invitation
+        commits, so a prune running alongside cannot see that invitation yet
+        and would take the key of one that is perfectly open.
         """
         keeping = set(keep)
+        settled = time.time() - settle_seconds
         dropped = []
         for peer in self.pending_peers():
             if peer.token_id in keeping:
+                continue
+            if settle_seconds and self._written_after(peer.token_id, settled):
                 continue
             self.drop_pending_peer(peer.token_id)
             dropped.append(peer.token_id)
         if dropped:
             logger.info("overlay reservations dropped", extra={"count": len(dropped)})
         return tuple(dropped)
+
+    def _written_after(self, token_id: str, moment: float) -> bool:
+        try:
+            return self._pending_path(token_id).stat().st_mtime > moment
+        except OSError:
+            return False
 
     # --- Peers --------------------------------------------------------------
 

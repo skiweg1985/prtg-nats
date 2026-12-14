@@ -296,7 +296,7 @@ async def _cmd_overlay(args: argparse.Namespace) -> None:
         print("The overlay hub is stopped.")
         print("Every probe keeps its address and key, and still reaches this")
         print('host the ordinary way. Probes left in mode "on" reach NATS only')
-        print('through the tunnel - put them back with "overlay mode USER auto".')
+        print('through the tunnel - take them off it with "overlay mode USER off".')
         return
 
     if args.action == "init":
