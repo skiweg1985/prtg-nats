@@ -204,6 +204,22 @@ phase_checkout() {
   printf 'Checkout is at %s.\n' "$(git rev-parse HEAD)"
 }
 
+# What the build stamps into the images, the same three values
+# export_build_stamp in prtg-nats sets on the shell path. GIT_VERSION was
+# missing here, so an installation updated from the interface showed a bare
+# commit even when it stood exactly on a release tag.
+#
+# Every value may come out empty, never fail: these used to be prefix
+# assignments, where a failing git did not stop the script, and a stamp is
+# not worth aborting an update over - a checkout git refuses to read for
+# another owner is enough to make it fail.
+export_build_stamp() {
+  GIT_COMMIT="$(git rev-parse HEAD 2>/dev/null || printf '')"
+  GIT_REF="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || printf '')"
+  GIT_VERSION="$(git describe --tags --dirty 2>/dev/null || printf '')"
+  export GIT_COMMIT GIT_REF GIT_VERSION
+}
+
 # The long one, and the last one that can still be undone: nothing has been
 # replaced while this runs. A build that fails leaves the running stack
 # exactly as it was.
@@ -216,9 +232,8 @@ phase_build() {
   require_checkout || return 1
   phase_marker build
   printf 'Building the images...\n'
-  GIT_COMMIT="$(git rev-parse HEAD)" \
-    GIT_REF="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || printf '')" \
-    docker compose --project-directory "${CHECKOUT}" build --pull || return 1
+  export_build_stamp
+  docker compose --project-directory "${CHECKOUT}" build --pull || return 1
   printf 'Build finished.\n'
 }
 
@@ -233,9 +248,8 @@ phase_recreate() {
   require_checkout || return 1
   phase_marker recreate
   printf 'Recreating the stack...\n'
-  GIT_COMMIT="$(git rev-parse HEAD)" \
-    GIT_REF="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || printf '')" \
-    docker compose --project-directory "${CHECKOUT}" up -d --remove-orphans || return 1
+  export_build_stamp
+  docker compose --project-directory "${CHECKOUT}" up -d --remove-orphans || return 1
   printf 'Stack recreated.\n'
   recreate_proxy_if_stale || return 1
 }
