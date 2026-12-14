@@ -18,5 +18,9 @@ RUN npm run build
 # copies them in at start - a build baked directly into /srv/www would be
 # hidden by that mount.
 FROM alpine:3.21
+
+# The Alpine base trails its own security fixes until the next point image;
+# upgrading at build time takes them now.
+RUN apk upgrade --no-cache
 COPY --from=build /build/dist /dist
 CMD ["true"]
