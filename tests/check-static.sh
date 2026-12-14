@@ -1647,9 +1647,10 @@ overlay_watcher_sandbox() {
     sed -e "s|^CONFIG=.*|CONFIG=\"${sandbox}/overlay.env\"|" \
       -e "s|^STATE=.*|STATE=\"${sandbox}/overlay-state\"|" \
       -e "s|^WG_CONFIG=.*|WG_CONFIG=\"${sandbox}/wg.conf\"|" \
+      -e "s|^MPP_CONFIG=.*|MPP_CONFIG=\"${sandbox}/prtg-probe.toml\"|" \
       > "${sandbox}/watch"
   chmod 0755 "${sandbox}/watch"
-  for tool in ip wg systemctl getent logger; do
+  for tool in ip wg systemctl getent logger dpkg-query; do
     cat > "${sandbox}/bin/${tool}" <<STUBEOF
 #!/usr/bin/env bash
 sandbox="${sandbox}"
@@ -1680,6 +1681,11 @@ STUBEOF
   cat >> "${sandbox}/bin/getent" <<'STUBEOF'
 printf '192.0.2.30      STREAM hub.example.test\n'
 printf '192.0.2.30      DGRAM\n'
+STUBEOF
+  # The installed prtgmpprobe, as the scenario writes it; none by default.
+  cat >> "${sandbox}/bin/dpkg-query" <<'STUBEOF'
+[[ -s "${sandbox}/mpp-version" ]] || exit 1
+printf '%s' "$(cat "${sandbox}/mpp-version")"
 STUBEOF
   chmod 0755 "${sandbox}"/bin/*
   printf 'MODE=on\nNATS_HOST_IP=192.0.2.10\nNATS_PORT=23561\n' \
@@ -1769,6 +1775,73 @@ overlay_watcher_reresolve_scenario() {
 check "the watcher looks a hub name up again once the handshakes stop" \
   "$(overlay_watcher_reresolve_scenario)" \
   "fresh=0 name=1,1 address=0,1"
+
+# prtgmpprobe 4.x dials the core's probe adapter instead of NATS. With a core
+# address the watcher routes both, the core only on the adapter port and over
+# UDP and TCP, adds nothing twice, and takes every rule away in mode off.
+# Which path it measures follows the installed package, not the request and
+# not a configuration file a rolled-back 4.x left behind.
+overlay_watcher_core_scenario() {
+  local sandbox=""
+  sandbox="$(mktemp -d)"
+  (
+    overlay_watcher_sandbox "${sandbox}"
+    PATH="${sandbox}/bin:${PATH}"
+    touch "${sandbox}/link-up"
+    # An ip that keeps every rule, so the selectors can be compared whole.
+    cat > "${sandbox}/bin/ip" <<STUBEOF
+#!/usr/bin/env bash
+rules="${sandbox}/rules"
+STUBEOF
+    cat >> "${sandbox}/bin/ip" <<'STUBEOF'
+case "$1 $2" in
+  "link show") exit 0 ;;
+  "rule show")
+    [[ ! -f "${rules}" ]] ||
+      sed 's/^\(.*\)$/100:\tfrom all \1 lookup prtgnats/' "${rules}" ;;
+  "rule add")
+    shift 2
+    selector=()
+    while [[ "$1" != "lookup" ]]; do selector+=("$1"); shift; done
+    printf '%s\n' "${selector[*]}" >> "${rules}" ;;
+  "rule del")
+    [[ -s "${rules}" ]] || exit 2
+    tail -n +2 "${rules}" > "${rules}.next"
+    mv -f -- "${rules}.next" "${rules}" ;;
+  "route get") printf '%s dev eth0 src 192.0.2.99\n' "$3" ;;
+esac
+STUBEOF
+    chmod 0755 "${sandbox}/bin/ip"
+    printf 'MODE=on\nNATS_HOST_IP=192.0.2.10\nNATS_PORT=23561\nCORE_HOST_IP=192.0.2.40\nCORE_PORT=23563\n' \
+      > "${sandbox}/overlay.env"
+
+    "${sandbox}/watch"
+    "${sandbox}/watch"
+    printf 'on=%s ' "$(paste -sd ',' "${sandbox}/rules")"
+    printf 'target=%s ' "$(sed -n 's/^DIRECT_TARGET=//p' "${sandbox}/overlay-state")"
+
+    sed -i 's/^MODE=.*/MODE=off/' "${sandbox}/overlay.env"
+    "${sandbox}/watch"
+    printf 'off=%s ' "$(wc -l < "${sandbox}/rules" | tr -d ' ')"
+
+    # A configuration left behind by a 4.x that was rolled back to 3.x.
+    printf '[transport]\nprotocol = "tcp"\naddress = "192.0.2.40"\n' \
+      > "${sandbox}/prtg-probe.toml"
+    printf '3.11.0-1' > "${sandbox}/mpp-version"
+    sed -i 's/^MODE=.*/MODE=on/' "${sandbox}/overlay.env"
+    "${sandbox}/watch"
+    printf 'rolled-back=%s ' "$(sed -n 's/^DIRECT_TARGET=//p' "${sandbox}/overlay-state")"
+
+    printf '4.3.0-1' > "${sandbox}/mpp-version"
+    "${sandbox}/watch"
+    printf 'with-4x=%s' "$(sed -n 's/^DIRECT_TARGET=//p' "${sandbox}/overlay-state")"
+  )
+  rm -rf -- "${sandbox}"
+}
+
+check "the watcher routes the core next to NATS and measures what the probe dials" \
+  "$(overlay_watcher_core_scenario)" \
+  "on=to 192.0.2.10,to 192.0.2.40 ipproto udp dport 23563,to 192.0.2.40 ipproto tcp dport 23563 target=nats off=0 rolled-back=nats with-4x=core"
 
 # prtgmpprobe 4.x no longer speaks NATS. The pin keeps a probe on 3.x, and
 # the upgrade refuses a 4.x candidate even where the pin was deleted.
@@ -3001,6 +3074,8 @@ render_bootstrap() {
     -e 's|@@OVERLAY_ENDPOINT@@|nats.example.test:51820|' \
     -e 's|@@OVERLAY_HUB_KEY@@|AAAA|' \
     -e 's|@@OVERLAY_NATS_HOST_IP@@|192.0.2.10|' \
+    -e 's|@@OVERLAY_CORE_HOST_IP@@|192.0.2.20|' \
+    -e 's|@@OVERLAY_CORE_PORT@@|23563|' \
     -e "s|@@OVERLAY_FIRST@@|$1|" \
     bootstrap/probe-bootstrap.sh.template
 }

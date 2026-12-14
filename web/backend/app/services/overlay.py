@@ -30,6 +30,7 @@ from app.core.logging import get_logger
 from app.infrastructure import known_hosts
 from app.infrastructure.docker import OVERLAY_IMAGE, DockerAdapter
 from app.infrastructure.overlay import (
+    CORE_ADAPTER_PORT,
     OverlayPeer,
     OverlayRuntime,
     OverlaySettings,
@@ -244,6 +245,11 @@ class OverlayService:
                 await self._docker.remove_overlay_hub()
                 logger.info("overlay hub stopped")
             return
+        # Here rather than only beside a peer change: PRTG_CORE_IP lives in
+        # .env, and a changed core has to reach the hub on the next pass, not
+        # whenever somebody next happens to add a probe.
+        if self._overlay.has_hub_key():
+            self._overlay.write_core_forward()
         replacing = running and (force or await self._hub_image_outdated())
         if running and not replacing:
             return
@@ -317,6 +323,8 @@ class OverlayService:
             subnet=settings.subnet,
             nats_host_ip=site.nats_host_ip,
             nats_port=site.nats_port,
+            core_host_ip=self._overlay.core_host_ip(),
+            core_port=CORE_ADAPTER_PORT,
         )
         public_key = validate_public_key(response.required("overlay_public_key"))
 
@@ -336,7 +344,7 @@ class OverlayService:
     async def set_mode(
         self, username: str, mode: str, *, force: bool = False
     ) -> PeerState:
-        """Change when this probe's NATS traffic takes the tunnel.
+        """Change when this probe's NATS or core traffic takes the tunnel.
 
         Switching to ``off`` deliberately goes over the ordinary address: the
         request takes the tunnel down, and sending it through that same tunnel
@@ -370,6 +378,8 @@ class OverlayService:
             subnet=settings.subnet,
             nats_host_ip=site.nats_host_ip,
             nats_port=site.nats_port,
+            core_host_ip=self._overlay.core_host_ip(),
+            core_port=CORE_ADAPTER_PORT,
         )
         self._runtime.write_probe_overlay(
             username,

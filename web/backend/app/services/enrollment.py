@@ -36,6 +36,7 @@ from app.core.security import hash_session_token
 from app.infrastructure.certificates import fingerprint_of_pem
 from app.infrastructure.helper_signing import HelperSigner
 from app.infrastructure.overlay import (
+    CORE_ADAPTER_PORT,
     INTERFACE,
     OverlayRuntime,
     PendingPeer,
@@ -479,6 +480,8 @@ class EnrollmentService:
                 "@@OVERLAY_ENDPOINT@@": "",
                 "@@OVERLAY_HUB_KEY@@": "",
                 "@@OVERLAY_NATS_HOST_IP@@": "",
+                "@@OVERLAY_CORE_HOST_IP@@": "",
+                "@@OVERLAY_CORE_PORT@@": "",
                 "@@OVERLAY_FIRST@@": "false",
             }
         # The reserved key, never a fresh one: the peer built from its public
@@ -509,6 +512,8 @@ class EnrollmentService:
             "@@OVERLAY_ENDPOINT@@": endpoint,
             "@@OVERLAY_HUB_KEY@@": overlay.ensure_hub_key(),
             "@@OVERLAY_NATS_HOST_IP@@": site.nats_host_ip or "",
+            "@@OVERLAY_CORE_HOST_IP@@": overlay.core_host_ip() or "",
+            "@@OVERLAY_CORE_PORT@@": str(CORE_ADAPTER_PORT),
             "@@OVERLAY_FIRST@@": "true" if pending else "false",
         }
 
@@ -650,6 +655,16 @@ class EnrollmentService:
                 details="this invitation has no reserved overlay peer to set up"
             )
         allowed = f"{settings.subnet},{site.nats_host_ip}/32"
+        # The core as well, for a probe that runs or will run prtgmpprobe
+        # 4.x: a site with no way in has no other path to it either. In the
+        # main table rather than for the adapter port alone, which is fine
+        # here - nothing else of the core is reachable from such a site.
+        # The helper replaces all of this with its own routing at enrolment.
+        core_route: tuple[str, ...] = ()
+        core = overlay.core_host_ip()
+        if core:
+            allowed = f"{allowed},{core}/32"
+            core_route = (f"ip route replace {core}/32 dev {INTERFACE}",)
         # One "sh -c" rather than a line each: every one of these needs root,
         # and ten sudo prompts for one logical step is worse than one.
         # "ip link delete" first so a second run replaces the interface
@@ -671,6 +686,7 @@ class EnrollmentService:
                 f"ip address add {pending.address}/32 dev {INTERFACE}",
                 f"ip link set {INTERFACE} up",
                 f"ip route replace {settings.subnet} dev {INTERFACE}",
+                *core_route,
                 f"ip route replace {site.nats_host_ip}/32 dev {INTERFACE}'",
             )
         )

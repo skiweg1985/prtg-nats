@@ -42,7 +42,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=21
+HELPER_VERSION=22
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -4480,14 +4480,18 @@ upgrade_mpp() {
 # Three modes, and only one of them is about the tunnel itself:
 #
 #   off    no tunnel at all
-#   auto   tunnel up; NATS traffic takes it only while the direct path is down
-#   on     tunnel up; NATS traffic always takes it
+#   auto   tunnel up; probe traffic takes it only while the direct path is down
+#   on     tunnel up; probe traffic always takes it
 #
-# What makes "auto" honest is where the route lives. wg-quick installs none
+# Probe traffic is NATS for prtgmpprobe 3.x and the PRTG core's probe adapter
+# for 4.x. Both are routed, and the watcher measures the one the installed
+# version dials.
+#
+# What makes "auto" honest is where the routes live. wg-quick installs none
 # (Table = off); the overlay subnet goes into the main table once, and the
-# route to the NATS server goes into a table of its own that a single policy
-# rule switches on and off. So the direct path can be measured at any time
-# without moving the route that is carrying traffic.
+# routes to the NATS server and the core go into a table of their own that
+# policy rules switch on and off together. So the direct path can be measured
+# at any time without moving the route that is carrying traffic.
 # ---------------------------------------------------------------------------
 
 overlay_mode() {
@@ -4594,7 +4598,7 @@ overlay_public_key() {
 write_overlay_routing_table() {
   install -d -o root -g root -m 0755 /etc/iproute2/rt_tables.d
   replace_file "${OVERLAY_RT_TABLES}" 0644 : printf \
-    '# Written by prtg-nats. The overlay route to the NATS server.\n%s %s\n' \
+    '# Written by prtg-nats. The overlay routes to the NATS server and the core.\n%s %s\n' \
     "${OVERLAY_ROUTING_TABLE_ID}" "${OVERLAY_ROUTING_TABLE}" ||
     die "Could not write the overlay routing table"
 }
@@ -4610,9 +4614,10 @@ render_overlay_watch() {
 # Written by prtg-nats. Do not edit: replaced whenever the overlay is
 # configured.
 #
-# Decides whether the NATS route through the tunnel applies. The route itself
-# never moves - it sits in its own table, and this only adds or removes the
-# policy rule that points at it.
+# Decides whether the routes through the tunnel apply - the one to the NATS
+# server, and with prtgmpprobe 4.x the one to the PRTG core's probe adapter.
+# The routes themselves never move - they sit in their own table, and this
+# only adds or removes the policy rules that point at it.
 #
 # It also keeps the tunnel up where wg-quick does not: a missing interface is
 # started again, and a hub reached by name is looked up again once the
@@ -4626,12 +4631,15 @@ STATE="/var/lib/prtg-nats-probe-state/overlay-state"
 # shellcheck source=/dev/null
 source "${CONFIG}"
 
+# Where prtgmpprobe 4.x keeps its configuration, read for the transport.
+MPP_CONFIG="${MPP_CONFIG:-/etc/paessler/mpprobe/prtg-probe.toml}"
 MODE="${MODE:-off}"
 INTERFACE="${INTERFACE:-prtgnats0}"
 TABLE="${TABLE:-prtgnats}"
 PRIORITY="${PRIORITY:-100}"
 HANDSHAKE_MAX_AGE="${HANDSHAKE_MAX_AGE:-180}"
 FAILURES_REQUIRED="${FAILURES_REQUIRED:-3}"
+CORE_PORT="${CORE_PORT:-23563}"
 RESTART_INTERVAL="${RESTART_INTERVAL:-300}"
 WG_CONFIG="/etc/wireguard/${INTERFACE}.conf"
 # Without these there is nothing to decide about, and guessing an address to
@@ -4651,8 +4659,8 @@ write_state() {
   local staged=""
 
   staged="$(mktemp "${STATE}.XXXXXX")" || return 1
-  if printf 'DIRECT_OK=%s\nSTREAK=%s\nDIRECT_DEVICE=%s\nROUTE_ACTIVE=%s\nRESTART_ATTEMPT=%s\nCHECKED=%s\n' \
-    "$1" "$2" "$3" "$4" "${restart_attempt}" \
+  if printf 'DIRECT_OK=%s\nSTREAK=%s\nDIRECT_DEVICE=%s\nROUTE_ACTIVE=%s\nRESTART_ATTEMPT=%s\nDIRECT_TARGET=%s\nCHECKED=%s\n' \
+    "$1" "$2" "$3" "$4" "${restart_attempt}" "${target}" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${staged}" &&
     chmod 0644 "${staged}" && mv -f -- "${staged}" "${STATE}"; then
     return 0
@@ -4661,22 +4669,128 @@ write_state() {
   return 1
 }
 
+# The selectors of every rule the tunnel needs, one per line, spelled the way
+# "ip rule show" prints them. NATS as a whole, the core only on the adapter
+# port: the hub forwards nothing else to it, and a sensor on this probe that
+# monitors the core on another port has to keep its ordinary route.
+rule_selectors() {
+  printf 'to %s\n' "${NATS_HOST_IP}"
+  [[ -n "${CORE_HOST_IP:-}" ]] || return 0
+  printf 'to %s ipproto udp dport %s\n' "${CORE_HOST_IP}" "${CORE_PORT}"
+  printf 'to %s ipproto tcp dport %s\n' "${CORE_HOST_IP}" "${CORE_PORT}"
+}
+
+# Read whole before it is searched. "ip rule show | grep -q" under pipefail
+# fails whenever grep finds its line and exits before ip has written the
+# rest: ip dies of SIGPIPE and the pipeline reports the rule as missing. On a
+# probe with the three rules of a 4.x setup that was every third call, and
+# the watcher reported the direct path while the tunnel carried the traffic.
+rule_with() {
+  local rules="$1" selector="$2"
+
+  grep -qF -- "${PRIORITY}:"$'\t'"from all ${selector} lookup ${TABLE}" \
+    <<< "${rules}"
+}
+
+# All of them, not just one: a probe whose NATS rule survived while the core
+# rules did not would report the tunnel while its probe traffic went direct.
 rule_present() {
-  ip rule show 2>/dev/null |
-    grep -q "^${PRIORITY}:.*to ${NATS_HOST_IP} lookup ${TABLE}"
+  local rules="" selector=""
+
+  rules="$(ip rule show 2>/dev/null)" || return 1
+  while IFS= read -r selector; do
+    rule_with "${rules}" "${selector}" || return 1
+  done < <(rule_selectors)
 }
 
 add_rule() {
-  rule_present && return 0
-  ip rule add to "${NATS_HOST_IP}/32" lookup "${TABLE}" \
-    priority "${PRIORITY}" 2>/dev/null || true
+  local rules="" selector=""
+  local -a words=()
+
+  rules="$(ip rule show 2>/dev/null)" || rules=""
+  while IFS= read -r selector; do
+    rule_with "${rules}" "${selector}" && continue
+    read -r -a words <<< "${selector}"
+    # Logged rather than fatal: a kernel or iproute2 without port selectors
+    # (before 4.17) cannot route the core this way, and that is no reason to
+    # leave NATS without its rule. It shows up as a route that never becomes
+    # active, and this line says why.
+    ip rule add "${words[@]}" lookup "${TABLE}" \
+      priority "${PRIORITY}" 2>/dev/null ||
+      logger -t prtg-nats-overlay \
+        "could not add the rule ${selector}; this system may not support it" \
+        2>/dev/null || true
+  done < <(rule_selectors)
 }
 
+# Every rule of this priority and table, whatever it selects, so one left
+# behind for an earlier NATS or core address goes as well. The bound only
+# guards against an ip that reports success without deleting.
 remove_rule() {
-  while rule_present; do
-    ip rule del to "${NATS_HOST_IP}/32" lookup "${TABLE}" \
-      priority "${PRIORITY}" 2>/dev/null || break
+  local attempts=0
+
+  while ((attempts < 16)) &&
+    ip rule del priority "${PRIORITY}" lookup "${TABLE}" 2>/dev/null; do
+    attempts=$((attempts + 1))
   done
+}
+
+# The major version of the installed prtgmpprobe, or nothing. Asked of the
+# package manager, not inferred from a file: prtg-probe.toml is a conffile and
+# stays behind when a probe goes back to 3.x, which is the very case the pin
+# in this helper exists for.
+installed_major() {
+  local version=""
+
+  if command -v dpkg-query >/dev/null 2>&1; then
+    version="$(dpkg-query -W -f='${Version}' prtgmpprobe 2>/dev/null)" ||
+      version=""
+  fi
+  if [[ -z "${version}" ]] && command -v rpm >/dev/null 2>&1; then
+    version="$(rpm -q --qf '%{VERSION}' prtgmpprobe 2>/dev/null)" ||
+      version=""
+  fi
+  [[ "${version}" =~ ^([0-9]+)\. ]] && printf '%s' "${BASH_REMATCH[1]}"
+  return 0
+}
+
+# The transport 4.x is configured with: "protocol" under [transport], quoted
+# either way TOML allows, in any case. Anything else is QUIC, its default.
+configured_protocol() {
+  local protocol=""
+
+  [[ -r "${MPP_CONFIG}" ]] || {
+    printf 'quic'
+    return 0
+  }
+  protocol="$(awk '
+    /^[[:space:]]*\[/ { section = ($0 ~ /^[[:space:]]*\[transport\][[:space:]]*(#.*)?$/) }
+    section && /^[[:space:]]*protocol[[:space:]]*=/ {
+      value = $0
+      sub(/^[^=]*=[[:space:]]*/, "", value)
+      gsub(/["\047]/, "", value)
+      sub(/[[:space:]#].*$/, "", value)
+      print tolower(value)
+      exit
+    }' "${MPP_CONFIG}" 2>/dev/null)" || protocol=""
+  [[ "${protocol}" == "tcp" ]] || protocol="quic"
+  printf '%s' "${protocol}"
+}
+
+# What the probe on this system actually dials, and so what the direct path
+# has to be measured against: the core's adapter for 4.x, the NATS server for
+# 3.x. Measuring the other one would move traffic for a path nobody uses.
+# Prints "kind host port protocol".
+direct_target() {
+  local major=""
+
+  major="$(installed_major)"
+  if [[ -n "${CORE_HOST_IP:-}" && -n "${major}" ]] && ((major >= 4)); then
+    printf 'core %s %s %s\n' "${CORE_HOST_IP}" "${CORE_PORT}" \
+      "$(configured_protocol)"
+    return 0
+  fi
+  printf 'nats %s %s tcp\n' "${NATS_HOST_IP}" "${NATS_PORT}"
 }
 
 # Seconds since the last handshake, or a number large enough to count as
@@ -4693,17 +4807,19 @@ handshake_age() {
   printf '%s' "$(($(date +%s) - last))"
 }
 
-# The interface the direct path leaves through. While the rule is absent the
-# kernel answers with it directly; while the rule is present the answer would
-# be the tunnel, so the last known direct device is used instead. Falling back
-# to the device that reaches the hub covers the first run after a reboot.
+# The interface the direct path leaves through. Asked without a port: the core
+# rules select the adapter port only, so for the core the kernel names the
+# direct device even while the tunnel carries the probe. For NATS, whose rule
+# takes every port, the answer is the tunnel while the rule is present, and
+# the last known direct device is used instead. Falling back to the device
+# that reaches the hub covers the first run after a reboot.
 direct_device() {
+  local host="$1"
   local device=""
 
-  if ! rule_present; then
-    device="$(ip route get "${NATS_HOST_IP}" 2>/dev/null |
-      sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)"
-  fi
+  device="$(ip route get "${host}" 2>/dev/null |
+    sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)"
+  [[ "${device}" != "${INTERFACE}" ]] || device=""
   [[ -n "${device}" ]] || device="$(state_value DIRECT_DEVICE)"
   if [[ -z "${device}" && -n "${ENDPOINT_ADDRESS:-}" ]]; then
     device="$(ip route get "${ENDPOINT_ADDRESS}" 2>/dev/null |
@@ -4713,24 +4829,50 @@ direct_device() {
   printf '%s' "${device}"
 }
 
-# A TCP connection bound to that interface, which is what makes the test
-# independent of the rule: the packet leaves the way it would if the tunnel
-# were not there at all.
+# A test bound to that interface, which is what makes it independent of the
+# rules: the packet leaves the way it would if the tunnel were not there.
+#
+# TCP is a connection. QUIC is not, and an open TCP port proves nothing about
+# it: on the sites where 4.x was first tried, TCP to the adapter went through
+# while a firewall dropped UDP. So QUIC gets a packet with a reserved version
+# (RFC 9000, section 15), which every QUIC server answers with a Version
+# Negotiation and nothing else - no TLS, no key, no session on the core. A
+# reply that echoes the connection ids proves the adapter heard us over UDP.
 direct_reachable() {
-  local device="$1"
+  local device="$1" host="$2" port="$3" protocol="$4"
 
-  python3 - "${NATS_HOST_IP}" "${NATS_PORT}" "${device}" <<'PYEOF'
+  python3 - "${host}" "${port}" "${protocol}" "${device}" <<'PYEOF'
+import os
 import socket
 import sys
 
-host, port, device = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-connection = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+host, port, protocol, device = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+kind = socket.SOCK_DGRAM if protocol == "quic" else socket.SOCK_STREAM
+connection = socket.socket(socket.AF_INET, kind)
 connection.settimeout(5)
 try:
     if device:
         option = getattr(socket, "SO_BINDTODEVICE", 25)
         connection.setsockopt(socket.SOL_SOCKET, option, device.encode() + b"\0")
-    connection.connect((host, port))
+    if protocol != "quic":
+        connection.connect((host, port))
+        sys.exit(0)
+    destination, source = os.urandom(8), os.urandom(8)
+    # Long header, then version 0x1a2a3a4a, then both connection ids. Padded to
+    # the 1200 bytes a server may insist on before it answers at all.
+    packet = b"\xc0" + bytes.fromhex("1a2a3a4a") + b"\x08" + destination
+    packet += b"\x08" + source
+    connection.sendto(packet.ljust(1200, b"\0"), (host, port))
+    answer, _ = connection.recvfrom(2048)
+    # A Version Negotiation carries version zero and swaps the ids.
+    if (
+        len(answer) < 23
+        or not answer[0] & 0x80
+        or answer[1:5] != b"\0\0\0\0"
+        or answer[6:14] != source
+        or answer[15:23] != destination
+    ):
+        sys.exit(1)
 except OSError:
     sys.exit(1)
 finally:
@@ -4849,6 +4991,7 @@ restart_interface() {
 }
 
 restart_attempt="$(state_value RESTART_ATTEMPT)"
+read -r target target_host target_port target_protocol < <(direct_target)
 
 if [[ "${MODE}" != "off" ]] && ! interface_present && restart_interface; then
   exit 0
@@ -4856,6 +4999,10 @@ fi
 
 ip route replace "${NATS_HOST_IP}/32" dev "${INTERFACE}" table "${TABLE}" \
   2>/dev/null || true
+if [[ -n "${CORE_HOST_IP:-}" ]]; then
+  ip route replace "${CORE_HOST_IP}/32" dev "${INTERFACE}" table "${TABLE}" \
+    2>/dev/null || true
+fi
 
 if [[ "${MODE}" != "off" ]]; then
   reresolve_endpoint
@@ -4878,12 +5025,19 @@ case "${MODE}" in
     ;;
 esac
 
-device="$(direct_device)"
+device="$(direct_device "${target_host}")"
 streak="$(state_value STREAK)"
 previous="$(state_value DIRECT_OK)"
 [[ "${streak}" =~ ^[0-9]+$ ]] || streak=0
+# A probe moved from 3.x to 4.x has a streak about the NATS server; counting
+# it towards the core would switch on a measurement that never happened.
+if [[ "$(state_value DIRECT_TARGET)" != "${target}" ]]; then
+  streak=0
+  previous=""
+fi
 
-if direct_reachable "${device}"; then
+if direct_reachable "${device}" "${target_host}" "${target_port}" \
+  "${target_protocol}"; then
   current="true"
 else
   current="false"
@@ -5013,8 +5167,11 @@ render_overlay_wg_config() {
   local keepalive="$6"
 
   # No routes from wg-quick (Table = off): the overlay subnet goes into the
-  # main table below, and the route to the NATS server into its own table, so
-  # a policy rule can switch it without the interface noticing.
+  # main table below, and the routes to the NATS server and the core into
+  # their own table, so policy rules can switch them without the interface
+  # noticing. PostDown takes every rule of that table, whatever it selects:
+  # the core rules come in two, and one for an address changed since would
+  # otherwise outlive the tunnel.
   cat <<EOF
 # Written by prtg-nats. Do not edit: replaced on every change.
 [Interface]
@@ -5023,7 +5180,7 @@ Address = ${address}/32
 Table = off
 PostUp = ip route replace ${OVERLAY_SUBNET_VALUE} dev %i
 PostUp = ${OVERLAY_WATCH_PATH} || true
-PostDown = ip rule del to ${OVERLAY_NATS_HOST_VALUE}/32 lookup ${OVERLAY_ROUTING_TABLE} priority ${OVERLAY_RULE_PRIORITY} 2>/dev/null || true
+PostDown = for attempt in 1 2 3 4 5 6 7 8; do ip rule del priority ${OVERLAY_RULE_PRIORITY} lookup ${OVERLAY_ROUTING_TABLE} 2>/dev/null || break; done
 
 [Peer]
 PublicKey = ${hub_key}
@@ -5045,6 +5202,8 @@ TABLE=${OVERLAY_ROUTING_TABLE}
 PRIORITY=${OVERLAY_RULE_PRIORITY}
 NATS_HOST_IP=${OVERLAY_NATS_HOST_VALUE}
 NATS_PORT=${OVERLAY_NATS_PORT_VALUE}
+CORE_HOST_IP=${OVERLAY_CORE_HOST_VALUE}
+CORE_PORT=${OVERLAY_CORE_PORT_VALUE}
 ENDPOINT_ADDRESS=${endpoint%:*}
 HANDSHAKE_MAX_AGE=180
 FAILURES_REQUIRED=3
@@ -5074,7 +5233,7 @@ configure_overlay() {
   local mode="$1"
   local staged="${STATE_DIR}/overlay-request"
   local hub_key="" endpoint="" address="" subnet="" nats_host="" nats_port=""
-  local keepalive="" allowed=""
+  local core_host="" core_port="" keepalive="" allowed=""
 
   case "${mode}" in
     off | auto | on) ;;
@@ -5088,6 +5247,8 @@ configure_overlay() {
   subnet="$(sed -n 's/^SUBNET=//p' "${staged}" | head -n 1)"
   nats_host="$(sed -n 's/^NATS_HOST_IP=//p' "${staged}" | head -n 1)"
   nats_port="$(sed -n 's/^NATS_PORT=//p' "${staged}" | head -n 1)"
+  core_host="$(sed -n 's/^CORE_HOST_IP=//p' "${staged}" | head -n 1)"
+  core_port="$(sed -n 's/^CORE_PORT=//p' "${staged}" | head -n 1)"
   keepalive="$(sed -n 's/^KEEPALIVE=//p' "${staged}" | head -n 1)"
   rm -f -- "${staged}"
 
@@ -5103,6 +5264,13 @@ configure_overlay() {
     die "Overlay request carries no usable NATS address"
   [[ "${nats_port}" =~ ^[0-9]{1,5}$ ]] ||
     die "Overlay request carries no usable NATS port"
+  # The core is optional: a platform from before prtgmpprobe 4.x does not
+  # send it, and one without PRTG_CORE_IP has none to send.
+  [[ -z "${core_host}" || "${core_host}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] ||
+    die "Overlay request carries no usable core address"
+  [[ -z "${core_port}" || "${core_port}" =~ ^[0-9]{1,5}$ ]] ||
+    die "Overlay request carries no usable core port"
+  [[ -n "${core_port}" ]] || core_port=23563
   [[ "${keepalive}" =~ ^[0-9]{1,3}$ ]] || keepalive=25
 
   ensure_overlay_package
@@ -5111,14 +5279,18 @@ configure_overlay() {
   write_overlay_watch || die "Could not write the overlay watcher"
   write_overlay_units
 
-  # The subnet and the NATS address both have to reach the interface: the
-  # first carries the management channel, the second is what a fallback moves.
-  # AllowedIPs is also the inbound filter, so leaving the NATS address out
-  # would drop the answers rather than merely fail to route the question.
+  # The subnet, the NATS address and the core all have to reach the
+  # interface: the first carries the management channel, the others are what
+  # a fallback moves - NATS for 3.x, the core's probe adapter for 4.x.
+  # AllowedIPs is also the inbound filter, so leaving one out would drop the
+  # answers rather than merely fail to route the question.
   allowed="${subnet}, ${nats_host}/32"
+  [[ -z "${core_host}" ]] || allowed="${allowed}, ${core_host}/32"
   OVERLAY_SUBNET_VALUE="${subnet}"
   OVERLAY_NATS_HOST_VALUE="${nats_host}"
   OVERLAY_NATS_PORT_VALUE="${nats_port}"
+  OVERLAY_CORE_HOST_VALUE="${core_host}"
+  OVERLAY_CORE_PORT_VALUE="${core_port}"
   write_overlay_config "${mode}" "${hub_key}" "${endpoint}" "${address}" \
     "${allowed}" "${keepalive}"
 
@@ -5200,6 +5372,8 @@ print_overlay_fields() {
     "$(overlay_state_value ROUTE_ACTIVE || printf 'false')"
   printf 'overlay_direct_ok=%s\n' \
     "$(overlay_state_value DIRECT_OK || printf 'unknown')"
+  printf 'overlay_direct_target=%s\n' \
+    "$(overlay_state_value DIRECT_TARGET || printf 'unknown')"
 }
 
 # Only where the overlay is configured: on a probe without it there is no
