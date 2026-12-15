@@ -50,9 +50,10 @@ Creating the invitation does not contact the host and does not create the NATS
 account. An unused invitation therefore leaves no account or inventory behind.
 
 The next page shows the command, the CA fingerprint, and the remaining
-lifetime. Compare the fingerprint with the CA under **Certificates**. The
-checksum inside the command covers the downloaded file, so it differs from
-the certificate fingerprint.
+lifetime. Compare the fingerprint with the CA under **Certificates**, or on
+the server with `sudo ./prtg-nats ca-info`, which prints the same value in
+upper case with colons. The checksum inside the command covers the downloaded
+file, so it differs from the certificate fingerprint.
 
 Treat the command as a secret: until it is used or expires, anyone
 who has it can enroll a host under that NATS account. Cancel the invitation if
