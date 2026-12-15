@@ -11,6 +11,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+from app.domain.core_session import (
+    CoreSession,
+    mask_access_tokens,
+    parse_core_session,
+    parse_core_session_at,
+)
 from app.infrastructure.probe_helper.protocol import HelperResponse
 
 TargetKind = Literal["core", "nats"]
@@ -74,6 +80,10 @@ class ServiceStatus:
     restarts: int | None
     memory_bytes: int | None
     journal: tuple[JournalLine, ...]
+    # 4.x only: whether the PRTG core let the probe in, and when the journal
+    # last said so. None on 3.x and on helpers before 25.
+    core_session: CoreSession | None
+    core_session_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +134,7 @@ def _journal(response: HelperResponse) -> tuple[JournalLine, ...]:
             JournalLine(
                 at=datetime.fromtimestamp(at, UTC),
                 priority=_int(record.get("priority")),
-                message=record.get("message", ""),
+                message=mask_access_tokens(record.get("message", "")),
             )
         )
     return tuple(lines)
@@ -210,5 +220,7 @@ def parse_live_status(response: HelperResponse, measured_at: datetime) -> LiveSt
                 else None
             ),
             journal=_journal(response),
+            core_session=parse_core_session(v.get("core_session")),
+            core_session_at=parse_core_session_at(v.get("core_session_at")),
         ),
     )

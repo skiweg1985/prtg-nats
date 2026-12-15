@@ -71,7 +71,7 @@ import { DeployDialog } from '@/features/deployments/DeployDialog'
 import { LiveStatusCards } from '@/features/probes/LiveStatus'
 import { PrtgNameRow } from '@/features/probes/PrtgName'
 import { PackageUpdateBadge } from '@/features/probes/PackageUpdateBadge'
-import { canMoveToMpp4 } from '@/features/probes/packageMajor'
+import { canMoveToMpp4, packageMajor } from '@/features/probes/packageMajor'
 import { probeName } from '@/features/probes/probeName'
 import { ReturnChannelRow } from '@/features/probes/ReturnChannelRow'
 import { MiniTimeline } from '@/features/sensorLogs/SensorTimeline'
@@ -578,18 +578,23 @@ export function ProbeDetailPage() {
               </PermissionGate>
             }
           >
-            {t('probes.prtg.bannerBody')}
+            {packageMajor(summary.package_version) === 4
+              ? t('probes.prtg.bannerBodyMpp4')
+              : t('probes.prtg.bannerBody')}
           </Banner>
         )}
-      {summary.prtg_registered && data.prtg_registered_by && (
+      {summary.prtg_registered && data.prtg_registered_at && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <p className="text-ink-3 text-xs">
-            {t('probes.prtg.markedBy', {
-              by: data.prtg_registered_by,
-              when: data.prtg_registered_at
-                ? formatRelative(data.prtg_registered_at)
-                : '—',
-            })}
+            {/* No name: nobody ticked it, a 4.x probe signed in to PRTG. */}
+            {data.prtg_registered_by
+              ? t('probes.prtg.markedBy', {
+                  by: data.prtg_registered_by,
+                  when: formatRelative(data.prtg_registered_at),
+                })
+              : t('probes.prtg.markedByProbe', {
+                  when: formatRelative(data.prtg_registered_at),
+                })}
           </p>
           <PermissionGate permission="probe.update">
             <Button

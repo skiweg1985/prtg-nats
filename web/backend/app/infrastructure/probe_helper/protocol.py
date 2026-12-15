@@ -145,7 +145,11 @@ FIELD_SEPARATOR = "\t"
 # Version 24 adds mpp-migrate, the move from prtgmpprobe 3.x to 4.x, and has
 # the APT pin follow the installed major version instead of holding 3.x for
 # good. It refuses the NATS configuration (stage, write-config) on a 4.x probe.
-CURRENT_HELPER_VERSION = 24
+#
+# Version 25 reports whether a 4.x probe holds a session with the PRTG core
+# (core_session in probe-info and probe-status), read from the service's
+# journal, and masks the access token the probe writes there at start.
+CURRENT_HELPER_VERSION = 25
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
 # current version so a probe that is merely a version or two behind is not

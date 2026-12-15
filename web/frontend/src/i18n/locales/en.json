@@ -397,7 +397,9 @@
       "markDone": "Mark as registered",
       "markUndone": "Undo the mark",
       "markedBy": "Registered in PRTG (confirmed by {{by}}, {{when}}).",
-      "alreadyMarked": "Marked as registered in PRTG."
+      "alreadyMarked": "Marked as registered in PRTG.",
+      "bannerBodyMpp4": "Enter the probe's access token in PRTG under Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens. Once the probe signs in to PRTG, this notice goes away by itself.",
+      "markedByProbe": "Registered in PRTG: the probe signed in to PRTG {{when}}."
     },
     "accessKeyMarkDone": "Registered in PRTG - tick it off",
     "overlay": "Overlay",
@@ -527,6 +529,14 @@
       "state": "State",
       "since": "for {{duration}}",
       "dials": "Connects to",
+      "prtgSession": "PRTG sign-in",
+      "prtgSessionRefusedHint": "Access token missing in PRTG, or the probe is not approved",
+      "prtgSessions": {
+        "up": "Signed in",
+        "refused": "Turned away",
+        "down": "Not connected",
+        "none": "No attempt yet"
+      },
       "restarts": "Restarts",
       "serviceMemory": "Memory",
       "lastWarning": "Last warning",

@@ -1,7 +1,7 @@
 ---
 title: Add your first probe
 role: deployer
-updated: 2026-11-08
+updated: 2026-12-15
 ---
 
 # Add your first probe
@@ -124,7 +124,9 @@ Once both steps are done, tick **Registered in PRTG** on the probe's page or
 in the access key dialog. The platform cannot see PRTG, so the tick is the
 operator's own record - until it is set, the probe carries a "PRTG missing"
 badge and is listed under "Needs attention" on the dashboard, instead of
-standing green while PRTG shows nothing.
+standing green while PRTG shows nothing. A prtgmpprobe 4.x probe needs no
+tick: it reports its sign-in to PRTG, and the platform sets it once the core
+has let the probe in.
 
 ## Completion check
 

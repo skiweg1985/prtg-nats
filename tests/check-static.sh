@@ -1900,6 +1900,64 @@ check "the MPP upgrade refuses a candidate above the pinned major" \
     libexec/prtg-nats-probe-helper)" "1"
 check "the NATS configuration is refused on a 4.x probe" \
   "$(grep -c '^    refuse_nats_configuration$' libexec/prtg-nats-probe-helper)" "2"
+# The session a 4.x probe holds with the PRTG core, read from the lines the
+# service logs. Each case is a journal of the current run, as prtgmpprobe
+# 4.3 writes it; 3.x reports nothing at all.
+core_session_scenario() {
+  (
+    # shellcheck disable=SC2034  # read by the functions sourced below
+    MPP_SERVICE="prtg.mpprobe.service"
+    installed="4.3.0-1"
+    lines=""
+    installed_package_version() { printf '%s' "${installed}"; }
+    systemctl() { printf '0123456789abcdef0123456789abcdef\n'; }
+    journalctl() { printf '%b' "${lines}"; }
+    # shellcheck disable=SC1090  # process substitution selects shipped code
+    source <(sed -n '/^print_core_session_fields()/,/^}/p
+      /^package_major()/,/^}/p' libexec/prtg-nats-probe-helper)
+
+    state() { print_core_session_fields | sed -n 's/^core_session=//p'; }
+    refused="10.0 p: QUIC connection established\n"
+    refused+="11.0 p: QUIC probe auth handshake failed: i/o: connection lost\n"
+    refused+="11.0 p: Transport connect failed: QUIC probe auth handshake failed; backing off before retry\n"
+    refused+="11.0 p: Connection ended; backing off before reconnect\n"
+    up="20.0 p: QUIC connection established\n"
+    up+="20.0 p: Setting session protocol version to 6\n"
+    lost="30.0 p: Control read failed: stream I/O error: connection lost; reconnecting\n"
+    lost+="30.0 p: Connection ended; backing off before reconnect\n"
+    unreachable="40.0 p: Transport connect failed: timed out; backing off before retry\n"
+
+    lines="${refused}"; printf 'refused=%s ' "$(state)"
+    lines="${refused}${up}"; printf 'approved=%s ' "$(state)"
+    lines="${refused}${up}${lost}"; printf 'lost=%s ' "$(state)"
+    lines="${refused}${up}${lost}${up}"; printf 'back=%s ' "$(state)"
+    lines="${refused}${unreachable}"; printf 'gone=%s ' "$(state)"
+    lines="${up}"; printf 'at=%s ' \
+      "$(print_core_session_fields | sed -n 's/^core_session_at=//p')"
+    lines=""; printf 'quiet=%s ' "$(state)"
+    installed="3.11.0-1"; lines="${up}"
+    printf '3x=%s' "$(print_core_session_fields | wc -l | tr -d ' ')"
+  )
+}
+
+check "the probe helper reads the PRTG session of a 4.x probe from its journal" \
+  "$(core_session_scenario)" \
+  "refused=refused approved=up lost=down back=up gone=down at=20 quiet=none 3x=0"
+
+# The access token prtgmpprobe 4.x logs at start must not leave the probe with
+# the journal lines probe-status forwards.
+token_mask_scenario() {
+  local masker=""
+  masker="$(sed -n '/^TOKEN = re.compile/p' libexec/prtg-nats-probe-helper)"
+  python3 -c "import re
+${masker}
+print(TOKEN.sub(r'\1:***', 'Access token: 11111111-2222-3333-4444-555555555555:' + 'K' * 52 + '~'))"
+}
+
+check "probe-status masks the access token in the journal lines" \
+  "$(token_mask_scenario)" \
+  "Access token: 11111111-2222-3333-4444-555555555555:***"
+
 check "install-mpp.sh pins the package before it installs it" \
   "$(awk '/^install_debian_package\(\)/,/^}/' install-mpp.sh |
     grep -cE '^  write_mpp_pin$|^    write_mpp_pin$')" "2"

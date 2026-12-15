@@ -1053,5 +1053,8 @@ export interface LiveStatus {
     restarts: number | null
     memory_bytes: number | null
     journal: { at: string; priority: number | null; message: string }[]
+    /** 4.x only: whether the PRTG core let the probe in. Null on 3.x. */
+    core_session: 'up' | 'refused' | 'down' | 'none' | null
+    core_session_at: string | null
   }
 }
