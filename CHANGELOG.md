@@ -18,9 +18,12 @@ the overlay, and the probe page shows the current connection and service.
   asks for confirmation before restarting the probe service.
 - The overlay page follows jobs and marks stale path readings. A lost SSH
   reply no longer causes the same command to run over a second route.
+- Updates started from the web interface now record the Git version in the
+  image so the Updates page can show which version is running.
 - Update enrolled probes to signed helper 26 before rotating credentials.
-  The helper serialises configuration changes. The platform checks the NATS
-  connection before committing and can recover a lost commit reply.
+  Sensor deployments from the shell update older helpers first. The helper
+  serialises configuration changes. The platform checks the NATS connection
+  before committing and can recover a lost commit reply.
 - Administrators can restore a runtime export during setup or maintenance
   and reset administrator access from the host if the API is unavailable.
 
