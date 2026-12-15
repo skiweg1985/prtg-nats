@@ -183,12 +183,13 @@ def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
         staging.inspect(Path(service.export_runtime().archive), work)
 
 
+@pytest.mark.parametrize("revision", ["fc92d48b6910", "f3a8c61d2b47"])
 def test_legacy_snapshot_includes_committed_roles_in_wal(
-    settings: Settings, runtime_web_database: Path
+    settings: Settings, runtime_web_database: Path, revision: str
 ) -> None:
     service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
     service.initialise_runtime()
-    command.downgrade(_alembic_config(), "fc92d48b6910")
+    command.downgrade(_alembic_config(), revision)
     with closing(sqlite3.connect(runtime_web_database)) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("UPDATE user_role SET role='viewer'")
@@ -200,7 +201,7 @@ def test_legacy_snapshot_includes_committed_roles_in_wal(
     staging = RestoreStaging(settings)
     with staging.workspace() as work:
         preview = staging.inspect(path, work, require_database=True).preview
-        assert preview.schema_revision == "fc92d48b6910"
+        assert preview.schema_revision == revision
         assert preview.web_user_count == 1
 
 
@@ -239,6 +240,7 @@ def test_refuse_missing_empty_or_foreign_snapshots(
         "DROP TABLE job_step",
         "DROP TABLE hidden_sensor_stream",
         "ALTER TABLE web_user DROP COLUMN password_hash",
+        "ALTER TABLE probe_record DROP COLUMN prtg_status",
         "DELETE FROM web_user",
         "UPDATE user_role SET role='operator'",
         "UPDATE web_user SET is_active=0",

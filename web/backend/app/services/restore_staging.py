@@ -175,8 +175,16 @@ def _validate_snapshot(database: Path, *, at_head: bool) -> None:
                 )
             }
             required = set(tables[name].columns.keys())
-            if not at_head:
-                required -= {"prtg_registered_at", "prtg_registered_by", "refresh_due"}
+            if not at_head and name == "probe_record":
+                required -= {
+                    "prtg_registered_at",
+                    "prtg_registered_by",
+                    "prtg_declined_object_ids",
+                    "prtg_status",
+                    "prtg_status_checked_at",
+                }
+            if not at_head and name == "probe_observed_state":
+                required.discard("refresh_due")
             if not columns.issuperset(required):
                 raise RestoreInvalidError(
                     details=f"missing or incomplete table: {name}"
