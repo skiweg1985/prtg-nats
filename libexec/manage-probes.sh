@@ -695,7 +695,14 @@ migrate_probe_software() {
   fi
   answer="$(
     {
-      printf 'mpp-migrate\t%s\t%s\t%s\n' "${address}" "${server_name}" "${mode}"
+      if [[ "${address}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ &&
+            "${address}" == "${PRTG_CORE_IP:-}" &&
+            "$(read_optional_env_value "$(probe_path "${username}")" OVERLAY_MODE)" =~ ^(on|auto)$ &&
+            "$(read_optional_env_value "${RUNTIME_DIR}/overlay/settings" ENABLED)" == true ]]; then
+        printf 'mpp-migrate\t%s\t%s\t%s\toverlay\n' "${address}" "${server_name}" "${mode:-apply}"
+      else
+        printf 'mpp-migrate\t%s\t%s\t%s\n' "${address}" "${server_name}" "${mode}"
+      fi
       if [[ -f "${bundle}" ]]; then cat "${bundle}"; else printf 'system\n'; fi
     } | managed_ssh "${username}"
   )" || return

@@ -30,6 +30,7 @@ from app.core.config import Settings
 from app.core.permissions import RoleName
 from app.infrastructure.nats import NatsMonitoringClient
 from app.infrastructure.nats_runtime import NatsRuntime
+from app.infrastructure.probe_helper import CURRENT_HELPER_VERSION
 from app.infrastructure.prtg_core import PrtgCoreStore
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.persistence.models.jobs import JobEvent
@@ -356,9 +357,9 @@ async def test_a_4x_probe_is_provisioned_and_hands_back_its_token(
     token = (await _invite(client, mpp_major=4))["token"]
     transport.responses["probe-info"] = [
         # Before: the repository only, no package.
-        "OK probe-info\npackage=none\nservice=inactive\nhelper_version=28\n",
+        f"OK probe-info\npackage=none\nservice=inactive\nhelper_version={CURRENT_HELPER_VERSION}\n",
         # After: 4.x, configured by probe-admin-tool, no config.yaml.
-        "OK probe-info\npackage=4.3.0-1\nservice=active\nhelper_version=28\n"
+        f"OK probe-info\npackage=4.3.0-1\nservice=active\nhelper_version={CURRENT_HELPER_VERSION}\n"
         f"prtg_identity={TOKEN}\nconfig=none\n",
     ]
     transport.responses["mpp-provision"] = PROVISIONED
@@ -430,8 +431,8 @@ async def test_a_4x_probe_without_a_service_is_waiting_for_its_token(
     configure_core(settings)
     token = (await _invite(client, mpp_major=4))["token"]
     transport.responses["probe-info"] = [
-        "OK probe-info\npackage=none\nservice=inactive\nhelper_version=28\n",
-        "OK probe-info\npackage=4.3.0-1\nservice=inactive\nhelper_version=28\n"
+        f"OK probe-info\npackage=none\nservice=inactive\nhelper_version={CURRENT_HELPER_VERSION}\n",
+        f"OK probe-info\npackage=4.3.0-1\nservice=inactive\nhelper_version={CURRENT_HELPER_VERSION}\n"
         f"prtg_identity={TOKEN}\n",
     ]
     transport.responses["mpp-provision"] = PROVISIONED.replace(
@@ -470,7 +471,7 @@ async def test_a_host_running_a_3x_probe_keeps_its_identity(
     configure_core(settings)
     token = (await _invite(client, mpp_major=4))["token"]
     transport.responses["probe-info"] = (
-        "OK probe-info\npackage=3.11.0-1\nservice=active\nhelper_version=28\n"
+        f"OK probe-info\npackage=3.11.0-1\nservice=active\nhelper_version={CURRENT_HELPER_VERSION}\n"
         "config=/etc/paessler/mpprobe/config.yaml\n" + probe_id
     )
 
@@ -503,7 +504,7 @@ async def test_a_3x_configuration_left_on_the_host_keeps_its_identity(
     configure_core(settings)
     token = (await _invite(client, mpp_major=4))["token"]
     transport.responses["probe-info"] = (
-        f"OK probe-info\npackage={package}\nservice=inactive\nhelper_version=28\n"
+        f"OK probe-info\npackage={package}\nservice=inactive\nhelper_version={CURRENT_HELPER_VERSION}\n"
         "prtg_identity=none\nconfig=/etc/paessler/mpprobe/config.yaml\n"
         "id=11111111-2222-3333-4444-555555555555\n"
     )
@@ -539,8 +540,8 @@ async def test_a_reenrolled_4x_probe_gets_one_name_everywhere(
         probe_name="Altname",
     )
     transport.responses["probe-info"] = [
-        "OK probe-info\npackage=none\nservice=inactive\nhelper_version=28\n",
-        "OK probe-info\npackage=4.3.0-1\nservice=active\nhelper_version=28\n"
+        f"OK probe-info\npackage=none\nservice=inactive\nhelper_version={CURRENT_HELPER_VERSION}\n",
+        f"OK probe-info\npackage=4.3.0-1\nservice=active\nhelper_version={CURRENT_HELPER_VERSION}\n"
         f"prtg_identity={TOKEN}\nconfig=none\n",
     ]
     transport.responses["mpp-provision"] = PROVISIONED
@@ -569,7 +570,7 @@ async def test_a_probe_already_on_4x_keeps_the_name_it_has(
     configure_core(settings)
     token = (await _invite(client, mpp_major=4))["token"]
     moved = (
-        "OK probe-info\npackage=4.3.0-1\nservice=active\nhelper_version=28\n"
+        f"OK probe-info\npackage=4.3.0-1\nservice=active\nhelper_version={CURRENT_HELPER_VERSION}\n"
         f"prtg_identity={TOKEN}\nconfig=/etc/paessler/mpprobe/config.yaml\n"
         f"id={PROBE_ID}\nname=Hamburg\n"
     )
@@ -601,7 +602,7 @@ async def test_a_host_the_repository_could_not_reach_is_turned_away(
     configure_core(settings)
     token = (await _invite(client, mpp_major=4))["token"]
     transport.responses["probe-info"] = (
-        "OK probe-info\npackage=none\nservice=inactive\nhelper_version=28\n"
+        f"OK probe-info\npackage=none\nservice=inactive\nhelper_version={CURRENT_HELPER_VERSION}\n"
     )
 
     job_id = await report_in(
@@ -633,7 +634,7 @@ async def test_a_refused_provisioning_leaves_the_probe_to_retry(
     configure_core(settings)
     token = (await _invite(client, mpp_major=4))["token"]
     transport.responses["probe-info"] = (
-        "OK probe-info\npackage=none\nservice=inactive\nhelper_version=28\n"
+        f"OK probe-info\npackage=none\nservice=inactive\nhelper_version={CURRENT_HELPER_VERSION}\n"
     )
     transport.responses["mpp-provision"] = ProbeRejectedError(
         params={"probe": "mpp-berlin", "command": "mpp-provision"},
@@ -664,7 +665,7 @@ async def test_a_3x_invitation_still_enrols_over_nats(
     configure_core(settings)
     token = (await _invite(client))["token"]
     transport.responses["probe-info"] = (
-        "OK probe-info\npackage=3.11.0-1\nservice=active\nhelper_version=28\n"
+        f"OK probe-info\npackage=3.11.0-1\nservice=active\nhelper_version={CURRENT_HELPER_VERSION}\n"
     )
 
     job_id = await report_in(client, token, package_installed=True)

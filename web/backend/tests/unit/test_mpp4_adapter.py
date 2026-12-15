@@ -205,10 +205,10 @@ def test_the_probe_id_is_read_from_the_token(
     assert probe_id_of_identity(identity) == expected
 
 
-# --- The one request with four arguments ------------------------------------
+# --- The two 4.x requests with four arguments -------------------------------
 
 
-def test_only_mpp_provision_carries_a_fourth_argument() -> None:
+def test_only_mpp4_requests_carry_a_fourth_argument() -> None:
     request = HelperRequest(
         command=HelperCommand.MPP_PROVISION,
         arguments=("192.0.2.20", "prtg.example.test", "Berlin", "check"),
@@ -216,8 +216,13 @@ def test_only_mpp_provision_carries_a_fourth_argument() -> None:
     assert request.encode() == (
         "mpp-provision\t192.0.2.20\tprtg.example.test\tBerlin\tcheck\n"
     )
+    migrate = HelperRequest(
+        command=HelperCommand.MPP_MIGRATE,
+        arguments=("192.0.2.20", "-", "check", "overlay"),
+    )
+    assert migrate.encode() == "mpp-migrate\t192.0.2.20\t-\tcheck\toverlay\n"
     with pytest.raises(ProbeProtocolError) as three:
-        HelperRequest(command=HelperCommand.MPP_MIGRATE, arguments=("a", "b", "c", "d"))
+        HelperRequest(command=HelperCommand.MPP_UPGRADE, arguments=("a", "b", "c", "d"))
     assert "at most 3 arguments" in (three.value.details or "")
     with pytest.raises(ProbeProtocolError) as four:
         HelperRequest(

@@ -483,14 +483,21 @@ a failure. The upgrade stays within the probe's major version.
 
 `POST /probes/actions/mpp-migrate` moves 3.x probes to `prtgmpprobe` 4.x and
 keeps their probe id. It takes `"check_only": true` to let each probe connect
-to the PRTG core once with a throwaway configuration and change nothing, and
+to the PRTG core once without changing the installed probe package, and
 `"finish_pending"` as above. The core address is `PRTG_CORE_IP`, or the host of
 the stored PRTG core URL; with neither the job fails with
 `probe.migration_core_missing`. The job result carries `state` (`checked`,
-`migrated` or `current`), `protocol`, `via` (`direct` or `tunnel`) and
+`migrated` or `current`), `protocol`, `via` (`direct` or `tunnel` for a
+known adapter route, `unknown` if lookup fails, `none` if already current) and
 `identity`, the access token to enter in PRTG. A probe service that is not
 running afterwards is logged, not failed: a 4.x probe is refused until its
 token is in PRTG.
+
+Helper 29 uses the route for the successful transport and adapter port,
+including a tunnel already in use before the first attempt. For an active
+overlay predating the core route, the check temporarily adds the hub's
+`PRTG_CORE_IP` to the peer and routing table. The move persists it. The job
+updates older helpers automatically, including for a check.
 
 `DELETE /probes/{id}` removes the management access and the inventory; the
 probe keeps running and stays connected - but its NATS account always goes:

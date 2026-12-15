@@ -52,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=28
+HELPER_VERSION=29
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -4946,38 +4946,109 @@ valid_core_name() {
   [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]]
 }
 
-# The core's adapter rules of the overlay, added for the check in step 1 when
-# the direct path does not reach the core. Only while the tunnel handshakes:
-# a rule into a dead tunnel proves nothing.
-add_core_overlay_rules() {
-  local core="" port="" table="" priority="" age=""
+# The core's adapter rules select by port. Looking up the address alone
+# reports the ordinary uplink even on a probe using the tunnel exclusively.
+core_path() {
+  local address="$1" proto="$2" route=""
+  [[ "${proto}" != quic ]] || proto=udp
+  if [[ ! "${address}" =~ ^[0-9.]+$ ]]; then
+    # Only an unambiguous DNS result can identify the route the tool used.
+    address="$(getent ahostsv4 "${address}" 2>/dev/null | awk '{print $1}' | sort -u)" || address=""
+    if [[ -z "${address}" || "${address}" == *$'\n'* ]]; then
+      printf unknown
+      return 0
+    fi
+  fi
+  if ! route="$(ip -4 route get "${address}" ipproto "${proto}" dport 23563 2>/dev/null)"; then
+    printf unknown
+  elif [[ " ${route} " == *" dev ${OVERLAY_INTERFACE} "* ]]; then
+    printf tunnel
+  else
+    printf direct
+  fi
+}
 
-  core="$(overlay_config_value CORE_HOST_IP)"
-  port="$(overlay_config_value CORE_PORT)"
-  table="$(overlay_config_value TABLE)"
-  priority="$(overlay_config_value PRIORITY)"
-  [[ -n "${core}" && -n "${port}" && -n "${table}" && -n "${priority}" ]] ||
-    return 1
-  age="$(overlay_handshake_age)"
-  [[ "${age}" =~ ^[0-9]+$ ]] && ((age <= 180)) || return 1
-  ip rule add to "${core}" ipproto udp dport "${port}" lookup "${table}" \
-    priority "${priority}" 2>/dev/null || return 1
-  ip rule add to "${core}" ipproto tcp dport "${port}" lookup "${table}" \
-    priority "${priority}" 2>/dev/null || true
+# The overlay lock is held throughout. Never restart the interface carrying
+# this very management request. Remember only changes made by this check.
+prepare_core_overlay() {
+  local address="$1" live="" peer="" allowed="" routes=""
+  [[ "${address}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+  [[ -f "${OVERLAY_CONFIG}" ]] || return 1
+  MPP4_TABLE="$(overlay_config_value TABLE)"
+  MPP4_PRIORITY="$(overlay_config_value PRIORITY)"
+  [[ -n "${MPP4_TABLE}" && -n "${MPP4_PRIORITY}" ]] || return 1
+  live="$(wg show "${OVERLAY_INTERFACE}" allowed-ips)" || return 1
+  [[ "${live}" != *$'\n'* ]] || return 1
+  read -r peer allowed <<< "${live}"
+  [[ -n "${peer}" && -n "${allowed}" && "${allowed}" != '(none)' ]] || return 1
+  [[ "$(sed -n 's/^PublicKey = //p' "${OVERLAY_CONFIG}")" == "${peer}" ]] || return 1
+  allowed="${allowed// /,}"
+  if [[ ",${allowed}," != *",${address}/32,"* ]]; then
+    wg set "${OVERLAY_INTERFACE}" peer "${peer}" allowed-ips "${allowed},${address}/32" || return 1
+    MPP4_PEER="${peer}"
+    MPP4_PREVIOUS_ALLOWED="${allowed}"
+  fi
+  routes="$(ip -4 route show table "${MPP4_TABLE}" exact "${address}/32")" || return 1
+  if [[ -z "${routes}" ]]; then
+    ip -4 route add "${address}/32" dev "${OVERLAY_INTERFACE}" table "${MPP4_TABLE}" || return 1
+    MPP4_ADDED_ROUTE=true
+  else
+    [[ " ${routes} " == *" dev ${OVERLAY_INTERFACE} "* ]] || return 1
+  fi
+  MPP4_CORE="${address}"
+}
+
+add_core_overlay_rules() {
+  local proto="" selector="" rules=""
+  rules="$(ip rule show)" || return 1
+  for proto in udp tcp; do
+    selector="to ${MPP4_CORE} ipproto ${proto} dport 23563 lookup ${MPP4_TABLE}"
+    if ! grep -qFx "${MPP4_PRIORITY}:"$'\t'"from all ${selector}" <<< "${rules}"; then
+      ip rule add to "${MPP4_CORE}" ipproto "${proto}" dport 23563 \
+        lookup "${MPP4_TABLE}" priority "${MPP4_PRIORITY}" || return 1
+      MPP4_ADDED_RULES+=("${proto}")
+    fi
+    [[ "$(core_path "${MPP4_CORE}" "${proto}")" == tunnel ]] || return 1
+  done
 }
 
 remove_core_overlay_rules() {
-  local core="" port="" table="" priority=""
+  local proto=""
+  for proto in "${MPP4_ADDED_RULES[@]}"; do
+    ip rule del to "${MPP4_CORE}" ipproto "${proto}" dport 23563 \
+      lookup "${MPP4_TABLE}" priority "${MPP4_PRIORITY}" || true
+  done
+  MPP4_ADDED_RULES=()
+  if [[ "${MPP4_ADDED_ROUTE:-}" == true ]]; then
+    ip -4 route del "${MPP4_CORE}/32" dev "${OVERLAY_INTERFACE}" table "${MPP4_TABLE}" || true
+    MPP4_ADDED_ROUTE=false
+  fi
+  if [[ -n "${MPP4_PREVIOUS_ALLOWED:-}" ]]; then
+    wg set "${OVERLAY_INTERFACE}" peer "${MPP4_PEER}" allowed-ips "${MPP4_PREVIOUS_ALLOWED}" || true
+    MPP4_PREVIOUS_ALLOWED=""
+  fi
+}
 
-  core="$(overlay_config_value CORE_HOST_IP)"
-  port="$(overlay_config_value CORE_PORT)"
-  table="$(overlay_config_value TABLE)"
-  priority="$(overlay_config_value PRIORITY)"
-  [[ -n "${core}" ]] || return 0
-  ip rule del to "${core}" ipproto udp dport "${port}" lookup "${table}" \
-    priority "${priority}" 2>/dev/null || true
-  ip rule del to "${core}" ipproto tcp dport "${port}" lookup "${table}" \
-    priority "${priority}" 2>/dev/null || true
+render_core_env() {
+  sed '/^CORE_HOST_IP=/d; /^CORE_PORT=/d' "${OVERLAY_CONFIG_ENV}" || return 1
+  printf 'CORE_HOST_IP=%s\nCORE_PORT=23563\n' "${MPP4_CORE}"
+}
+
+persist_core_overlay() {
+  [[ -n "${MPP4_CORE:-}" ]] || return 0
+  local allowed=""
+  allowed="$(sed -n 's/^AllowedIPs = //p' "${OVERLAY_CONFIG}")"
+  [[ -n "${allowed}" && "${allowed}" != *$'\n'* ]] || die 'Invalid overlay AllowedIPs'
+  if [[ ",${allowed// /}," != *",${MPP4_CORE}/32,"* ]]; then
+    replace_file "${OVERLAY_CONFIG}" 0600 : sed \
+      "/^AllowedIPs = /s|$|, ${MPP4_CORE}/32|" "${OVERLAY_CONFIG}" || die 'Cannot save the core peer route'
+  fi
+  if [[ "$(overlay_config_value CORE_HOST_IP)" != "${MPP4_CORE}" ||
+        "$(overlay_config_value CORE_PORT)" != 23563 ]]; then
+    replace_file "${OVERLAY_CONFIG_ENV}" 0600 : render_core_env || die 'Cannot save the core address'
+  fi
+  MPP4_PREVIOUS_ALLOWED=""
+  MPP4_ADDED_ROUTE=false
 }
 
 # What a failed provisioning wrote, moved out of the probe's way so the
@@ -5099,25 +5170,49 @@ try_mpp4_protocols() {
   return 1
 }
 
-# MPP4_PROTOCOL and MPP4_VIA: how this probe reaches the core, checked by
-# connecting once. A probe that reaches the core only through the tunnel:
-# the overlay routes the core for 4.x only, so it is routed by hand for the
-# check and left in place when the caller goes ahead - the watcher takes it
-# from there. The caller removes it again where it stops.
+# An initial success can already be using the tunnel. Ask the kernel about
+# the winning transport while the watcher is locked, before undoing rules.
 check_mpp4_connection() {
   local work="$1"
   local address="$2"
   local wait_for_tunnel="$3"
+  local mode="" configured="" age="" connected=false
   shift 3
 
-  MPP4_VIA="direct"
-  try_mpp4_protocols "${work}" "$@" && return 0
-  [[ "${wait_for_tunnel}" == "true" ]] && wait_for_overlay_handshake 60
-  if add_core_overlay_rules && try_mpp4_protocols "${work}" "$@"; then
-    MPP4_VIA="tunnel"
-    return 0
+  mode="$(overlay_mode)"
+  configured="$(overlay_config_value CORE_HOST_IP)"
+  if [[ "${mode}" != on ]] && try_mpp4_protocols "${work}" "$@"; then
+    MPP4_VIA="$(core_path "${address}" "${MPP4_PROTOCOL}")"
+    connected=true
   fi
-  remove_core_overlay_rules
+  if [[ "${mode}" == on || "${mode}" == auto ]]; then
+    # A URL-derived address must not expand the hub's allowed destinations.
+    if [[ "${configured}" == "${address}" || "${MPP4_ROUTE_CORE:-}" == overlay ]]; then
+      [[ -z "${configured}" || "${configured}" == "${address}" ]] ||
+        die 'The overlay points to another PRTG core; reapply its mode before migrating'
+      # A missing tunnel must not strand an auto probe with a working uplink.
+      if [[ "${connected}" == false || "${mode}" == on ]] ||
+        ip link show "${OVERLAY_INTERFACE}" >/dev/null 2>&1; then
+        prepare_core_overlay "${address}" ||
+          die 'Cannot prepare the PRTG core route; check the overlay peer and its routing table'
+      fi
+    fi
+  fi
+  [[ "${connected}" == false ]] || return 0
+  if [[ -n "${MPP4_CORE:-}" ]]; then
+    [[ "${wait_for_tunnel}" == true ]] && wait_for_overlay_handshake 60
+    age="$(overlay_handshake_age)"
+    if [[ "${mode}" == on ]] || { [[ "${age}" =~ ^[0-9]+$ ]] && ((age <= 180)); }; then
+      add_core_overlay_rules || die 'Cannot route UDP and TCP port 23563 through the overlay'
+      if try_mpp4_protocols "${work}" "$@"; then
+        MPP4_VIA="$(core_path "${address}" "${MPP4_PROTOCOL}")"
+        [[ "${MPP4_VIA}" == tunnel ]] || die 'The PRTG adapter route changed during the tunnel check'
+        return 0
+      fi
+    fi
+  elif [[ "${mode}" == on ]]; then
+    die 'No PRTG core route for this tunnel; check PRTG_CORE_IP on the platform'
+  fi
   die "The check against the PRTG core at ${address}:23563 failed over QUIC and TCP: $(
     tr -s '\n' ' ' < "${work}/error" | cut -c1-300
   )"
@@ -5221,7 +5316,11 @@ report_current_mpp4() {
 # it. A global, not a local: the trap runs after the caller has returned.
 make_mpp4_work() {
   MPP4_WORK="$(mktemp -d "${STATE_DIR}/$1.XXXXXX")"
-  trap 'rm -rf -- "${MPP4_WORK}"' EXIT
+  MPP4_CORE=""
+  MPP4_PREVIOUS_ALLOWED=""
+  MPP4_ADDED_ROUTE=false
+  MPP4_ADDED_RULES=()
+  trap 'remove_core_overlay_rules; rm -rf -- "${MPP4_WORK}"' EXIT
 }
 
 # An identity key with no configuration beside it: left by a probe whose
@@ -5237,6 +5336,7 @@ migrate_mpp() {
   local address="$1"
   local server_name="$2"
   local mode="${3:-}"
+  local MPP4_ROUTE_CORE="${4:-}"
   local before="" name="" token="" output="" aside=""
   local resume="false"
   local -a common=()
@@ -5287,11 +5387,11 @@ migrate_mpp() {
   check_mpp4_connection "${MPP4_WORK}" "${address}" false "${common[@]}"
 
   if [[ "${mode}" == "check" ]]; then
-    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
     printf 'OK mpp-migrate-checked from=%s to=%s state=checked protocol=%s via=%s\n' \
       "${before}" "${MPP4_TARGET}" "${MPP4_PROTOCOL}" "${MPP4_VIA}"
     return 0
   fi
+  persist_core_overlay
 
   # Step 2: exactly the release that was checked. An explicit version is not
   # held back by the pin, which follows the installed major version from here.
@@ -5304,7 +5404,6 @@ migrate_mpp() {
         "${MPP_PACKAGE}=${MPP4_TARGET}" </dev/null 2>&1
     )" || {
       [[ "${resume}" == "true" ]] || restore_mpp3 "${before}" || true
-      [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
       die "Could not install ${MPP_PACKAGE} ${MPP4_TARGET}: $(
         grep -E '^E:' <<<"${output}" | head -n 1 || tail -n 1 <<<"${output}"
       )"
@@ -5320,17 +5419,16 @@ migrate_mpp() {
     output="$(tr -s '\n' ' ' < "${MPP4_WORK}/error" | cut -c1-300)"
     if [[ "${resume}" == "true" ]]; then
       aside="$(set_aside_mpp4_attempt)" || aside=""
-      [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
       die "Provisioning ${MPP_PACKAGE} ${MPP4_TARGET} failed; the 3.x configuration stays and the move can be started again${aside:+ (what it wrote is kept in ${aside})}: ${output}"
     fi
     if restore_mpp3 "${before}"; then
-      [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
       die "Provisioning ${MPP_PACKAGE} ${MPP4_TARGET} failed, so the probe is back on ${before}: ${output}"
     fi
     die "Provisioning ${MPP_PACKAGE} ${MPP4_TARGET} failed and ${before} could not be restored: ${output}"
   fi
 
   # Step 4.
+  MPP4_ADDED_RULES=()
   start_mpp4_service
   printf 'OK mpp-migrated from=%s to=%s state=migrated protocol=%s via=%s service=%s\n' \
     "${before}" "$(installed_package_version)" "${MPP4_PROTOCOL}" "${MPP4_VIA}" \
@@ -5415,18 +5513,17 @@ provision_mpp() {
   check_mpp4_connection "${MPP4_WORK}" "${address}" true "${common[@]}"
 
   if [[ "${mode}" == "check" ]]; then
-    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
     printf 'OK mpp-provision-checked from=%s to=%s state=checked protocol=%s via=%s\n' \
       "${before}" "${MPP4_TARGET}" "${MPP4_PROTOCOL}" "${MPP4_VIA}"
     return 0
   fi
+  persist_core_overlay
 
   output="$(
     LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y \
       -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold \
       "${MPP_PACKAGE}=${MPP4_TARGET}" </dev/null 2>&1
   )" || {
-    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
     die "Could not install ${MPP_PACKAGE} ${MPP4_TARGET}: $(
       grep -E '^E:' <<<"${output}" | head -n 1 || tail -n 1 <<<"${output}"
     )"
@@ -5444,10 +5541,10 @@ provision_mpp() {
   )" || [[ -z "${token}" ]]; then
     output="$(tr -s '\n' ' ' < "${MPP4_WORK}/error" | cut -c1-300)"
     aside="$(set_aside_mpp4_attempt)" || aside=""
-    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
     die "Provisioning ${MPP_PACKAGE} ${MPP4_TARGET} failed; the request can be repeated${aside:+ (what it wrote is kept in ${aside})}: ${output}"
   fi
 
+  MPP4_ADDED_RULES=()
   start_mpp4_service
   printf 'OK mpp-provisioned from=%s to=%s state=provisioned protocol=%s via=%s service=%s\n' \
     "${before}" "$(installed_package_version)" "${MPP4_PROTOCOL}" "${MPP4_VIA}" \
@@ -6493,10 +6590,9 @@ keep_mpp_pin 2>/dev/null || true
 
 IFS=$'\t' read -r command_name argument_one argument_two argument_three \
   argument_four || die "Missing management request"
-# Only mpp-provision takes a fourth argument. Every other request is checked
-# for what it expects up to the third, so a fourth would otherwise pass
-# unnoticed.
-[[ -z "${argument_four:-}" || "${command_name}" == "mpp-provision" ]] ||
+# Only the two 4.x requests validate a fourth argument.
+[[ -z "${argument_four:-}" || "${command_name}" == "mpp-provision" ||
+  "${command_name}" == "mpp-migrate" ]] ||
   die "${command_name} takes at most three arguments"
 
 case "${command_name}" in
@@ -6716,11 +6812,12 @@ case "${command_name}" in
   mpp-migrate)
     [[ -n "${argument_one:-}" && -n "${argument_two:-}" ]] &&
       [[ -z "${argument_three:-}" || "${argument_three}" == "finish-pending" ||
-        "${argument_three}" == "check" ]] ||
-      die "mpp-migrate requires the core address and server name (- for none), and at most the word check or finish-pending"
+        "${argument_three}" == "check" || "${argument_three}" == "apply" ]] &&
+      [[ -z "${argument_four:-}" || "${argument_four}" == overlay ]] ||
+      die "mpp-migrate requires the core address, server name (- for none), optional mode and overlay marker"
     lock_configuration
     lock_overlay
-    migrate_mpp "${argument_one}" "${argument_two}" "${argument_three:-}"
+    migrate_mpp "${argument_one}" "${argument_two}" "${argument_three:-}" "${argument_four:-}"
     ;;
   mpp-provision)
     [[ -n "${argument_one:-}" && -n "${argument_two:-}" &&

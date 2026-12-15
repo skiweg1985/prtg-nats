@@ -19,6 +19,7 @@ from app.core.errors import (
 )
 from app.domain.enums import LogLevel, ServiceState
 from app.infrastructure.helper_signing import HelperSigner
+from app.infrastructure.overlay import OverlayRuntime
 from app.infrastructure.probe_helper import ProbeConnection
 from app.services.mpp4 import require_core_target
 from app.services.probes import ProbeService
@@ -392,9 +393,20 @@ async def mpp_migrate_on(context: JobContext, username: str) -> dict[str, Any]:
             "server_name": server_name or "-",
         },
     )
+    inventory = context.runtime.read_probe(username)
+    overlay = OverlayRuntime(context.settings)
+    # A host from the PRTG API URL is a valid direct target, but only the
+    # site's explicit IPv4 address is forwarded by the overlay hub.
+    route_core = (
+        inventory.on_overlay
+        and inventory.overlay_mode in ("on", "auto")
+        and overlay.settings().enabled
+        and overlay.core_host_ip() == address
+    )
     response = await context.helper.mpp_migrate(
         connection,
         address=address,
+        route_core=route_core,
         server_name=server_name,
         ca_pem=ca_pem,
         check_only=check_only,

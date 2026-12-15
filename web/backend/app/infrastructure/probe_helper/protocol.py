@@ -160,7 +160,9 @@ FIELD_SEPARATOR = "\t"
 # the way mpp-migrate moves one: checked against the core first, then exactly
 # that release installed and provisioned. It is the one request with four
 # arguments.
-CURRENT_HELPER_VERSION = 28
+# Version 29 lets mpp-migrate prepare a legacy overlay for the hub's core
+# address, and reports the kernel path for the successful adapter transport.
+CURRENT_HELPER_VERSION = 29
 CONFIG_RECOVERY_VERSION = 26
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
@@ -315,8 +317,8 @@ class HelperRequest:
     payload: str | None = None
 
     def __post_init__(self) -> None:
-        # The helper refuses a fourth argument to anything but mpp-provision.
-        limit = 4 if self.command is HelperCommand.MPP_PROVISION else 3
+        mpp4 = self.command in (HelperCommand.MPP_PROVISION, HelperCommand.MPP_MIGRATE)
+        limit = 4 if mpp4 else 3
         if len(self.arguments) > limit:
             raise ProbeProtocolError(
                 params={"command": self.command.value},
@@ -328,7 +330,7 @@ class HelperRequest:
         # The helper reads the line with tab as IFS, which drops an empty
         # field and moves the next one into its place. mpp-provision says "-"
         # for an absent server name instead.
-        if self.command is HelperCommand.MPP_PROVISION and "" in self.arguments:
+        if mpp4 and "" in self.arguments:
             raise ProbeProtocolError(
                 params={"command": self.command.value},
                 details="argument is empty",
