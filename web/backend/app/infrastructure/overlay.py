@@ -415,6 +415,12 @@ class OverlayRuntime:
                 found.append(peer)
         return tuple(found)
 
+    def touch_pending_peer(self, token_id: str) -> None:
+        """Mark a reservation as just written, so a prune spares it a while."""
+        path = self._pending_path(token_id)
+        if path.is_file():
+            path.touch()
+
     def drop_pending_peer(self, token_id: str) -> bool:
         """Forget a reservation. True when there was one to forget."""
         path = self._pending_path(token_id)
@@ -434,10 +440,11 @@ class OverlayRuntime:
         invitations changes, on every inventory pass, and once at startup for
         the ones that expired while nothing was running.
 
-        ``settle_seconds`` spares a reservation written that recently. The
-        file is written before the request that issues the invitation
-        commits, so a prune running alongside cannot see that invitation yet
-        and would take the key of one that is perfectly open.
+        ``settle_seconds`` spares a reservation written or touched that
+        recently. The file is written before the request that issues the
+        invitation commits, and touched before the request that redeems it
+        commits, so a prune running alongside sees neither the open
+        invitation nor the job about to take the peer over.
         """
         keeping = set(keep)
         settled = time.time() - settle_seconds

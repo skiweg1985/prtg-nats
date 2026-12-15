@@ -24,6 +24,7 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import EnrollmentTokenInvalidError, RuntimeStateError
 from app.core.security import hash_session_token
+from app.domain.enums import JobStatus
 from app.infrastructure.certificates import fingerprint_of_pem
 from app.infrastructure.helper_signing import HelperSigner
 from app.infrastructure.overlay import (
@@ -45,6 +47,7 @@ from app.infrastructure.overlay import (
 from app.infrastructure.pki import Pki
 from app.infrastructure.runtime_files import RuntimeFileStore, SiteSettings
 from app.persistence.models.inventory import EnrollmentToken
+from app.persistence.models.jobs import Job
 from app.services.auth import Principal
 
 # Long enough that guessing is not a strategy, short enough to retype from a
@@ -57,13 +60,26 @@ TOKEN_BYTES = 32
 DEFAULT_TTL_MINUTES = 60
 
 # How old a reservation has to be before a prune may take it. Far longer than
-# the request that issues an invitation takes to commit, far shorter than the
-# five minutes an invitation lives at the least - so it never keeps an
-# expired key, and never drops one whose invitation is still being written.
+# the request that issues or redeems an invitation takes to commit, far
+# shorter than the five minutes an invitation lives at the least - so it never
+# keeps an expired key for long, and never drops one whose invitation or job
+# is still being written.
 RESERVATION_SETTLE_SECONDS = 60
 
-PROBE = "probe"
-IPERF = "iperf"
+
+class InvitationKind(StrEnum):
+    """What an invitation enrols. A closed set, stored as its plain value.
+
+    A StrEnum rather than a new column type: the database keeps the strings
+    it always had, and a value read back from it still compares equal.
+    """
+
+    PROBE = "probe"
+    IPERF = "iperf"
+
+
+PROBE = InvitationKind.PROBE
+IPERF = InvitationKind.IPERF
 
 # Step one of a tunnel enrolment. Debian and Ubuntu carry wireguard-tools in
 # the main archive; on RHEL 9 it comes from EPEL, which the operator has to
@@ -126,7 +142,7 @@ class IssuedToken:
 class EnrolmentTarget:
     """What the caller asked to create, resolved against the site settings."""
 
-    kind: str
+    kind: InvitationKind
     payload: dict[str, Any]
     expected_host: str | None
     ttl_minutes: int
@@ -229,9 +245,10 @@ class EnrollmentService:
         overlay = OverlayRuntime(self._settings)
         if not overlay.pending_peers():
             return ()
-        open_ids = {record.id for record in await self.list_open(PROBE)}
+        keep = {record.id for record in await self.list_open(PROBE)}
+        keep |= await self._claimed_by_unfinished_jobs()
         dropped = overlay.prune_pending_peers(
-            open_ids, settle_seconds=RESERVATION_SETTLE_SECONDS
+            keep, settle_seconds=RESERVATION_SETTLE_SECONDS
         )
         # Rendering needs the hub key. Without one there is no hub to render
         # for, and the keys are gone either way - which is the part that
@@ -239,6 +256,33 @@ class EnrollmentService:
         if dropped and overlay.has_hub_key():
             overlay.write_hub_config()
         return dropped
+
+    async def _claimed_by_unfinished_jobs(self) -> set[str]:
+        """Redeemed invitations whose enrolment job has not finished yet.
+
+        Redeeming takes the invitation off the open list, but the job it
+        started only takes the peer over into the inventory once it runs -
+        possibly minutes later, behind other jobs, and after the invitation
+        itself expired. Until then the reservation is the only record of the
+        key the probe was handed and of the address it was promised. Once the
+        job has ended, however it ended, the reservation goes: a successful
+        job dropped it itself, and a failed or cancelled one leaves a key
+        nobody will use. A redeemed invitation without its job row is
+        orphaned and gives up its reservation too.
+        """
+        result = await self._db.execute(
+            select(EnrollmentToken.id)
+            .join(Job, Job.id == EnrollmentToken.job_id)
+            .where(
+                EnrollmentToken.kind == PROBE,
+                EnrollmentToken.redeemed_at.is_not(None),
+                EnrollmentToken.revoked_at.is_(None),
+                Job.status.not_in(
+                    [status for status in JobStatus if status.is_terminal]
+                ),
+            )
+        )
+        return set(result.scalars().all())
 
     async def _reserve_overlay_address(self) -> dict[str, str]:
         """Promise this invitation an address, if there is an overlay at all.
@@ -264,7 +308,7 @@ class EnrollmentService:
             "overlay_mode": settings.default_mode,
         }
 
-    async def list_open(self, kind: str) -> list[EnrollmentToken]:
+    async def list_open(self, kind: InvitationKind) -> list[EnrollmentToken]:
         """Invitations that could still be used, newest first."""
         now = datetime.now(UTC)
         result = await self._db.execute(
@@ -279,7 +323,9 @@ class EnrollmentService:
         )
         return list(result.scalars().all())
 
-    async def get(self, token_id: str, *, kind: str | None = None) -> EnrollmentToken:
+    async def get(
+        self, token_id: str, *, kind: InvitationKind | None = None
+    ) -> EnrollmentToken:
         """One invitation by id, in whatever state it is in.
 
         Deliberately unfiltered, unlike list_open(). Redeeming an invitation
@@ -296,8 +342,15 @@ class EnrollmentService:
         return record
 
     async def revoke(
-        self, token_id: str, *, kind: str | None = None
+        self, token_id: str, *, kind: InvitationKind | None = None
     ) -> EnrollmentToken | None:
+        """Withdraw an invitation nobody has redeemed yet.
+
+        ``kind`` is checked against the stored row as well as typed here. The
+        id comes from the URL of one kind's route, and without the check the
+        probe route could withdraw an iperf invitation and the other way
+        round. None leaves the check to the caller.
+        """
         record = await self.get(token_id, kind=kind)
         revoked = await self._db.scalar(
             _update_unspent(record)
@@ -319,7 +372,9 @@ class EnrollmentService:
 
     # --- Redeeming ----------------------------------------------------------
 
-    async def resolve(self, token: str, *, kind: str | None = None) -> EnrollmentToken:
+    async def resolve(
+        self, token: str, *, kind: InvitationKind | None = None
+    ) -> EnrollmentToken:
         """Find a usable token, or refuse without saying which rule it broke.
 
         Looked up by hash, so a database dump does not hand out live
@@ -361,6 +416,13 @@ class EnrollmentService:
         # Raising here rolls the claim back with the rest of the request.
         if expires_at is None or expires_at <= datetime.now(UTC):
             raise EnrollmentTokenInvalidError()
+        if record.kind == PROBE:
+            # Until this request commits, a prune elsewhere sees neither the
+            # claim nor the job. If the invitation runs out in that moment it
+            # is not open any more either, so the reservation would go with
+            # the job about to need it. A fresh timestamp puts it inside the
+            # settling window that also covers an invitation being issued.
+            OverlayRuntime(self._settings).touch_pending_peer(record.id)
 
     # --- What the host fetches ----------------------------------------------
 

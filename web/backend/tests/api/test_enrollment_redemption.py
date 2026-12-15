@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+import os
+import time
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -20,6 +22,7 @@ from app.services.enrollment import (
     PROBE,
     EnrollmentService,
     EnrolmentTarget,
+    InvitationKind,
     IssuedToken,
 )
 from tests.api.test_enrollment import _enable_overlay, _sign_in
@@ -201,3 +204,215 @@ async def test_a_failed_job_insert_leaves_the_invitation_retryable(
 
     retried = await client.post(_callback(invitation), json=report)
     assert retried.status_code == 200, retried.text
+
+
+async def test_two_sessions_redeeming_one_invitation_claim_it_once(
+    invitation: IssuedToken,
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async with session_factory() as first, session_factory() as second:
+        winner = EnrollmentService(first, settings)
+        loser = EnrollmentService(second, settings)
+        claimed = await winner.resolve(invitation.token, kind=invitation.record.kind)
+        stale = await loser.resolve(invitation.token, kind=invitation.record.kind)
+        await winner.redeem(claimed, source_ip="192.0.2.1", reported={"n": 1})
+        await first.commit()
+        with pytest.raises(EnrollmentTokenInvalidError):
+            await loser.redeem(stale, source_ip="192.0.2.2", reported={"n": 2})
+
+    async with session_factory() as db:
+        record = (await db.scalars(select(EnrollmentToken))).one()
+        assert record.source_ip == "192.0.2.1" and record.reported == {"n": 1}
+        assert record.kind == invitation.record.kind
+        assert isinstance(invitation.record.kind, InvitationKind)
+
+
+# --- The reservation between the callback and the job ----------------------
+
+
+async def _tunnel_invitation(
+    settings: Settings, session_factory: async_sessionmaker[AsyncSession]
+) -> IssuedToken:
+    _enable_overlay(settings)
+    async with session_factory.begin() as db:
+        return await EnrollmentService(db, settings).issue(
+            EnrolmentTarget(
+                PROBE,
+                {"nats_username": "mpp-outpost-01", "overlay_bootstrap": True},
+                expected_host=None,
+                ttl_minutes=5,
+            ),
+            None,
+        )
+
+
+def _age(overlay: OverlayRuntime, token_id: str) -> None:
+    # Past the settling window, as a reservation is by the time anybody
+    # reports in from a console.
+    written = time.time() - 600
+    os.utime(overlay.pending_dir / token_id, (written, written))
+
+
+async def _prune(
+    settings: Settings, session_factory: async_sessionmaker[AsyncSession]
+) -> tuple[str, ...]:
+    async with session_factory.begin() as db:
+        return await EnrollmentService(db, settings).prune_overlay_reservations()
+
+
+async def _report_in(
+    client: AsyncClient, invitation: IssuedToken, public_key: str
+) -> str:
+    response = await client.post(
+        _callback(invitation),
+        json={
+            "hostname": "outpost.example.test",
+            "host_keys": ["ssh-ed25519 example"],
+            "overlay_public_key": public_key,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return str(response.json()["job_id"])
+
+
+@pytest.mark.parametrize(
+    "outcome", [JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.SUCCESSFUL]
+)
+async def test_a_redeemed_reservation_is_kept_until_its_job_has_ended(
+    settings: Settings,
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    outcome: JobStatus,
+) -> None:
+    invitation = await _tunnel_invitation(settings, session_factory)
+    overlay = OverlayRuntime(settings)
+    peer = overlay.read_pending_peer(invitation.record.id)
+    assert peer is not None
+    job_id = await _report_in(client, invitation, peer.public_key)
+    _age(overlay, invitation.record.id)
+
+    # Spent, and then out of time while the job is still waiting its turn.
+    async with session_factory.begin() as db:
+        record = await db.get(EnrollmentToken, invitation.record.id)
+        assert record is not None
+        record.expires_at = datetime.now(UTC) - timedelta(minutes=10)
+
+    for status in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.DETACHED):
+        async with session_factory.begin() as db:
+            job = await db.get(Job, job_id)
+            assert job is not None
+            job.status = status
+        assert await _prune(settings, session_factory) == ()
+        assert overlay.read_pending_peer(invitation.record.id) == peer
+        assert peer.public_key in overlay.config_path.read_text(encoding="utf-8")
+
+    # The promised address is still taken for the next invitation.
+    async with session_factory.begin() as db:
+        other = await EnrollmentService(db, settings).issue(
+            EnrolmentTarget(
+                PROBE,
+                {"nats_username": "mpp-outpost-02", "overlay_bootstrap": True},
+                expected_host=None,
+                ttl_minutes=5,
+            ),
+            None,
+        )
+    assert other.record.payload["overlay_address"] != peer.address
+
+    async with session_factory.begin() as db:
+        job = await db.get(Job, job_id)
+        assert job is not None
+        job.status = outcome
+    assert await _prune(settings, session_factory) == (invitation.record.id,)
+    assert overlay.read_pending_peer(invitation.record.id) is None
+    assert peer.public_key not in overlay.config_path.read_text(encoding="utf-8")
+    assert overlay.read_pending_peer(other.record.id) is not None
+
+    # Nothing about the cleanup makes the spent token usable again.
+    retried = await client.post(
+        _callback(invitation),
+        json={"hostname": "again.example.test", "host_keys": ["ssh-ed25519 x"]},
+    )
+    assert retried.status_code == 404
+    async with session_factory() as db:
+        record = await db.get(EnrollmentToken, invitation.record.id)
+        assert record is not None
+        assert record.redeemed_at is not None and record.job_id == job_id
+
+
+@pytest.mark.parametrize("state", ["orphaned", "revoked", "expired"])
+async def test_a_reservation_without_a_job_to_take_it_over_is_dropped(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    state: str,
+) -> None:
+    invitation = await _tunnel_invitation(settings, session_factory)
+    overlay = OverlayRuntime(settings)
+    peer = overlay.read_pending_peer(invitation.record.id)
+    assert peer is not None
+    async with session_factory.begin() as db:
+        record = await db.get(EnrollmentToken, invitation.record.id)
+        assert record is not None
+        if state == "orphaned":
+            # Redeemed, but the job row it names is gone.
+            record.redeemed_at = datetime.now(UTC)
+            record.job_id = "0" * 26
+        elif state == "revoked":
+            record.revoked_at = datetime.now(UTC)
+        else:
+            record.expires_at = datetime.now(UTC) - timedelta(minutes=10)
+    _age(overlay, invitation.record.id)
+
+    assert await _prune(settings, session_factory) == (invitation.record.id,)
+    assert peer.public_key not in overlay.config_path.read_text(encoding="utf-8")
+
+
+async def test_a_prune_during_the_callback_spares_the_reservation(
+    settings: Settings,
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The invitation runs out between the claim and its commit."""
+    invitation = await _tunnel_invitation(settings, session_factory)
+    overlay = OverlayRuntime(settings)
+    peer = overlay.read_pending_peer(invitation.record.id)
+    assert peer is not None
+    _age(overlay, invitation.record.id)
+
+    redeem = EnrollmentService.redeem
+    list_open = EnrollmentService.list_open
+    concurrent: list[tuple[str, ...]] = []
+
+    async def nothing_open(
+        self: EnrollmentService, kind: InvitationKind
+    ) -> list[EnrollmentToken]:
+        return []
+
+    async def redeem_then_prune(
+        self: EnrollmentService,
+        record: EnrollmentToken,
+        *,
+        source_ip: str | None,
+        reported: dict[str, object],
+    ) -> None:
+        await redeem(self, record, source_ip=source_ip, reported=reported)
+        # A pass in its own session, which can see neither the claim nor
+        # the job yet, and for which the invitation has just expired.
+        monkeypatch.setattr(EnrollmentService, "list_open", nothing_open)
+        try:
+            concurrent.append(await _prune(settings, session_factory))
+        finally:
+            monkeypatch.setattr(EnrollmentService, "list_open", list_open)
+
+    monkeypatch.setattr(EnrollmentService, "redeem", redeem_then_prune)
+    async with asyncio.timeout(10):
+        await _report_in(client, invitation, peer.public_key)
+
+    assert concurrent == [()]
+    assert overlay.read_pending_peer(invitation.record.id) == peer
+    # Committed now: the queued job keeps it once the window has passed.
+    _age(overlay, invitation.record.id)
+    assert await _prune(settings, session_factory) == ()
+    assert overlay.read_pending_peer(invitation.record.id) == peer

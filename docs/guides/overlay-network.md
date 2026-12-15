@@ -287,6 +287,12 @@ inventory pass removes the keys of invitations that ran out. A command that
 was never used does not leave a way onto the overlay behind. Reissue it and
 you get a new key; the old script is then worth nothing.
 
+Once the probe has reported in, the invitation is spent, but the key and the
+address stay reserved until the enrolment job has taken the peer over - even
+when the job waits in the queue past the invitation's expiry. If that job
+fails or is cancelled, the next inventory pass removes the key; issue a new
+invitation for the probe.
+
 Everything after that is the same as any other probe: the peer becomes an
 ordinary one the moment the probe reports in, and `overlay show` treats it
 like the rest.
