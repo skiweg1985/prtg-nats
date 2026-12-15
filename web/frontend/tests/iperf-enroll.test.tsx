@@ -37,6 +37,7 @@ const ISSUED = {
   token: 'secret-token',
   command: 'curl -fsSL http://nats.example.test/enroll/T/iperf-bootstrap.sh | sudo bash',
   ca_sha256: 'e7b40c61ca52b201eb3a6b7d57083067283d42a9265c828cebea574796df35a2',
+  ca_fingerprint: 'ab'.repeat(32),
 }
 
 let invitation: Record<string, unknown> | null = null
@@ -114,7 +115,7 @@ describe('enrolling an iperf endpoint by invitation', () => {
     await user.click(screen.getByRole('button', { name: /create the invitation/i }))
 
     expect(await screen.findByText(ISSUED.command)).toBeInTheDocument()
-    expect(screen.getByText(ISSUED.ca_sha256)).toBeInTheDocument()
+    expect(screen.getByText(ISSUED.ca_fingerprint)).toBeInTheDocument()
     expect(screen.getByText(/treat the command as a secret/i)).toBeInTheDocument()
     expect(createdBodies[0]).toMatchObject({
       name: 'filiale-sued',

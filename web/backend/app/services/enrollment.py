@@ -105,6 +105,15 @@ IPERF_ASSETS: dict[str, str] = {
 
 
 @dataclass(frozen=True, slots=True)
+class CaMaterial:
+    """The command verifies the PEM file; operators compare the DER fingerprint."""
+
+    pem: str
+    file_sha256: str
+    fingerprint: str
+
+
+@dataclass(frozen=True, slots=True)
 class IssuedToken:
     """The cleartext token, which exists only in this return value."""
 
@@ -372,17 +381,26 @@ class EnrollmentService:
             return f"https://{host}"
         return f"https://{host}:{port}"
 
-    def ca_material(self) -> tuple[str, str]:
-        """The CA and its fingerprint, as the probe will see them."""
+    def ca_material(self) -> CaMaterial:
+        """Derive both digests from the same copy, even during CA rotation."""
         ca_path = self._settings.cert_dir / "ca.pem"
         if not ca_path.is_file():
             raise RuntimeStateError(
                 params={"path": str(ca_path)},
                 details="CA is missing; initialise the runtime first",
             )
-        pem = ca_path.read_text(encoding="utf-8").strip()
-        digest = hashlib.sha256(ca_path.read_bytes()).hexdigest()
-        return pem, digest
+        data = ca_path.read_bytes()
+        pem = data.decode("utf-8").strip()
+        fingerprint = fingerprint_of_pem(pem)
+        if not fingerprint:
+            raise RuntimeStateError(
+                details="the CA in runtime/ is not a PEM certificate"
+            )
+        return CaMaterial(
+            pem=pem,
+            file_sha256=hashlib.sha256(data).hexdigest(),
+            fingerprint=fingerprint,
+        )
 
     def render_bootstrap(self, record: EnrollmentToken, token: str) -> str:
         """Fill the template for this one invitation.
@@ -418,19 +436,7 @@ class EnrollmentService:
                 "nothing to install the package against"
             )
 
-        ca_pem, ca_sha256 = self.ca_material()
-        # Two digests of one certificate, and they are not interchangeable.
-        # ca_sha256 is the hash of the file, which is what "sha256sum -c"
-        # compares in the one-liner and in the bootstrap. install-mpp.sh means
-        # the fingerprint of the certificate itself - the DER encoding - which
-        # is also what the probe helper reports and what reconciliation
-        # compares against. Handing the first where the second is expected is
-        # a mismatch on every certificate there is.
-        ca_fingerprint = fingerprint_of_pem(ca_pem)
-        if not ca_fingerprint:
-            raise RuntimeStateError(
-                details="the CA in runtime/ is not a PEM certificate"
-            )
+        ca = self.ca_material()
         # An outpost enrolling over the tunnel is addressed by IP throughout.
         # Its site has no name server that knows this platform, so every name
         # in this script would be a dead end - including after the tunnel is
@@ -439,9 +445,9 @@ class EnrollmentService:
         values = {
             "@@BASE_URL@@": self.base_url(by_address=by_address),
             "@@TOKEN@@": token,
-            "@@CA_PEM@@": ca_pem,
-            "@@CA_SHA256@@": ca_sha256,
-            "@@CA_FINGERPRINT@@": ca_fingerprint,
+            "@@CA_PEM@@": ca.pem,
+            "@@CA_SHA256@@": ca.file_sha256,
+            "@@CA_FINGERPRINT@@": ca.fingerprint,
             "@@SSH_SOURCE_CIDR@@": self._source_cidr_with_hub(source_cidr, site),
             "@@NATS_HOST@@": (
                 (site.nats_host_ip or site.nats_fqdn) if by_address else site.nats_fqdn
@@ -550,14 +556,15 @@ class EnrollmentService:
                 details="iperf bootstrap template is missing",
             )
 
-        ca_pem, ca_sha256 = self.ca_material()
+        ca = self.ca_material()
         return self._fill(
             template,
             {
                 "@@BASE_URL@@": self.base_url(),
                 "@@TOKEN@@": token,
-                "@@CA_PEM@@": ca_pem,
-                "@@CA_SHA256@@": ca_sha256,
+                "@@CA_PEM@@": ca.pem,
+                "@@CA_SHA256@@": ca.file_sha256,
+                "@@CA_FINGERPRINT@@": ca.fingerprint,
                 "@@SSH_SOURCE_CIDR@@": self.iperf_source_cidr(record),
                 "@@MANAGEMENT_PUBLIC_KEY@@": self.management_public_key(),
             },
@@ -597,13 +604,17 @@ class EnrollmentService:
         return script
 
     def one_liner(
-        self, token: str, *, script: str = "bootstrap.sh", by_address: bool = False
+        self,
+        token: str,
+        *,
+        ca: CaMaterial,
+        script: str = "bootstrap.sh",
+        by_address: bool = False,
     ) -> str:
         """The command an operator pastes on the host.
 
-        Fetches the CA over plain HTTP first, checks it against a fingerprint
-        that came through the browser, and only then speaks TLS. That is the
-        same ceremony install-mpp.sh has always used - no --insecure anywhere.
+        Fetches the CA over plain HTTP first, checks the file against the
+        checksum in the command, and only then speaks TLS.
 
         The script name is the only difference between a probe and an iperf
         endpoint here: both ceremonies are the same, and having one of them
@@ -614,7 +625,6 @@ class EnrollmentService:
         address works. Both certificates carry NATS_HOST_IP as a SAN.
         """
         site = self._runtime.site_settings()
-        _, ca_sha256 = self.ca_material()
         host = site.nats_host_ip if by_address else site.web_fqdn
         if not host:
             raise RuntimeStateError(
@@ -626,7 +636,7 @@ class EnrollmentService:
         ca_url = f"http://{host}{ca_port}/nats-ca.pem"
         return (
             f"curl -fsSL {ca_url} -o /tmp/prtg-nats-ca.pem \\\n"
-            f'  && echo "{ca_sha256}  /tmp/prtg-nats-ca.pem" | sha256sum -c - \\\n'
+            f'  && echo "{ca.file_sha256}  /tmp/prtg-nats-ca.pem" | sha256sum -c - \\\n'
             f"  && curl -fsSL --cacert /tmp/prtg-nats-ca.pem \\\n"
             f"       {self.base_url(by_address=by_address)}"
             f"/enroll/{token}/{script} | sudo sh"

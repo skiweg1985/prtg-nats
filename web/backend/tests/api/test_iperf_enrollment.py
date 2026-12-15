@@ -150,10 +150,11 @@ async def test_the_command_points_at_the_endpoint_script(
 
     issued = await _invite(client)
 
+    certificates = (await client.get("/api/v1/certificates")).json()
+    ca = next(cert for cert in certificates if cert["kind"] == "ca")
+    assert issued["ca_fingerprint"] == ca["sha256"]
+    assert issued["ca_sha256"] != issued["ca_fingerprint"]
     command = issued["command"]
-    # The same ceremony as a probe's, differing in one path segment: fetch the
-    # CA over plain HTTP, check it against a fingerprint that came through the
-    # browser, then speak TLS against it.
     assert f"/enroll/{issued['token']}/iperf-bootstrap.sh" in command
     assert issued["ca_sha256"] in command
     assert "sha256sum -c -" in command
@@ -290,6 +291,8 @@ async def test_the_script_carries_no_secret_and_leaves_no_placeholder(
     # What it does carry is public: the CA it already arrived over, and the
     # management public key it is about to authorise.
     assert "-----BEGIN CERTIFICATE-----" in script.text
+    assert f'CA_FINGERPRINT="{issued["ca_fingerprint"]}"' in script.text
+    assert f'CA_SHA256="{issued["ca_sha256"]}"' in script.text
     assert "ssh-ed25519" in script.text
 
 

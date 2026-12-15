@@ -10,6 +10,7 @@ talked into serving an arbitrary file.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -109,10 +110,13 @@ async def test_an_invitation_returns_a_command_and_the_ca_fingerprint(
     issued = await _invite(client)
 
     assert issued["token"]
-    assert issued["ca_sha256"]
+    certificates = (await client.get("/api/v1/certificates")).json()
+    ca = next(cert for cert in certificates if cert["kind"] == "ca")
+    assert issued["ca_fingerprint"] == ca["sha256"]
+    pem = (project_dir / "runtime" / "certs" / "ca.pem").read_bytes()
+    assert issued["ca_sha256"] == hashlib.sha256(pem).hexdigest()
     command = issued["command"]
-    # The ceremony, in one line: fetch the CA over plain HTTP, check it against
-    # a fingerprint that came through the browser, then speak TLS against it.
+    # The command verifies the downloaded file before trusting it for TLS.
     assert "http://nats.example.test/nats-ca.pem" in command
     assert issued["ca_sha256"] in command
     assert "sha256sum -c -" in command
@@ -441,8 +445,7 @@ async def test_the_installer_gets_the_fingerprint_not_the_file_hash(
 
     assert f'CA_FINGERPRINT="{fingerprint}"' in script
     assert f'CA_SHA256="{issued["ca_sha256"]}"' in script
-    # The file hash is what the browser showed and what sha256sum verifies;
-    # the fingerprint is what the installer is handed. Distinct values.
+    assert issued["ca_fingerprint"] == fingerprint
     assert issued["ca_sha256"] != fingerprint
     assert '--ca-sha256 "${CA_FINGERPRINT}"' in script
 

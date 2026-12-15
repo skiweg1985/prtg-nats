@@ -22,12 +22,9 @@ set -eu
 
 BASE_URL="@@BASE_URL@@"
 TOKEN="@@TOKEN@@"
-# Two digests of the same certificate, deliberately both. CA_SHA256 is the
-# hash of the file, which is what sha256sum below compares and what the
-# operator saw in the browser. CA_FINGERPRINT is the certificate itself, in
-# its DER encoding - what install-mpp.sh means by --ca-sha256, and what the
-# probe reports back over the management channel. Swapping them mismatches
-# every time.
+# sha256sum checks the PEM file. The invitation, install-mpp.sh and the probe
+# helper use the fingerprint of the DER certificate. Swapped, every check
+# fails, because the two digests never match for the same certificate.
 CA_SHA256="@@CA_SHA256@@"
 CA_FINGERPRINT="@@CA_FINGERPRINT@@"
 SSH_SOURCE_CIDR="@@SSH_SOURCE_CIDR@@"
@@ -126,9 +123,9 @@ cat > "${STAGE}/nats-ca.pem" <<'PRTG_NATS_CA_EOF'
 PRTG_NATS_CA_EOF
 
 actual="$(sha256sum "${STAGE}/nats-ca.pem" | cut -d' ' -f1)"
-[ "${actual}" = "${CA_SHA256}" ] || die "CA fingerprint mismatch: ${actual}"
+[ "${actual}" = "${CA_SHA256}" ] || die "CA file checksum mismatch: ${actual}"
 install -o root -g root -m 0644 "${STAGE}/nats-ca.pem" "${CA_PATH}"
-say "CA fingerprint ${CA_SHA256}"
+say "CA fingerprint ${CA_FINGERPRINT}"
 
 fetch() {
   curl -fsSL --cacert "${CA_PATH}" "${BASE_URL}/enroll/${TOKEN}/asset/$1" -o "$2" \
