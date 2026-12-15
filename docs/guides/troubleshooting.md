@@ -51,18 +51,20 @@ The official installation and wizard details are in the
 ### Locked out of the web interface
 
 On the NATS host, list the web administrators and check which accounts are
-active or locked. The command prints usage and exits with status 2 when you
-omit the username:
+active or locked. You can do this with the API container running or stopped,
+even if `.env` is missing. Leave the container in place so the command can
+[identify the installed image and volume](../reference/cli.md#web-administrator-recovery).
+Without a username, it prints usage and exits with status 2:
 
 ```bash
-sudo ./prtg-nats admin-reset
+sudo ./prtg-nats reset-admin-password
 ```
 
 Run it again with your administrator username in place of `admin`. If no
 active administrator remains, you can use a new username instead.
 
 ```bash
-sudo ./prtg-nats admin-reset admin
+sudo ./prtg-nats reset-admin-password admin
 ```
 
 This unlocks and reactivates the account and ends its sessions. Sign in with

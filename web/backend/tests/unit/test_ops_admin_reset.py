@@ -188,7 +188,7 @@ async def test_missing_username_lists_admin_status_without_resetting(
     assert exc.value.code != 0
     output = capsys.readouterr()
     assert not output.out
-    assert "Usage: prtg-nats admin-reset USER" in output.err
+    assert "Usage: prtg-nats reset-admin-password USER" in output.err
     assert "'locked'  active=yes  locked=yes" in output.err
     assert "'old'  active=no  locked=no" in output.err
     assert "viewer" not in output.err
@@ -210,7 +210,7 @@ async def test_failed_audit_rolls_back_reset_before_printing_password(
     assert (await auth.authenticate("admin", OLD_PASSWORD)).id == admin.id
 
 
-async def test_refuses_to_create_a_database_that_does_not_exist(
+def test_refuses_to_create_a_database_that_does_not_exist(
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -219,7 +219,7 @@ async def test_refuses_to_create_a_database_that_does_not_exist(
     monkeypatch.setattr(ops, "_settings", lambda: without_url)
 
     with pytest.raises(SystemExit) as exit_info:
-        await ops._cmd_admin_reset(argparse.Namespace(username="admin"))
+        ops.main(["reset-admin-password", "admin"])
 
     assert exit_info.value.code == 1
     assert "no web database yet" in capsys.readouterr().err

@@ -2536,6 +2536,9 @@ check "config without .env names the way" \
     grep -c 'Not configured yet')" "1"
 expect_failure "verify with an unknown option" ./prtg-nats verify --nonsense
 
+printf '\n== Web administrator recovery ==\n'
+bash tests/check-admin-recovery.sh
+
 # Install and remove against a throwaway startup file: the second run
 # must not append twice, and afterwards the file has to look as before.
 completion_home="$(mktemp -d)"

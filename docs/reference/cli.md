@@ -311,15 +311,15 @@ platform uses. They exist for the situations the interface cannot cover -
 setting a machine up and recovery when the platform itself is what broke.
 Automation belongs to the API, and these are not a second implementation.
 
-They run in the `prtg-nats-web-api` container whenever it is up, which is where
-the backend and its dependencies live. A checkout that has `web/backend`
-installed into a local virtual environment is the fallback, and what the
-end-to-end test uses.
+They normally run in the `prtg-nats-web-api` container. If it is stopped,
+[web administrator recovery](#web-administrator-recovery) uses its image.
+The other commands fall back to a checkout with `web/backend` installed in
+a local virtual environment, which is also what the end-to-end test uses.
 
 | Command | What it does |
 | --- | --- |
 | `init` | initialise `runtime/`: CA, server certificate, management key, shared account |
-| `admin-reset USER` | recover a web administrator account; omit `USER` to list administrators and their status |
+| `reset-admin-password [USER]` | recover a web administrator account; omit `USER` to list administrators and their status |
 | `user add/list/show/rotate/delete` | NATS accounts |
 | `verify [--offline]` | the stack checks, ending in an authenticated NATS login |
 | `renew-certificate` | renew the server certificate and restart NATS |
@@ -336,17 +336,30 @@ web/backend/.venv/bin/pip install --no-deps -e web/backend
 
 ### Web administrator recovery
 
-`admin-reset` without a username lists each administrator's active and locked
-status, prints usage and exits with status 2. With a username, it reactivates
-the account, clears failed sign-ins and any lock, and ends all its sessions.
-The terminal shows the password only once. The audit log records the recovery
-without the password. You must change it when you sign in.
+`reset-admin-password` without a username lists each administrator's active
+and locked status, prints usage and exits with status 2. With a username, it
+reactivates the account, clears failed sign-ins and any lock, and ends all its
+sessions. The terminal shows the password only once. The audit log records
+the recovery without the password. You must change it when you sign in.
 
-If no active administrator remains, `admin-reset` can create one under a new
+If no active administrator remains, the command can create one under a new
 username. A temporarily locked account still counts as active. The command
 never promotes an existing non-administrator. If it refuses a username, it
 lists the administrator usernames. See
 [Locked out of the web interface](../guides/troubleshooting.md#locked-out-of-the-web-interface).
+
+Docker recovery requires the standard Compose installation with its API
+container and a local runtime volume without driver options.
+If the container is stopped, the command runs its exact image once with only
+the runtime mounted, no network and no Docker socket. It does not need `.env`,
+Compose or Python on the host. If `docker compose down` removed the container,
+the command cannot identify the installed image and stops.
+
+The command checks that the API uses `web.db` on `prtg-nats-runtime` or the
+volume named by `PRTG_NATS_RUNTIME_VOLUME`. It refuses a mismatch even if the
+API is running. To work on a directory instead, set `PRTG_NATS_RUNTIME_DIR`.
+This explicitly selects the local backend and the database in that directory;
+the path may have a different meaning on the Docker host.
 
 ## Shell integration
 

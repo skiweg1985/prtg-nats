@@ -121,7 +121,7 @@ async def _admin_reset_target(db: AsyncSession, username: str) -> WebUser | None
         )
     ).all()
     if not username:
-        print("Usage: prtg-nats admin-reset USER", file=sys.stderr)
+        print("Usage: prtg-nats reset-admin-password USER", file=sys.stderr)
         if not admins:
             print("No web administrators.", file=sys.stderr)
         now = datetime.now(UTC)
@@ -654,7 +654,7 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     admin_reset = commands.add_parser(
-        "admin-reset", help="recover web administrator access"
+        "reset-admin-password", help="recover web administrator access"
     )
     admin_reset.add_argument(
         "username", nargs="?", help="omit to list web administrators and their status"
@@ -766,7 +766,7 @@ def main(argv: list[str] | None = None) -> None:
     handlers = {
         "init": _cmd_init,
         "setup-code": _cmd_setup_code,
-        "admin-reset": _cmd_admin_reset,
+        "reset-admin-password": _cmd_admin_reset,
         "verify": _cmd_verify,
         "renew-certificate": _cmd_renew_certificate,
         "backup": _cmd_backup,

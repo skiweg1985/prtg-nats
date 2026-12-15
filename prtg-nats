@@ -52,7 +52,8 @@ MPP rollout (needs an interactive shell, stays here):
 
 Recovery (the web interface is the regular path; these call the same code):
   init                  Initialise runtime/ without the web interface
-  admin-reset USER      Unlock a web administrator and issue a one-time password
+  reset-admin-password [USER]
+                        Unlock a web administrator and issue a one-time password
                         Omit USER to list administrators and their status
   user ...              add | list | show | rotate | delete NATS accounts
   verify [--offline]    Check configuration, TLS, health, and login
@@ -1810,8 +1811,8 @@ case "${command_name}" in
     ensure_environment
     run_ops setup-code
     ;;
-  admin-reset)
-    run_ops admin-reset "$@"
+  reset-admin-password)
+    run_ops reset-admin-password "$@"
     ;;
   verify)
     case "${1:-}" in
