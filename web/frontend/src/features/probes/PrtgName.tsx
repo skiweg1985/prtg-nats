@@ -1,67 +1,155 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { Check, ExternalLink, Link2, Undo2, Unlink } from 'lucide-react'
 
 import {
   useLinkPrtgObject,
-  useProbePrtgName,
   usePrtgLinkCandidates,
   useUnlinkPrtgObject,
+  useUpdateProbe,
 } from '@/api/hooks'
-import type { PrtgName } from '@/api/types'
-import { Link2, Unlink } from 'lucide-react'
+import type { ProbeSummary, PrtgStatus } from '@/api/types'
 import { useAuth } from '@/app/providers'
 import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import {
   ActionMenu,
   Badge,
   Button,
+  ButtonLink,
   ConfirmDialog,
   DetailRow,
   Dialog,
+  Dot,
   Field,
   Input,
   Mono,
   RowActions,
   Spinner,
 } from '@/components/ui/primitives'
+import { formatRelative } from '@/utils/format'
+import { packageMajor } from './packageMajor'
+import { candidateLabel, needsPrtgAttention, prtgPresentation } from './prtgStatus'
 
-/**
- * Which object in PRTG this probe is, and the actions to change that.
- *
- * The name read through the link heads the page; repeating it here, next to
- * the enrollment name and a note that the two differ, said one thing three
- * times. PRTG has no probe GID to look a probe up by, so the probe is linked
- * to its PRTG object id once and read by that id from then on.
- */
-export function PrtgNameRow({ probeId }: { probeId: string }) {
+export function PrtgStatusValue({ status }: { status: PrtgStatus }) {
+  const { t } = useTranslation()
+  const { tone, label, dated, failure } = prtgPresentation(status)
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-ink-2 inline-flex items-center gap-1.5 text-sm">
+          <Dot tone={tone} />
+          {t(label)}
+        </span>
+        {status.source === 'api' && status.object_id && (
+          <Mono>{t('probes.prtgName.objectId', { id: status.object_id })}</Mono>
+        )}
+      </div>
+      {dated && (
+        <p className="text-ink-3 text-xs">
+          {status.checked_at && t('probes.prtg.asOf', { when: formatRelative(status.checked_at) })}{' '}
+          {failure && t(`probes.prtgName.reasons.${failure}`)}
+        </p>
+      )}
+      {status.state === 'pending_approval' && (
+        <p className="text-ink-3 text-xs">{t('probes.prtg.approve')}</p>
+      )}
+    </div>
+  )
+}
+
+function ManualRegistration({ probe }: { probe: ProbeSummary }) {
   const { t } = useTranslation()
   const { can } = useAuth()
-  const { data, isLoading } = useProbePrtgName(probeId)
-  const unlink = useUnlinkPrtgObject()
-  const [linking, setLinking] = useState(false)
-  // Unlinking drops the name the page is titled by; it asks first.
-  const [confirmUnlink, setConfirmUnlink] = useState(false)
-  const linked = Boolean(data?.object_id)
-  const offered = can('probe.update') && data != null && data.state !== 'not_configured'
-
+  const update = useUpdateProbe()
+  const { prtg } = probe
+  const registered = prtg.state === 'registered'
+  const missing = needsPrtgAttention(probe)
   return (
     <DetailRow
-      label={t('probes.prtgName.label')}
+      label={t('probes.prtg.label')}
       actions={
-        offered && (
+        can('probe.update') && (registered || missing) && (
           <RowActions>
             <Button
               size="sm"
               variant="ghost"
-              icon={Link2}
-              onClick={() => setLinking(true)}
+              icon={registered ? Undo2 : Check}
+              disabled={update.isPending}
+              onClick={() => update.mutate({ id: probe.id, prtg_registered: !registered })}
             >
-              {linked ? t('probes.prtgName.relink') : t('probes.prtgName.link')}
+              {registered ? t('probes.prtg.markUndone') : t('probes.prtg.markDone')}
             </Button>
-            {linked && (
+          </RowActions>
+        )
+      }
+    >
+      <PrtgStatusValue status={prtg} />
+      {registered && prtg.registered_at && (
+        <p className="text-ink-3 text-xs">
+          {prtg.registered_by
+            ? t('probes.prtg.markedBy', {
+                by: prtg.registered_by,
+                when: formatRelative(prtg.registered_at),
+              })
+            : t('probes.prtg.markedByProbe', { when: formatRelative(prtg.registered_at) })}
+        </p>
+      )}
+      {missing && (
+        <p className="text-ink-3 text-xs">
+          {packageMajor(probe.package_version) === 4
+            ? t('probes.prtg.tokenHint')
+            : t('probes.prtg.keyHint')}
+        </p>
+      )}
+      <p className="text-ink-3 text-xs">
+        {t('probes.prtg.automatic')}{' '}
+        {can('system.read') && (
+          <Link className="text-accent underline" to="/settings">{t('nav.settings')}</Link>
+        )}
+      </p>
+      {update.error && <ErrorDetails error={update.error} />}
+    </DetailRow>
+  )
+}
+
+export function PrtgStatusRow({ probe }: { probe: ProbeSummary }) {
+  const { t } = useTranslation()
+  const { can } = useAuth()
+  const unlink = useUnlinkPrtgObject()
+  const [linking, setLinking] = useState(false)
+  // Unlinking drops the name the page is titled by; it asks first.
+  const [confirmUnlink, setConfirmUnlink] = useState(false)
+  const { id: probeId, prtg } = probe
+  if (prtg.source === 'manual') return <ManualRegistration probe={probe} />
+  const linked = Boolean(prtg.object_id)
+
+  return (
+    <DetailRow
+      label={t('probes.prtg.label')}
+      actions={
+        (prtg.object_url || can('probe.update')) && (
+          <RowActions>
+            {prtg.object_url && (
+              <ButtonLink to={prtg.object_url} target="_blank" rel="noopener" icon={ExternalLink}>
+                {t('probes.prtg.open')}
+              </ButtonLink>
+            )}
+            {can('probe.update') && !linked && (
+              <Button size="sm" variant="ghost" icon={Link2} onClick={() => setLinking(true)}>
+                {t('probes.prtgName.link')}
+              </Button>
+            )}
+            {can('probe.update') && linked && (
               <ActionMenu
                 label={t('common.moreActions')}
                 actions={[
+                  {
+                    key: 'relink',
+                    label: t('probes.prtgName.relink'),
+                    icon: Link2,
+                    onSelect: () => setLinking(true),
+                  },
                   {
                     key: 'unlink',
                     label: t('probes.prtgName.unlink'),
@@ -76,12 +164,12 @@ export function PrtgNameRow({ probeId }: { probeId: string }) {
         )
       }
     >
-      {isLoading || !data ? <Spinner /> : <PrtgNameValue name={data} />}
+      <PrtgStatusValue status={prtg} />
       {linking && <PrtgLinkDialog probeId={probeId} onClose={() => setLinking(false)} />}
       {confirmUnlink && (
         <ConfirmDialog
           title={t('probes.prtgName.unlinkTitle')}
-          body={t('probes.prtgName.unlinkConfirm', { id: data?.object_id ?? '' })}
+          body={t('probes.prtgName.unlinkConfirm', { id: prtg.object_id })}
           confirmLabel={t('probes.prtgName.unlink')}
           cancelLabel={t('common.cancel')}
           pending={unlink.isPending}
@@ -96,23 +184,7 @@ export function PrtgNameRow({ probeId }: { probeId: string }) {
   )
 }
 
-function PrtgNameValue({ name }: { name: PrtgName }) {
-  const { t } = useTranslation()
-  if (name.state === 'ok' && name.object_id) {
-    return <span className="block">{t('probes.prtgName.objectId', { id: name.object_id })}</span>
-  }
-  return (
-    <span className="text-ink-3 block text-xs">
-      {t(`probes.prtgName.reasons.${name.state}`, { id: name.object_id ?? '' })}
-    </span>
-  )
-}
-
-/**
- * Pick the probe as PRTG lists it, or enter its object id by hand. The
- * matching name is preselected and nothing more: a probe renamed in PRTG
- * before it was linked has no match, and a match is not proof.
- */
+/** A manual choice can override the automatic match by enrollment name. */
 function PrtgLinkDialog({ probeId, onClose }: { probeId: string; onClose: () => void }) {
   const { t } = useTranslation()
   const { data, isLoading, error } = usePrtgLinkCandidates(probeId, true)
@@ -156,7 +228,7 @@ function PrtgLinkDialog({ probeId, onClose }: { probeId: string; onClose: () => 
                   <span>{candidate.name}</span>
                   <Mono className="text-ink-3">{candidate.object_id}</Mono>
                   {candidate.status && (
-                    <span className="text-ink-3 text-xs">{candidate.status}</span>
+                    <span className="text-ink-3 text-xs">{t(candidateLabel(candidate.status))}</span>
                   )}
                   {suggested && <Badge tone="accent">{t('probes.prtgName.suggested')}</Badge>}
                 </label>

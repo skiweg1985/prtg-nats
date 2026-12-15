@@ -531,11 +531,13 @@ The job log ends with an access token. Enter it in PRTG under *Setup > System
 Administration > Probes > Multi-Platform Probes > Access Tokens*; until then
 the core turns the probe away and it keeps retrying, which the job reports
 as a warning rather than a failure. The service card on the probe page shows
-the state under "PRTG sign-in", and once the probe has signed in, the
-platform ticks "Registered in PRTG" by itself. 4.x runs on Debian 12 or later, Ubuntu
-24.04 or later and RHEL 10; on older systems the move refuses and the probe
-stays on 3.x. A 4.x probe no longer takes the NATS configuration, so "Apply
-configuration" refuses on it. From the shell:
+the state under "PRTG sign-in". With API access, **PRTG status** under
+**Identity** shows the connection as the PRTG core reports it. Without API
+access, the platform records registration when the probe signs in.
+
+4.x runs on Debian 12 or later, Ubuntu 24.04 or later and RHEL 10. On older
+systems the probe stays on 3.x. A 4.x probe no longer takes the NATS
+configuration, so "Apply configuration" refuses on it. From the shell:
 
 ```bash
 sudo ./prtg-nats probe mpp-migrate mpp-probe-01 --check

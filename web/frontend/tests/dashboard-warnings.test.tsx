@@ -240,7 +240,7 @@ describe('the probes no status colour counts', () => {
       'href',
       '/probes?status=pending&status=enrolled',
     )
-    expect(rowFor('2 probes are not registered in PRTG yet')).toHaveAttribute(
+    expect(rowFor('Check the PRTG status of 2 probes')).toHaveAttribute(
       'href',
       '/probes?filter=prtg',
     )
@@ -252,7 +252,7 @@ describe('the probes no status colour counts', () => {
 
     await screen.findByText('Needs attention')
     expect(screen.queryByText(/open enrollment/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/not registered in PRTG/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Check the PRTG status/)).not.toBeInTheDocument()
   })
 })
 

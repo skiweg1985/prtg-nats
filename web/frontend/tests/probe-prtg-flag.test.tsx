@@ -10,19 +10,21 @@ import { AppProviders } from '@/app/providers'
 import { ProbeDetailPage } from '@/features/probes/ProbeDetailPage'
 import { changeLanguage } from '@/i18n'
 
-/**
- * The two manual PRTG steps have no observer, only the operator's own tick.
- * Until it is set, a probe is green here and invisible over there - the one
- * state the status colour cannot show.
- */
-
 let patches: Record<string, unknown>[] = []
 let packageVersion = '3.10.0-1'
 let registeredBy: string | null = 'admin'
 
 function detail(registered: boolean) {
+  const prtg = {
+    source: 'manual',
+    state: registered ? 'registered' : 'not_registered',
+    registered_at: registered ? '2026-08-29T10:00:00Z' : null,
+    registered_by: registered ? registeredBy : null,
+  }
   return {
+    prtg,
     summary: {
+      prtg,
       id: 'P1',
       nats_username: 'mpp-berlin-01',
       display_name: null,
@@ -76,7 +78,7 @@ const server = setupServer(
         username: 'admin',
         display_name: 'admin',
         roles: ['administrator'],
-        permissions: ['probe.read', 'probe.update'],
+        permissions: ['probe.read', 'probe.update', 'system.read'],
         locale: 'en',
         is_development: false,
         must_change_password: false,
@@ -115,25 +117,21 @@ function wrap() {
   )
 }
 
-describe('the PRTG registration tick', () => {
-  it('says the probe is missing from PRTG and ticks it off', async () => {
+describe('registration without the PRTG API', () => {
+  it('offers API setup and records manual confirmation in the status row', async () => {
     await changeLanguage('en')
     const user = userEvent.setup()
     wrap()
 
-    expect(
-      await screen.findByText('This probe is not registered in PRTG yet'),
-    ).toBeInTheDocument()
-    // The banner names both steps and the warning that matters.
+    expect(await screen.findByText('Not registered')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings')
     expect(screen.getByText(/Approve and auto-discover/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Mark as registered' }))
     expect(patches).toEqual([{ prtg_registered: true }])
 
-    expect(await screen.findByText(/confirmed by admin/)).toBeInTheDocument()
-    expect(
-      screen.queryByText('This probe is not registered in PRTG yet'),
-    ).not.toBeInTheDocument()
+    expect(await screen.findByText(/Confirmed by admin/)).toBeInTheDocument()
+    expect(screen.queryByText('Not registered')).not.toBeInTheDocument()
   })
 
   it('keeps quiet once the probe is marked, but lets the tick be reset', async () => {
@@ -142,7 +140,7 @@ describe('the PRTG registration tick', () => {
     const user = userEvent.setup()
     wrap()
 
-    expect(await screen.findByText(/confirmed by admin/)).toBeInTheDocument()
+    expect(await screen.findByText(/Confirmed by admin/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Undo the mark' }))
     expect(patches).toEqual([{ prtg_registered: false }])
   })
@@ -163,7 +161,7 @@ describe('the PRTG registration tick', () => {
     registeredBy = null
     wrap()
 
-    expect(await screen.findByText(/the probe signed in to PRTG/)).toBeInTheDocument()
-    expect(screen.queryByText(/confirmed by/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/The probe signed in to PRTG/)).toBeInTheDocument()
+    expect(screen.queryByText(/Confirmed by/)).not.toBeInTheDocument()
   })
 })

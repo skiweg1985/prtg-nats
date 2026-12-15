@@ -117,7 +117,7 @@ class ProbeInventory:
     # nothing is given up by using it. Empty everywhere else, and the site
     # setting is what applies then.
     nats_host_override: str | None = None
-    # Which object in PRTG this probe is, confirmed once by a person. PRTG
+    # Which object in PRTG this probe is, linked by name or by hand. PRTG
     # exposes no probe GID - not in API v2, not in the classic API - so the
     # identity this platform knows cannot be looked up there. The object id
     # is the only stable handle PRTG offers, and the name it currently shows
@@ -631,10 +631,10 @@ class RuntimeFileStore:
 
         write_probe_inventory() rewrites the whole file, and these are written
         by other paths: the overlay peer by its own job, the host override at
-        enrolment, the PRTG object id when somebody links the probe. Losing
-        the first two would strand the probe behind its own tunnel, or point
-        it at a name its site cannot resolve; losing the link would quietly
-        drop a confirmation a person made.
+        enrollment, the PRTG object id when the probe is linked. Losing the
+        first two would strand the probe behind its own tunnel, or point it
+        at a name its site cannot resolve; losing the link would make a
+        renamed PRTG object impossible to find by name.
 
         A probe that has none of them keeps the file it always had, which is what
         lets the shell tooling read both without knowing which it is looking
@@ -725,7 +725,7 @@ class RuntimeFileStore:
         self._update_probe_values(nats_username, {"PRTG_OBJECT_ID": object_id})
 
     def claim_probe_prtg_object_id(
-        self, nats_username: str, object_id: str
+        self, nats_username: str, object_id: str, *, only_if_unlinked: bool = False
     ) -> str | None:
         """Link this probe to a PRTG object no other probe here is linked to.
 
@@ -733,6 +733,8 @@ class RuntimeFileStore:
         then. The check and the write sit under one exclusive lock, the way
         the shared known_hosts file is guarded: two links of the same object,
         from two requests or two workers, cannot both find it free.
+        An automatic claim also yields to a link made since the inventory
+        was read, returning this probe's own username in that case.
         """
         lock_path = self._settings.probe_dir / ".prtg-links.lock"
         lock_path.touch(mode=0o600, exist_ok=True)
@@ -740,6 +742,12 @@ class RuntimeFileStore:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             try:
                 for entry in self.read_all_probes():
+                    if (
+                        only_if_unlinked
+                        and entry.nats_username == nats_username
+                        and entry.prtg_object_id is not None
+                    ):
+                        return nats_username
                     if (
                         entry.prtg_object_id == object_id
                         and entry.nats_username != nats_username

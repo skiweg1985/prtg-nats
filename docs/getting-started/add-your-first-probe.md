@@ -130,13 +130,17 @@ When the connection request appears in PRTG:
 If the probe was denied earlier, remove its GID from **Deny GIDs** in the probe
 connection settings and restart `prtg.mpprobe.service` on the host.
 
-Once both steps are done, tick **Registered in PRTG** on the probe's page or
-in the access key dialog. The platform cannot see PRTG, so the tick is the
-operator's own record - until it is set, the probe carries a "PRTG missing"
-badge and is listed under "Needs attention" on the dashboard, instead of
-standing green while PRTG shows nothing. A prtgmpprobe 4.x probe needs no
-tick: it reports its sign-in to PRTG, and the platform sets it once the core
-has let the probe in.
+With [PRTG API access](../reference/configuration.md#prtg-core), check
+**PRTG status** under **Identity**. After approval, look for **Connected**.
+The platform links a probe automatically when its enrollment name matches
+one unlinked probe here and one available object in PRTG. If you see
+**Multiple matches** or **Not found**, use **Link** to choose the right
+probe. If the previous object has disappeared, choose **More actions** >
+**Change link** instead. **Open** takes you to the linked object in PRTG.
+
+Without API access, choose **Mark as registered** on the probe page or in
+the access key dialog after approval. A `prtgmpprobe` 4.x probe reports its
+own sign-in, so the platform records its registration automatically.
 
 ## Completion check
 

@@ -93,7 +93,7 @@ export const shots = [
     user: 'olga',
     path: '/probes',
     prepare: async (page, { ui }) => {
-      await openProbe(page, 'probe-hamburg-01')
+      await openProbe(page, 'probe-bremen-01')
       await button(page, ui('probes.prtgName.link')).click()
       await page.waitForTimeout(1200)
     },

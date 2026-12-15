@@ -9,12 +9,13 @@ state - and with the last thing the probe said about itself.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -51,6 +52,7 @@ from app.domain.models import (
     parse_sensor_list,
     parse_wireless_interfaces,
 )
+from app.domain.prtg_status import PrtgAttempt, derive_prtg_status
 from app.domain.reconciliation import (
     ReconciliationPlan,
     SensorComparison,
@@ -62,6 +64,7 @@ from app.domain.reconciliation import (
 )
 from app.infrastructure.overlay import CORE_ADAPTER_PORT, OverlayRuntime
 from app.infrastructure.probe_helper import ProbeConnection, ProbeHelperClient
+from app.infrastructure.prtg_core import PrtgCoreSettings, PrtgCoreStore
 from app.infrastructure.runtime_files import ProbeInventory, RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog, SensorDefinition
 from app.infrastructure.tool_catalog import ToolCatalog
@@ -76,6 +79,31 @@ from app.services.overlay import record_overlay_state
 from app.services.return_channel import channel_states
 
 logger = get_logger(__name__)
+
+
+async def inventory_records(
+    db: AsyncSession, usernames: Collection[str]
+) -> dict[str, ProbeRecord]:
+    """The inventory and PRTG workers can discover a new probe at the same time."""
+    records = {
+        record.nats_username: record
+        for record in await db.scalars(
+            select(ProbeRecord).where(ProbeRecord.nats_username.in_(usernames))
+        )
+    }
+    missing = set(usernames) - records.keys()
+    if missing:
+        await db.execute(
+            insert(ProbeRecord).on_conflict_do_nothing(
+                index_elements=["nats_username"]
+            ),
+            [{"nats_username": username} for username in sorted(missing)],
+        )
+        for record in await db.scalars(
+            select(ProbeRecord).where(ProbeRecord.nats_username.in_(missing))
+        ):
+            records[record.nats_username] = record
+    return records
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,25 +128,21 @@ class ProbeService:
         runtime: RuntimeFileStore,
         helper: ProbeHelperClient,
         catalog: SensorCatalog,
+        *,
+        prtg_attempt: PrtgAttempt | None = None,
     ) -> None:
         self._db = session
         self._settings = settings
         self._runtime = runtime
         self._helper = helper
         self._catalog = catalog
+        self._prtg_attempt = prtg_attempt
 
     # --- Identity -----------------------------------------------------------
 
     async def ensure_record(self, nats_username: str) -> ProbeRecord:
         """Every probe in the inventory gets a stable id here, on first sight."""
-        record = await self._db.scalar(
-            select(ProbeRecord).where(ProbeRecord.nats_username == nats_username)
-        )
-        if record is None:
-            record = ProbeRecord(nats_username=nats_username)
-            self._db.add(record)
-            await self._db.flush()
-        return record
+        return (await inventory_records(self._db, [nats_username]))[nats_username]
 
     async def get_record(self, probe_id: str) -> ProbeRecord:
         record = await self._db.get(ProbeRecord, probe_id)
@@ -161,17 +185,7 @@ class ProbeService:
         if not inventories:
             return []
 
-        records = {
-            record.nats_username: record
-            for record in await self._db.scalars(
-                select(ProbeRecord).where(
-                    ProbeRecord.nats_username.in_(inventories.keys())
-                )
-            )
-        }
-        for username in inventories:
-            if username not in records:
-                records[username] = await self.ensure_record(username)
+        records = await inventory_records(self._db, inventories.keys())
 
         observed_rows = {
             row.probe_id: row
@@ -217,6 +231,7 @@ class ProbeService:
         )
 
         known_packages = _known_packages(observed_by_id.values())
+        core = PrtgCoreStore(self._settings).read()
         summaries: list[ProbeSummary] = []
         for username, inventory in sorted(inventories.items()):
             record = records[username]
@@ -240,6 +255,7 @@ class ProbeService:
                 self._summarise(
                     record=record,
                     inventory=inventory,
+                    core=core,
                     observed=observed,
                     connected_users=connected_users,
                     expected_ca_sha256=expected_ca_sha256,
@@ -321,6 +337,7 @@ class ProbeService:
         summary = self._summarise(
             record=record,
             inventory=inventory,
+            core=PrtgCoreStore(self._settings).read(),
             observed=observed,
             connected_users=connected_users,
             expected_ca_sha256=expected_ca_sha256,
@@ -789,6 +806,7 @@ class ProbeService:
         *,
         record: ProbeRecord,
         inventory: ProbeInventory,
+        core: PrtgCoreSettings,
         observed: ObservedProbeState | None,
         connected_users: frozenset[str],
         expected_ca_sha256: str | None,
@@ -806,9 +824,9 @@ class ProbeService:
         stale_after = timedelta(
             seconds=self._settings.observed_state_stale_after_seconds
         )
-        stale = (
-            observed is None or datetime.now(UTC) - observed.observed_at > stale_after
-        )
+        now = datetime.now(UTC)
+        stale = observed is None or now - observed.observed_at > stale_after
+        attempt = self._prtg_attempt
         ca_state = (
             observed.ca_state(expected_ca_sha256)
             if observed is not None
@@ -850,6 +868,20 @@ class ProbeService:
                 )
                 if observed is not None
                 else None
+            ),
+            prtg=derive_prtg_status(
+                api_configured=core.usable,
+                web_url=core.web_url,
+                object_id=inventory.prtg_object_id,
+                observation=record.prtg_status,
+                checked_at=record.prtg_status_checked_at,
+                attempt=attempt
+                if attempt and attempt.core_url == core.core_url
+                else None,
+                registered_at=record.prtg_registered_at,
+                registered_by=record.prtg_registered_by,
+                now=now,
+                interval_seconds=self._settings.prtg_status_interval_seconds,
             ),
             prtg_registered=record.prtg_registered_at is not None,
             managed_over_tunnel=route is not None

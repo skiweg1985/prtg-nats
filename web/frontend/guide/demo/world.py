@@ -50,11 +50,10 @@ class ProbeSpec:
     platform: str
     hostname: str
     package: str
-    # PRTG: the object id it is linked to, and whether the operator ticked
-    # "entered in PRTG". The name PRTG reports for the object may differ from
-    # the enrolment name, which the interface points out.
+    # Explicit links only. The sync discovers Hamburg by its enrollment name.
     prtg_object_id: str | None
-    prtg_registered: bool
+    # Some probes were registered before the API was configured.
+    prtg_registered: bool = False
     # Sensors already on the host before it was enrolled, by version. These
     # stand for installs from an earlier release.
     preinstalled: dict[str, str] = field(default_factory=dict)
@@ -85,7 +84,6 @@ PROBES = (
         hostname="mpp-hamburg-01.example.test",
         package="25.4.112.1203",
         prtg_object_id=None,
-        prtg_registered=True,
         # Two sensors from an earlier release: the two deviations.
         preinstalled={"wlan-auth": "15", "internet-speed": "1"},
         overlay_mode="on",
@@ -113,7 +111,6 @@ PROBES = (
         hostname="mpp-bremen-01.example.test",
         package="25.4.112.1203",
         prtg_object_id=None,
-        prtg_registered=False,
         preinstalled={"internet-speed": "1"},
     ),
     ProbeSpec(
@@ -124,20 +121,29 @@ PROBES = (
         hostname="mpp-kiel-01.example.test",
         package="25.4.112.1203",
         prtg_object_id="2045",
-        prtg_registered=True,
+    ),
+    ProbeSpec(
+        username="probe-nord-01",
+        probe_name="Nord-Lager",
+        site_address="198.51.100.71",
+        platform="linux-amd64-glibc",
+        hostname="mpp-nord-01.example.test",
+        package="25.4.112.1203",
+        prtg_object_id=None,
     ),
 )
 
 PROBES_BY_NAME = {probe.username: probe for probe in PROBES}
 
-# The probe objects the faked PRTG core lists. Hamburg is not linked yet, but
-# PRTG has an object under its enrolment name, so the link dialog finds it.
+# Bremen needs a choice, Nord has no object, and Kiel was renamed in PRTG.
 PRTG_OBJECTS = (
-    {"id": "1", "name": "Local Probe", "status": "up"},
-    {"id": "2041", "name": "Berlin-Zentrale", "status": "up"},
-    {"id": "2042", "name": "Hamburg-Hafen", "status": "up"},
-    {"id": "2043", "name": "Leipzig-Lager", "status": "down"},
-    {"id": "2045", "name": "Kiel Außenstelle (MPP)", "status": "up"},
+    {"id": "1", "name": "Local Probe", "status": "CONNECTED"},
+    {"id": "2041", "name": "Berlin-Zentrale", "status": "CONNECTED"},
+    {"id": "2042", "name": "Hamburg-Hafen", "status": "CONNECTED"},
+    {"id": "2043", "name": "Leipzig-Lager", "status": "PROBE_DISCONNECTED"},
+    {"id": "2044", "name": "Bremen-Werk", "status": "CONNECTED"},
+    {"id": "2045", "name": "Kiel Außenstelle (MPP)", "status": "PENDING_APPROVAL"},
+    {"id": "2046", "name": "Bremen-Werk", "status": "PROBE_DISCONNECTED"},
 )
 
 IPERF_MANAGED = {

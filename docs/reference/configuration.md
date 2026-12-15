@@ -138,15 +138,15 @@ without it means every probe has to be put on the overlay again.
 
 ## PRTG core
 
-Optional. With it, the platform reads the name each probe has in PRTG today
-and shows the probe under that name; without it the enrollment name is used. Set it
-under **Settings → PRTG core**. Like the overlay, it lives in the runtime and
-not in `.env`, so an administrator does not need a shell to change it.
-Nothing is ever written to PRTG.
+Set up the optional read-only API under **Settings → PRTG core**. With a
+core URL and token, the platform reads probe names and connection states from
+PRTG. Without them, it uses the enrollment name and the registration recorded
+here. The connection settings live in the runtime, outside `.env`.
 
 | Setting | Description | Default |
 | --- | --- | --- |
 | core URL | The PRTG API v2 address, `https://` only, e.g. `https://prtg.example.test:1616`. A trailing `/api/v2` is removed | – |
+| web URL (`web_url`) | HTTP or HTTPS base address of the classic PRTG interface for links to `probe.htm`, e.g. `https://ui.example.test:8443`. Clear it to use the default | `https://` and the core host, without its API port or path |
 | API token | An API key created in PRTG; read access is enough. Sent as `Authorization: Bearer` | – |
 | CA bundle | PEM certificates that issued the core's certificate, for a core with an internal CA | system trust store |
 
@@ -157,30 +157,40 @@ checked as a whole before anything is written: a refused URL or CA bundle
 leaves the stored settings as they were. Changing the settings needs
 `system.settings`.
 
-TLS is always verified. A core whose certificate comes from an internal CA
-needs that CA as the bundle, and the URL has to name the host the certificate
-was issued for - an address is refused by the verification when the
-certificate names only a host.
+The platform sends the token only to the API and always verifies its TLS
+certificate. If an internal CA issued the certificate, supply that CA in the
+bundle. Use the host name on the certificate in the core URL. An IP address
+will fail verification if the certificate lists only a host name.
 
-**Why each probe is linked by hand.** PRTG exposes no probe GID or GUID: not in
-API v2 (`/experimental/probes`, `/probes/{id}`, its overview and schema) and
-not through the classic `getobjectproperty.htm` (`gid`/`guid` answer "property
-not found"). The probe id this platform knows therefore cannot be looked up in
-PRTG. Instead each probe is linked once to its PRTG object id, the number in
-the probe's PRTG address after `id=`. The probe page suggests the PRTG probe
-whose name equals the enrollment name, and a person confirms it, picks another
-or enters the id by hand; nothing links on its own. An id is accepted only
-when PRTG names the object a probe (`probenode`), and only one probe here
-can be linked to it. The list of PRTG probes is read page by page, so a
-large core is read completely. The link is stored in the
-probe inventory as `PRTG_OBJECT_ID`, and both the shell tooling and the web
-platform keep it when they rewrite the inventory.
+**How probes are linked.** PRTG does not expose the probe GUID. Every minute
+by default, the platform reads the list of PRTG probes, following all pages.
+It links probes automatically when an enrollment name matches exactly one
+unlinked probe here and one available object in PRTG. If several match on
+either side, choose the object on the probe page. You can also enter the
+object id, the number after `id=` in the PRTG address.
+
+The link lives in the probe inventory as `PRTG_OBJECT_ID`. It survives a
+rename in PRTG. If the object disappears, the platform keeps the link until
+you change or remove it. When you remove a link, the platform skips that
+object for this probe on subsequent checks until you select it again.
+Choosing a different object preserves earlier decisions.
+
+Object ids are specific to a core. Changing the host or port of the configured
+core removes all links, records each removal in the audit and clears all
+declined ids. The next sync matches probes by name on the new core. Changing
+only the API token, CA bundle or web URL preserves links and declined ids.
+Clearing the API address pauses the checks. Restoring the same host and port
+keeps the links and declined ids, even after a restart.
+
+If the core stops answering or rejects the token, the last observation stays
+visible with its original timestamp. After three sync intervals it counts as
+stale. A failed read never switches the display to manual registration.
 
 ### Files under `runtime/private/prtg/`
 
 | File | What it is |
 | --- | --- |
-| `settings` | the core URL |
+| `settings` | the API address (`CORE_URL`), optional web address (`WEB_URL`) and previous core (`LINKS_CORE`) while the API address is empty |
 | `api-token` | the API token, mode 0600 |
 | `ca-bundle.pem` | the CA bundle, when one was given |
 
@@ -358,6 +368,7 @@ worse than an inflexible one.
 | `PRTG_NATS_WEB_SSH_COMMAND_TIMEOUT_SECONDS` | Timeout for one management request | int | `120` | no |
 | `PRTG_NATS_WEB_JOB_WORKER_COUNT` | Concurrent job workers | int | `4` | no |
 | `PRTG_NATS_WEB_INVENTORY_SYNC_INTERVAL_SECONDS` | How often `runtime/` is re-read | int | `60` | no |
+| `PRTG_NATS_WEB_PRTG_STATUS_INTERVAL_SECONDS` | Seconds between reads of the PRTG probe list when the API is configured. At least `1` | int | `60` | no |
 | `PRTG_NATS_WEB_OBSERVED_STATE_STALE_AFTER_SECONDS` | Age at which a probe's reported state counts as stale. Only the ceiling for a probe nothing has touched - a job refreshes the probes it worked on when it ends | int | `300` | no |
 | `PRTG_NATS_WEB_CERTIFICATE_EXPIRY_WARNING_DAYS` | Lead time for the certificate warning | int | `30` | no |
 | `PRTG_NATS_WEB_SENSOR_LOG_RETENTION_DAYS` | How many days of [sensor logs](#sensor-logs) are kept. At least `1` | int | `14` | no |

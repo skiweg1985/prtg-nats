@@ -93,12 +93,12 @@ export const administration = {
       slug: 'connect-prtg-core',
       title: L('Den PRTG-Core anbinden', 'Connecting the PRTG core'),
       short: L(
-        'Den PRTG-Core auf diesen NATS-Server einstellen und die Plattform die Namen der Probes aus PRTG lesen lassen.',
-        'Point the PRTG core at this NATS server and let the platform read the probe names from PRTG.',
+        'Den PRTG-Core auf diesen NATS-Server einstellen und die Plattform Namen und Status der Probes aus PRTG lesen lassen.',
+        'Point the PRTG core at this NATS server and let the platform read probe names and status from PRTG.',
       ),
       lead: L(
-        'Zwei Verbindungen, beide einmalig: Der PRTG-Core spricht über diesen NATS-Server mit den Probes, und die Plattform liest über die API von PRTG, wie jede Probe dort heißt. Die erste ist Pflicht, die zweite optional.',
-        'Two connections, each set up once: the PRTG core talks to the probes through this NATS server, and the platform reads through the PRTG API what each probe is called there. The first is required, the second optional.',
+        'Zwei Verbindungen, beide einmalig: Der PRTG-Core spricht über diesen NATS-Server mit den Probes, und die Plattform liest über die API von PRTG, wie die Probes dort heißen und ob sie verbunden sind. Die erste ist Pflicht, die zweite optional.',
+        'Two connections, each set up once: the PRTG core talks to the probes through this NATS server, and the platform reads through the PRTG API each probe’s name and connection status. The first is required, the second optional.',
       ),
       role: 'administrator',
       keywords: L(
@@ -154,15 +154,15 @@ export const administration = {
         {
           title: L('API-Schlüssel in PRTG anlegen', 'Create an API key in PRTG'),
           text: L(
-            '<p>Für die Namen der Probes braucht die Plattform einen API-Schlüssel aus PRTG. Lesezugriff genügt.</p>',
-            '<p>To read the probe names, the platform needs an API key from PRTG. Read access is enough.</p>',
+            '<p>Für Namen und Status der Probes braucht die Plattform einen API-Schlüssel aus PRTG. Lesezugriff genügt.</p>',
+            '<p>To read probe names and status, the platform needs an API key from PRTG. Read access is enough.</p>',
           ),
         },
         {
           title: L('Die Plattform mit PRTG verbinden', 'Connect the platform to PRTG'),
           text: L(
-            '<p>Öffne {ui:nav.settings} › {ui:settings.prtg.title}. Trage die {ui:settings.prtg.coreUrl} ein, etwa <code>https://prtg.example.test:1616</code>, und das {ui:settings.prtg.token}. {ui:settings.prtg.caBundle} brauchst du nur, wenn das Zertifikat des PRTG-Core von einer internen CA stammt. Dann {ui:common.save}.</p>',
-            '<p>Open {ui:nav.settings} › {ui:settings.prtg.title}. Enter the {ui:settings.prtg.coreUrl}, for example <code>https://prtg.example.test:1616</code>, and the {ui:settings.prtg.token}. You need the {ui:settings.prtg.caBundle} only when the PRTG core’s certificate comes from an internal CA. Then {ui:common.save}.</p>',
+            '<p>Öffne {ui:nav.settings} › {ui:settings.prtg.title}. Trage die {ui:settings.prtg.coreUrl} ein, etwa <code>https://prtg.example.test:1616</code>, und das {ui:settings.prtg.token}. {ui:settings.prtg.caBundle} brauchst du nur, wenn das Zertifikat des PRTG-Core von einer internen CA stammt. Wenn du PRTG im Browser unter einer anderen Adresse öffnest, trage sie unter {ui:settings.prtg.webUrl} ein. Wähle {ui:common.save}.</p>',
+            '<p>Open {ui:nav.settings} › {ui:settings.prtg.title}. Enter the {ui:settings.prtg.coreUrl}, for example <code>https://prtg.example.test:1616</code>, and the {ui:settings.prtg.token}. You need the {ui:settings.prtg.caBundle} only when the PRTG core’s certificate comes from an internal CA. If you open PRTG at a different address in your browser, enter it under {ui:settings.prtg.webUrl}. Choose {ui:common.save}.</p>',
           ),
           image: 'administration-prtg-core',
           alt: L(
@@ -173,8 +173,8 @@ export const administration = {
       ],
       notes: [
         L(
-          'Die Plattform ändert in PRTG nichts; sie liest nur die Namen der Probes und zeigt jede verknüpfte Probe unter ihrem Namen in PRTG an. Wie eine Probe mit ihrem Objekt in PRTG verknüpft wird, steht unter <a href="@link-to-prtg">Eine Probe mit PRTG verknüpfen</a>.',
-          'The platform changes nothing in PRTG. It only reads the probe names and shows every linked probe under its name in PRTG. How a probe is linked to its PRTG object is described in <a href="@link-to-prtg">Linking a probe to PRTG</a>.',
+          'Die Plattform liest Namen und Status der Probes, ohne in PRTG etwas zu ändern. Wie eine Probe mit ihrem Objekt in PRTG verknüpft wird, steht unter <a href="@link-to-prtg">Eine Probe mit PRTG verknüpfen</a>.',
+          'The platform reads probe names and status without changing anything in PRTG. How a probe is linked to its PRTG object is described in <a href="@link-to-prtg">Linking a probe to PRTG</a>.',
         ),
         L(
           'Ein gespeichertes Token wird nie wieder angezeigt. Lässt du das Feld leer, bleibt es erhalten; {ui:settings.prtg.removeToken} entfernt es.',

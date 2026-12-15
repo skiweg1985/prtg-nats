@@ -80,6 +80,27 @@ export interface AuthState {
   principal: Principal | null
 }
 
+export interface PrtgStatus {
+  source: 'api' | 'manual'
+  state:
+    | 'connected'
+    | 'pending_approval'
+    | 'disconnected'
+    | 'not_found'
+    | 'ambiguous'
+    | 'unknown'
+    | 'registered'
+    | 'not_registered'
+  object_id: string | null
+  object_url: string | null
+  checked_at: string | null
+  stale: boolean
+  last_attempt: 'ok' | 'unreachable' | 'rejected' | null
+  last_attempt_at: string | null
+  registered_at: string | null
+  registered_by: string | null
+}
+
 export interface ProbeSummary {
   id: string
   nats_username: string
@@ -101,6 +122,7 @@ export interface ProbeSummary {
   helper_outdated: boolean
   package_update?: string | null
   prtg_registered: boolean
+  prtg: PrtgStatus
   managed_over_tunnel: boolean
   channel_silent?: boolean
   channel_certificate_expired?: boolean
@@ -213,12 +235,14 @@ export interface PrtgCandidates {
 /** The token itself never comes back - only whether one is stored. */
 export interface PrtgSettings {
   core_url: string | null
+  web_url: string | null
   token_configured: boolean
   ca_bundle_configured: boolean
 }
 
 export interface PrtgSettingsUpdate {
   core_url: string | null
+  web_url?: string | null
   token?: string
   clear_token?: boolean
   ca_bundle?: string
@@ -241,6 +265,7 @@ export interface ManagementRoute {
 
 export interface ProbeDetail {
   summary: ProbeSummary
+  prtg: PrtgStatus
   inventory: ProbeInventory
   observed: ObservedState | null
   sensors: SensorState[]

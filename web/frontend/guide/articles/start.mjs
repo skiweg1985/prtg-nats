@@ -91,8 +91,8 @@ export const start = {
         {
           title: L('Was gerade ansteht', 'What needs attention'),
           text: L(
-            '<p>Gibt es etwas zu tun, steht oben die Liste {ui:dashboard.attention.title}. Jede Zeile ist eine Art von Problem, etwa Probes, die nicht antworten, fehlgeschlagene Jobs, bald ablaufende Zertifikate oder Probes, die in PRTG noch nicht eingetragen sind. Betrifft es mehrere Probes, stehen sie in einer Zeile mit ihren Namen darunter. Ein Klick führt dorthin, wo du es erledigst: zur Probe selbst oder zur passend gefilterten Liste.</p>',
-            '<p>When there is something to do, the {ui:dashboard.attention.title} list is at the top. Each row is one kind of problem, for example probes that are not answering, failed jobs, certificates about to expire or probes not yet registered in PRTG. When several probes are affected they share one row, with their names below it. A click takes you to where you deal with it: the probe itself, or the list filtered accordingly.</p>',
+            '<p>Gibt es etwas zu tun, steht oben die Liste {ui:dashboard.attention.title}. Jede Zeile ist eine Art von Problem, etwa Probes, die nicht antworten, fehlgeschlagene Jobs, bald ablaufende Zertifikate oder Probes, deren PRTG-Status du prüfen solltest. Betrifft es mehrere Probes, stehen sie in einer Zeile mit ihren Namen darunter. Ein Klick führt dorthin, wo du es erledigst: zur Probe selbst oder zur passend gefilterten Liste.</p>',
+            '<p>When there is something to do, the {ui:dashboard.attention.title} list is at the top. Each row is one kind of problem, for example probes that are not answering, failed jobs, certificates about to expire or probes whose PRTG status needs attention. When several probes are affected they share one row, with their names below it. A click takes you to where you deal with it: the probe itself, or the list filtered accordingly.</p>',
           ),
           image: 'dashboard',
           alt: L('Die Übersicht mit der Liste der offenen Punkte, NATS-Server und Probes', 'The dashboard with the attention list, NATS server and probes'),

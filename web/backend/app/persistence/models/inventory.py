@@ -24,6 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.domain.enums import AlertSeverity, JobStatus
+from app.domain.prtg_status import PrtgObservation
 from app.persistence.base import (
     Base,
     EnumString,
@@ -46,13 +47,22 @@ class ProbeRecord(Base, IdMixin, TimestampMixin):
     display_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     labels: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
-    # The operator's own tick for the two steps the platform cannot take or
-    # see: the access key entered in PRTG and the probe approved there. Not a
-    # probe status - a probe is healthy without it, just invisible to PRTG.
+    # Registration is the fallback where the PRTG API is not configured.
     prtg_registered_at: Mapped[datetime | None] = mapped_column(
         UtcDateTime, nullable=True
     )
     prtg_registered_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The link lives in the inventory. Remember a manual unlink so a name
+    # match cannot silently restore the object the operator just rejected.
+    prtg_declined_object_ids: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]"
+    )
+    prtg_status: Mapped[PrtgObservation | None] = mapped_column(
+        String(32), nullable=True
+    )
+    prtg_status_checked_at: Mapped[datetime | None] = mapped_column(
+        UtcDateTime, nullable=True
+    )
 
     desired_states: Mapped[list[ProbeDesiredState]] = relationship(
         back_populates="probe", cascade="all, delete-orphan"

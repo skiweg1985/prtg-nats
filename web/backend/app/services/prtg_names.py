@@ -166,7 +166,9 @@ class PrtgNameService:
                 params={"object_id": probe.object_id, "probe": owner},
                 fields=["object_id"],
             )
-        return PrtgName("ok", probe.object_id, inventory.probe_name, probe.name)
+        return PrtgName(
+            "ok", probe.object_id, inventory.probe_name, probe.name, probe.status
+        )
 
     def unlink(self, inventory: ProbeInventory) -> None:
         self._runtime.write_probe_prtg_object_id(inventory.nats_username, "")

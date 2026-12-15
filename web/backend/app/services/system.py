@@ -154,7 +154,7 @@ class SystemService:
             probe_prtg_missing=sum(
                 1
                 for s in summaries
-                if not s.prtg_registered
+                if s.prtg.needs_attention
                 and s.status not in (ProbeStatus.PENDING, ProbeStatus.ENROLLED)
             ),
             probes_with_deviations=sum(1 for s in summaries if s.deviation_count),

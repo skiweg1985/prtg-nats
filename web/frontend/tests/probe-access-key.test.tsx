@@ -112,6 +112,30 @@ function wrap() {
 }
 
 describe('the access key on the probe detail', () => {
+  it.each(['api', 'manual'])('offers confirmation only without API access (%s)', async (source) => {
+    await changeLanguage('en')
+    permissions = ['probe.read', 'credential.read', 'probe.update']
+    const prtg = { source, state: source === 'manual' ? 'not_registered' : 'connected' }
+    server.use(http.get('/api/v1/probes/P1', () => HttpResponse.json({
+      ...PROBE_DETAIL,
+      prtg,
+      summary: { ...PROBE_DETAIL.summary, prtg },
+    })))
+    const user = userEvent.setup()
+    wrap()
+    await user.click(await screen.findByRole('button', { name: 'Reveal' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await user.click(dialog.getByRole('button', { name: 'Show the access key' }))
+    await dialog.findByText(ACCESS_KEY)
+    const mark = dialog.queryByRole('button', { name: 'Mark as registered' })
+    if (source === 'manual') {
+      expect(mark).toBeInTheDocument()
+    } else {
+      expect(mark).toBeNull()
+      expect(dialog.getByText('Connected')).toBeInTheDocument()
+    }
+  })
+
   it('stays hidden until somebody asks for it', async () => {
     await changeLanguage('en')
     const user = userEvent.setup()

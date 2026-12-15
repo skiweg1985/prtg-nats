@@ -649,14 +649,15 @@ async def install_access(*, host: str, **kwargs: Any) -> Any:
 
 
 def prtg_transport() -> httpx.MockTransport:
-    """The two reads of PRTG's API v2 the platform makes, answered locally."""
+    """Serve the same objects to the periodic sync and the link dialog."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/experimental/probes"):
             offset = int(request.url.params.get("offset", "0"))
+            limit = int(request.url.params.get("limit", "3000"))
             items = [dict(item, kind="probenode") for item in world.PRTG_OBJECTS]
-            return httpx.Response(200, json=items[offset:])
+            return httpx.Response(200, json=items[offset : offset + limit])
         match = re.search(r"/probes/(\d+)$", path)
         if match:
             for item in world.PRTG_OBJECTS:

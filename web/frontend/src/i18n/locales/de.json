@@ -137,8 +137,8 @@
       "certificatesMismatched_other": "{{count}} Zertifikate passen nicht zu ihrem Schlüssel",
       "pending_one": "Bei einer Probe ist die Anmeldung offen",
       "pending_other": "Bei {{count}} Probes ist die Anmeldung offen",
-      "prtgMissing_one": "Eine Probe ist in PRTG noch nicht eingetragen",
-      "prtgMissing_other": "{{count}} Probes sind in PRTG noch nicht eingetragen",
+      "prtgMissing_one": "Prüfe den PRTG-Status einer Probe",
+      "prtgMissing_other": "Prüfe den PRTG-Status von {{count}} Probes",
       "more_one": "und eine weitere",
       "more_other": "und {{count}} weitere"
     },
@@ -152,7 +152,7 @@
     "filters": {
       "helperOutdated": "Nur Helper veraltet",
       "deviations": "Nur mit Abweichungen",
-      "prtgMissing": "Nur nicht in PRTG",
+      "prtgMissing": "PRTG-Status prüfen",
       "empty": "Keine Probe passt zu diesen Filtern."
     },
     "fleet": {
@@ -393,17 +393,27 @@
     "openInvitations_one": "{{count}} offene Einladung",
     "openInvitations_other": "{{count}} offene Einladungen",
     "prtg": {
-      "missingBadge": "PRTG fehlt",
-      "bannerTitle": "In PRTG ist diese Probe noch nicht eingetragen",
-      "bannerBody": "Zwei Handgriffe kann die Plattform nicht übernehmen: den Access Key in PRTG hinterlegen (Setup → Systemverwaltung → Probes) und die Verbindungsanfrage genehmigen - ohne „Approve and auto-discover“. Danach hier abhaken.",
+      "label": "PRTG-Status",
+      "badge": "PRTG: {{state}}",
+      "connected": "Verbunden",
+      "pendingApproval": "Wartet auf Genehmigung",
+      "disconnected": "Getrennt",
+      "notFound": "Nicht gefunden",
+      "ambiguous": "Mehrere Treffer",
+      "unknown": "Unbekannt",
+      "registered": "Eingetragen",
+      "notRegistered": "Nicht eingetragen",
+      "approve": "Genehmige die Probe in PRTG.",
+      "open": "Öffnen",
+      "asOf": "Zuletzt geprüft: {{when}}.",
       "markDone": "Als eingetragen markieren",
       "markUndone": "Markierung zurücknehmen",
-      "markedBy": "In PRTG eingetragen (bestätigt von {{by}}, {{when}}).",
-      "alreadyMarked": "Als in PRTG eingetragen markiert.",
-      "bannerBodyMpp4": "Trage den Access Token der Probe in PRTG ein, unter „Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens“. Sobald sich die Probe bei PRTG anmeldet, verschwindet dieser Hinweis von selbst.",
-      "markedByProbe": "In PRTG eingetragen: Die Probe hat sich {{when}} bei PRTG angemeldet."
+      "markedBy": "Bestätigt von {{by}}, {{when}}.",
+      "markedByProbe": "Die Probe hat sich {{when}} bei PRTG angemeldet.",
+      "automatic": "Mit der PRTG-API siehst du den Status automatisch.",
+      "keyHint": "Trage den Access Key in PRTG ein und genehmige die Probe mit „Approve“ statt „Approve and auto-discover“.",
+      "tokenHint": "Trage den Access Token in PRTG unter „Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens“ ein."
     },
-    "accessKeyMarkDone": "In PRTG eingetragen - abhaken",
     "overlay": "Overlay",
     "overlayAdd": "Ins Overlay holen",
     "overlayAddTitle": "Probe ins Overlay aufnehmen",
@@ -431,7 +441,6 @@
       "fallback": "Rückfall: Standortadresse {{address}}"
     },
     "prtgName": {
-      "label": "PRTG-Verknüpfung",
       "objectId": "Objekt-Id {{id}}",
       "link": "Verknüpfen",
       "relink": "Verknüpfung ändern",
@@ -445,14 +454,10 @@
       "manual": "Objekt-Id",
       "manualHint": "Oder trag sie von Hand ein: Öffne die Probe in PRTG, ihre Adresse endet auf id=<Zahl>.",
       "reasons": {
-        "not_configured": "Nicht abgefragt: Adresse des PRTG-Core oder API-Token fehlen.",
-        "not_linked": "Noch nicht mit einer Probe in PRTG verknüpft.",
         "unreachable": "PRTG ist gerade nicht erreichbar.",
-        "rejected": "PRTG hat das API-Token abgelehnt.",
-        "not_found": "In PRTG gibt es keine Probe mit der Objekt-Id {{id}} mehr.",
-        "ok": "—"
+        "rejected": "PRTG hat das API-Token abgelehnt."
       },
-      "unlinkConfirm": "Die Verknüpfung mit dem PRTG-Objekt {{id}} wird gelöst. Die Probe heißt hier dann wieder so wie bei der Einbindung; in PRTG ändert sich nichts."
+      "unlinkConfirm": "Du löst die Verknüpfung mit dem PRTG-Objekt {{id}}. Du kannst die Probe später wieder manuell mit diesem Objekt verknüpfen."
     },
     "removeSensorConfirm": "{{sensor}} wird von dieser Probe entfernt. Der Sensor in PRTG meldet danach einen Fehler, bis er gelöscht oder neu ausgerollt ist.",
     "removeSensorTitle": "{{sensor}} von der Probe entfernen?",
@@ -510,13 +515,6 @@
       "unreachable": "Nicht erreichbar",
       "unknown": "Unbekannt",
       "checked": "geprüft {{time}}",
-      "inPrtg": "Status in PRTG",
-      "objectId": "Objekt-Id {{id}}",
-      "prtgStates": {
-        "CONNECTED": "Verbunden",
-        "PENDING_APPROVAL": "Wartet auf Freigabe",
-        "PROBE_DISCONNECTED": "Getrennt"
-      },
       "os": "Betriebssystem",
       "uptime": "Laufzeit",
       "load": "Last",
@@ -1426,7 +1424,7 @@
     "initialPasswordHint": "Der Benutzer muss es bei der ersten Anmeldung ändern.",
     "prtg": {
       "title": "PRTG-Core",
-      "intro": "Mit einem API-Token liest die Plattform die Namen der Probes aus PRTG, ohne dort etwas zu ändern.",
+      "intro": "Mit einem API-Token liest die Plattform Namen und Status der Probes aus PRTG.",
       "coreUrl": "Adresse des PRTG-Core",
       "coreUrlHint": "Die Adresse der PRTG-API v2, meist Port 1616.",
       "token": "API-Token",
@@ -1436,7 +1434,9 @@
       "caBundleHint": "Nur nötig, wenn das Zertifikat des PRTG-Core von einer internen CA stammt.",
       "caBundleStored": "Ein CA-Bundle ist hinterlegt. Lass das Feld leer, um es zu behalten.",
       "removeToken": "Token entfernen",
-      "removeCaBundle": "CA-Bundle entfernen"
+      "removeCaBundle": "CA-Bundle entfernen",
+      "webUrl": "Adresse der PRTG-Weboberfläche",
+      "webUrlHint": "Hier öffnen sich die Links zu den Probes. Lass das Feld leer, um den Hostnamen des PRTG-Core zu verwenden."
     },
     "deleteUserConfirm": "{{user}} wird gelöscht und kann sich nicht mehr anmelden. Die Einträge im Audit bleiben erhalten."
   },

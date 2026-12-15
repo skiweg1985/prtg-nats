@@ -1,3 +1,9 @@
+---
+title: Screenshot demo
+role: developer
+updated: 2026-12-15
+---
+
 # Screenshot demo
 
 A local, fictional PRTG-NATS installation for the user guide's screenshots.
@@ -10,7 +16,7 @@ installation in daily use. Nothing here runs in production or in an image.
 Real: the backend, its database, the runtime it creates with its own setup
 job, every job, deployment and audit entry (created through the API as the
 account that would have done it), and a NATS server (`nats:2.15.2-alpine`
-in the container `prtg-nats-guide-demo-nats`) that the five probes connect
+in the container `prtg-nats-guide-demo-nats`) that the six probes connect
 to with their own credentials.
 
 Faked, in `fakes.py`:
@@ -101,13 +107,18 @@ zero.
 
 All values are from documentation ranges or `.test`; see `world.py`.
 
-| Probe | State |
-| --- | --- |
-| `probe-berlin-01` | healthy, linked in PRTG, managed over the overlay |
-| `probe-hamburg-01` | two outdated sensors, not linked in PRTG yet |
-| `probe-leipzig-01` | unreachable since yesterday |
-| `probe-bremen-01` | healthy, not marked as entered in PRTG |
-| `probe-kiel-01` | healthy, a rollout to it is running |
+| Probe | PRTG status | What to look for |
+| --- | --- | --- |
+| `probe-berlin-01` | `connected` | linked by hand, managed over the overlay |
+| `probe-hamburg-01` | `connected` | linked automatically by name during sync, two outdated sensors |
+| `probe-leipzig-01` | `disconnected` | unreachable since yesterday |
+| `probe-bremen-01` | `ambiguous` | two objects named `Bremen-Werk` to choose from |
+| `probe-kiel-01` | `pending_approval` | renamed in PRTG, rollout in progress |
+| `probe-nord-01` | `not_found` | no matching PRTG object |
+
+Berlin and Leipzig were marked as registered before the API was configured.
+Clear the demo API token to see those fallback values. Use a fresh state
+directory to get all six probes if you already have an older demo.
 
 Files: `run.sh`, `frontend.sh`, `stop.sh` drive it; `server.py` starts the
 backend with the fakes; `prepare.py` lays out the state directory; `seed.py`

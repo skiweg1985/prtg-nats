@@ -186,13 +186,14 @@ describe('what the probe actions report back', () => {
 })
 
 describe('how current the detail page keeps itself', () => {
-  it('reloads while a job holds the probe, and not otherwise', () => {
-    // Idle is the common case, and polling it would be a request every
-    // fifteen seconds for a page whose content cannot change.
-    expect(probeRefetchInterval(PROBE_DETAIL as never)).toBe(false)
+  it('refreshes PRTG readings even without a job, and polls faster during a job', () => {
+    const manual = { ...PROBE_DETAIL, prtg: { source: 'manual' } }
+    const automatic = { ...PROBE_DETAIL, prtg: { source: 'api' } }
+    expect(probeRefetchInterval(manual as never)).toBe(false)
+    expect(probeRefetchInterval(automatic as never)).toBe(60_000)
 
     const busy = {
-      ...PROBE_DETAIL,
+      ...automatic,
       summary: { ...PROBE_DETAIL.summary, running_job_id: 'J1' },
     }
     expect(probeRefetchInterval(busy as never)).toBe(15_000)

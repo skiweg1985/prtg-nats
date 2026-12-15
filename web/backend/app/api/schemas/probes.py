@@ -17,6 +17,7 @@ from app.domain.enums import (
     SensorInstallationStatus,
     ServiceState,
 )
+from app.domain.prtg_status import PrtgStatus
 from app.infrastructure.runtime_files import NAME_PATTERN, NATS_USERNAME_PATTERN
 
 
@@ -41,6 +42,7 @@ class ProbeSummaryOut(ApiModel):
     # True when the cached state is older than the configured window. The
     # interface dims the row rather than pretending the value is fresh.
     stale: bool
+    prtg: PrtgStatus
     running_job_id: str | None = None
     error_code: str | None = None
     helper_version: int | None = None
@@ -98,7 +100,7 @@ class ProbeInventoryOut(ApiModel):
     pending_transaction: str | None
     assigned_sensors: list[str] = Field(default_factory=list)
     known_iperf_endpoints: list[str] = Field(default_factory=list)
-    # The PRTG object this probe is linked to, once somebody confirmed it.
+    # The PRTG object this probe is linked to, by name or by hand.
     prtg_object_id: str | None = None
 
 
@@ -160,6 +162,7 @@ class ReturnChannelOut(ApiModel):
 
 class ProbeDetailOut(ApiModel):
     summary: ProbeSummaryOut
+    prtg: PrtgStatus
     inventory: ProbeInventoryOut
     observed: ObservedStateOut | None
     sensors: list[SensorStateOut]
