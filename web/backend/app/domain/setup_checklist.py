@@ -205,10 +205,13 @@ def _api_progress(probe: ProbeSummary) -> tuple[int, StepState, str]:
         if prtg.last_attempt in ("unreachable", "rejected"):
             return 2, "unknown", "prtg_unreachable"
         return 2, "unknown", "not_checked"
+    progress: tuple[int, StepState, str]
     if prtg.object_id is None and prtg.state != "ambiguous":
         # Not found by name: the probe page lets somebody pick the object.
-        return 5, "open", "not_linked"
-    rank, state, detail = _API_PROGRESS.get(prtg.state, (6, "open", "disconnected"))
+        progress = (5, "open", "not_linked")
+    else:
+        progress = _API_PROGRESS.get(prtg.state, (6, "open", "disconnected"))
+    rank, state, detail = progress
     if prtg.stale and state == "open":
         # PRTG's last word is old: it may well have changed since.
         return rank, "unknown", "prtg_stale"

@@ -83,14 +83,17 @@ export function useSetupChecklist(checklist: Checklist | undefined) {
   const requested = params.get(CHECKLIST_PARAM) === 'open'
   const visible = checklistVisible(checklist, { requested, hidden })
 
+  const completed = Boolean(checklist?.completed_at)
   const hide = useCallback(() => {
-    writeHidden(true)
+    // A finished checklist stays away on its own; only an unfinished one
+    // needs the browser to remember the choice.
+    if (!completed) writeHidden(true)
     if (params.has(CHECKLIST_PARAM)) {
       const next = new URLSearchParams(params)
       next.delete(CHECKLIST_PARAM)
       setParams(next, { replace: true })
     }
-  }, [params, setParams])
+  }, [completed, params, setParams])
 
   // Asked for again: the earlier "hide" no longer stands, so the checklist
   // stays after the parameter is gone, until it is hidden again or done.
@@ -164,7 +167,7 @@ function stepAction(step: SetupStep, t: TFunction): StepAction | null {
       return {
         to: '/sensors',
         label: t('dashboard.setup.actions.sensors'),
-        permission: 'sensor.deploy',
+        permission: 'deployment.create',
       }
   }
 }

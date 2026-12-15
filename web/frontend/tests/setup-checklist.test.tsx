@@ -73,7 +73,7 @@ const DASHBOARD = {
 }
 
 const VIEWER = ['system.read', 'probe.read', 'sensor.read']
-const OPERATOR = [...VIEWER, 'probe.update', 'sensor.deploy']
+const OPERATOR = [...VIEWER, 'probe.update', 'deployment.create']
 const ADMIN = [...OPERATOR, 'system.settings', 'system.restart', 'probe.create']
 
 let permissions = ADMIN
@@ -281,6 +281,8 @@ describe('the setup checklist', () => {
     await user.click(within(checklist).getByRole('button', { name: 'Hide checklist' }))
     expect(screen.queryByText('First setup')).toBeNull()
     expect(screen.getByTestId('address')).toHaveTextContent(/^\/$/)
+    // Finished, it stays away on its own: nothing to remember.
+    expect(localStorage.getItem('prtg-nats.setup-checklist.hidden')).toBeNull()
   })
 
   it('still hides it for the session when the browser keeps no storage', async () => {

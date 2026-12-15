@@ -128,7 +128,11 @@ def test_prtg_connected_through_the_api_is_the_milestone() -> None:
 
 
 def test_an_old_connected_answer_still_proves_the_connection_existed() -> None:
+    # Old on either side: the probe's own report, or PRTG's last answer.
     assert evaluate_setup(inputs(probe(stale=True)), None).milestone_reached
+    old_answer = probe()
+    old_answer = replace(old_answer, prtg=replace(old_answer.prtg, stale=True))
+    assert evaluate_setup(inputs(old_answer), None).milestone_reached
 
 
 def test_a_4x_probe_counts_by_prtg_not_by_nats() -> None:
@@ -192,6 +196,10 @@ def test_an_unlinked_probe_asks_for_the_link_only_once_prtg_answered() -> None:
         "unknown",
         "prtg_unreachable",
     )
+    # Not found by name long ago: PRTG may know the probe by now.
+    lost = unlinked(state="not_found")
+    lost = replace(lost, prtg=replace(lost.prtg, stale=True))
+    assert detail(lost) == ("unknown", "prtg_stale")
 
 
 def test_a_linked_object_prtg_lost_is_not_found() -> None:
@@ -271,6 +279,15 @@ def test_a_manual_4x_probe_counts_by_its_session_with_the_core() -> None:
     silent = replace(mpp4, core_session=None)
     blocked = step(evaluate_setup(inputs(silent, api=False), None), "probe_connected")
     assert (blocked.state, blocked.detail) == ("unknown", "connection_unknown")
+
+    # "none" is the helper saying it has no session to report on.
+    idle = replace(mpp4, core_session="none")
+    found = step(evaluate_setup(inputs(idle, api=False), None), "probe_connected")
+    assert (found.state, found.detail) == ("unknown", "connection_unknown")
+
+    down = replace(mpp4, core_session="down", status=ProbeStatus.DEGRADED)
+    blocked = step(evaluate_setup(inputs(down, api=False), None), "probe_connected")
+    assert (blocked.state, blocked.detail) == ("open", "not_working")
 
 
 def test_a_probe_without_its_prtg_identity_is_not_enrolled_yet() -> None:
