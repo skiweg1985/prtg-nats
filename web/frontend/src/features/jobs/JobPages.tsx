@@ -13,7 +13,7 @@ import {
   useRecoverSensor,
   useRetryJob,
 } from '@/api/hooks'
-import type { JobDetail, JobSummary, SensorRecovery } from '@/api/types'
+import type { JobDetail, JobSummary, ProbeSummary, SensorRecovery } from '@/api/types'
 import { PermissionGate, useAuth } from '@/app/providers'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Breadcrumb } from '@/components/ui/Breadcrumb'
@@ -34,6 +34,7 @@ import {
   Summary,
 } from '@/components/ui/primitives'
 import { ProbeLink } from '@/components/ui/ProbeLink'
+import { EnrollmentResult } from '@/features/probes/PrtgHandoff'
 import { RolloutsView } from '@/features/deployments/RolloutsView'
 import { JobStatusBadge, JobStatusText } from '@/components/ui/status'
 import {
@@ -249,13 +250,13 @@ export function JobDetailPage() {
   if (error) return <ErrorDetails error={error} onRetry={() => void refetch()} />
   if (!job || !jobId) return null
 
-  const probeRoute =
+  const probe =
     job.target_type === 'probe' && job.target_id
-      ? (probes?.find(
-          (probe) =>
-            probe.id === job.target_id || probe.nats_username === job.target_id,
-        )?.id ?? null)
-      : null
+      ? probes?.find(
+          (row) => row.nats_username === job.target_id ||
+            (job.type !== 'probe.enroll' && row.id === job.target_id),
+        )
+      : undefined
 
   const running = !isTerminal(job.status)
   const targetLabel = formatJobTarget(job.target_label)
@@ -305,9 +306,9 @@ export function JobDetailPage() {
               to the job list - not to the probe somebody was looking at when
               they pressed the button. */}
           {targetLabel &&
-            (probeRoute ? (
+            (probe ? (
               <Link
-                to={`/probes/${probeRoute}`}
+                to={`/probes/${probe.id}`}
                 className="text-accent text-sm hover:underline"
               >
                 {targetLabel}
@@ -385,7 +386,7 @@ export function JobDetailPage() {
         </div>
       </Card>
 
-      <NextSteps job={job} probeRoute={probeRoute} />
+      <NextSteps job={job} probe={probe} />
 
       {errorCode && (
         <ErrorDetails
@@ -444,34 +445,15 @@ export function JobDetailPage() {
   )
 }
 
-/**
- * What is still to be done once the job itself is green.
- *
- * Almost every flow in this interface ends on this page, so this is where the
- * hand-off to PRTG has to be said - the wizard's success banner only exists
- * while its tab is open, and a job opened from the list or a shared link
- * would otherwise read as finished when two manual steps still remain.
- */
-function NextSteps({ job, probeRoute }: { job: JobDetail; probeRoute: string | null }) {
+/** A job opened from history needs the same next step as the wizard. */
+function NextSteps({ job, probe }: { job: JobDetail; probe: ProbeSummary | undefined }) {
   const { t } = useTranslation()
 
+  if (job.type === 'probe.enroll') {
+    return job.status === 'successful' ? <EnrollmentResult probe={probe} /> : null
+  }
   if (job.status !== 'successful' && job.status !== 'partially_successful') {
     return null
-  }
-
-  if (job.type === 'probe.enroll') {
-    return (
-      <Banner tone="ok" title={t('probes.enroll.step3.doneTitle')}>
-        <div className="space-y-2">
-          <p>{t('probes.enroll.step3.donePrtg')}</p>
-          {probeRoute && (
-            <ButtonLink to={`/probes/${probeRoute}`} size="sm" variant="primary">
-              {t('probes.enroll.step3.toProbe')}
-            </ButtonLink>
-          )}
-        </div>
-      </Banner>
-    )
   }
 
   if (job.type === 'sensor.deploy') {

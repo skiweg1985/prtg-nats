@@ -98,11 +98,15 @@ created - up to a day, for a colleague travelling to the site.
 
 ## 3. Add the access key in PRTG
 
-The platform cannot make the two remaining changes on the PRTG core, and it
-says so wherever the enrollment ends: in the wizard's success banner, on the
-job page, and in the access key dialog itself. Open the new probe's
-**Overview** tab and reveal its **PRTG access key**. The disclosure is
-recorded in the audit trail.
+The enrollment job sets up the local probe. Check **PRTG status** in the
+wizard, on the job page or on the probe's **Overview** tab. If the probe is
+not listed yet, the wizard and job page update when it appears. For
+**Pending approval**, go straight to step 4.
+
+For a new 3.x probe, choose **Reveal** next to **PRTG access key** and
+confirm **Show the access key**. This requires permission to read credentials
+and records the disclosure in the audit trail. A 4.x probe uses a PRTG
+access token instead.
 
 In PRTG, open:
 
@@ -138,9 +142,11 @@ one unlinked probe here and one available object in PRTG. If you see
 probe. If the previous object has disappeared, choose **More actions** >
 **Change link** instead. **Open** takes you to the linked object in PRTG.
 
-Without API access, choose **Mark as registered** on the probe page or in
-the access key dialog after approval. A `prtgmpprobe` 4.x probe reports its
-own sign-in, so the platform records its registration automatically.
+Without API access, choose **Mark as registered** after approval in the
+wizard, on the job page or on the probe page. This records your confirmation.
+A `prtgmpprobe` 4.x probe reports its own sign-in, so the platform records
+its registration automatically. **Deploy a sensor** opens the probe's
+**Sensors** tab.
 
 ## Completion check
 

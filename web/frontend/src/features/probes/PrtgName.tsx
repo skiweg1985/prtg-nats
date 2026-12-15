@@ -51,11 +51,53 @@ export function PrtgStatusValue({ status }: { status: PrtgStatus }) {
           {failure && t(`probes.prtgName.reasons.${failure}`)}
         </p>
       )}
-      {status.state === 'pending_approval' && (
+      {!dated && status.state === 'pending_approval' && (
         <p className="text-ink-3 text-xs">{t('probes.prtg.approve')}</p>
       )}
     </div>
   )
+}
+
+function RegistrationHint({ probe }: { probe: ProbeSummary }) {
+  const { t } = useTranslation()
+  const { prtg } = probe
+  if (prtgPresentation(prtg).dated) return null
+  const major = packageMajor(probe.package_version)
+  let hint
+  switch (prtg.state) {
+    case 'unknown':
+      hint = t('probes.prtg.waiting')
+      break
+    case 'ambiguous':
+      hint = t('probes.prtg.choose')
+      break
+    case 'disconnected':
+      hint = t('probes.prtg.checkService')
+      break
+    case 'not_found':
+    case 'not_registered':
+      if (!needsPrtgAttention(probe)) return null
+      if (prtg.source === 'api' && prtg.object_id) {
+        hint = t('probes.prtg.checkLink')
+        break
+      }
+      if (major === 4) {
+        hint = t('probes.prtg.tokenHint')
+      } else if (major === 3) {
+        hint = (
+          <>
+            {t('probes.accessKeyHint', { path: t('probes.accessKeyPrtgPath') })}{' '}
+            {t('probes.prtg.approve')}
+          </>
+        )
+      } else {
+        hint = t('probes.prtg.checkProbe')
+      }
+      break
+    default:
+      return null
+  }
+  return <p className="text-ink-3 max-w-prose text-xs">{hint}</p>
 }
 
 function ManualRegistration({ probe }: { probe: ProbeSummary }) {
@@ -95,13 +137,7 @@ function ManualRegistration({ probe }: { probe: ProbeSummary }) {
             : t('probes.prtg.markedByProbe', { when: formatRelative(prtg.registered_at) })}
         </p>
       )}
-      {missing && (
-        <p className="text-ink-3 text-xs">
-          {packageMajor(probe.package_version) === 4
-            ? t('probes.prtg.tokenHint')
-            : t('probes.prtg.keyHint')}
-        </p>
-      )}
+      <RegistrationHint probe={probe} />
       <p className="text-ink-3 text-xs">
         {t('probes.prtg.automatic')}{' '}
         {can('system.read') && (
@@ -165,6 +201,7 @@ export function PrtgStatusRow({ probe }: { probe: ProbeSummary }) {
       }
     >
       <PrtgStatusValue status={prtg} />
+      <RegistrationHint probe={probe} />
       {linking && <PrtgLinkDialog probeId={probeId} onClose={() => setLinking(false)} />}
       {confirmUnlink && (
         <ConfirmDialog

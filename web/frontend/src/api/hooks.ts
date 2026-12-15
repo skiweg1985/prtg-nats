@@ -1060,6 +1060,7 @@ export function useRevealNatsPassword() {
 
 export function useRevealAccessKey() {
   return useMutation({
+    gcTime: 0,
     mutationFn: (id: string) => api.get<RevealedAccessKey>(`/probes/${id}/access-key`),
   })
 }

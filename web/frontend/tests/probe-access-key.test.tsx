@@ -159,7 +159,7 @@ describe('the access key on the probe detail', () => {
     expect(revealRequests).toBe(1)
     // Both halves of what the operator needs to know: where the value goes,
     // and that looking was recorded.
-    expect(screen.getByText(/PRTG access-key list/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Probe Connection Settings > Access Keys/)).toBeInTheDocument()
     expect(screen.getByText(/recorded in the audit trail/)).toBeInTheDocument()
   })
 

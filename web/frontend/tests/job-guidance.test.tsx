@@ -12,13 +12,6 @@ import i18n, { changeLanguage } from '@/i18n'
 import en from '@/i18n/locales/en.json'
 import de from '@/i18n/locales/de.json'
 
-/**
- * The job page is where almost every flow ends, so it is where the hand-off
- * to PRTG has to be said. The wizard's success banner only lives while its
- * tab is open; a job opened from the list would otherwise read as finished
- * while two manual steps still remain.
- */
-
 const PROBES = [
   { id: 'P1', nats_username: 'mpp-berlin', display_name: 'Berlin', host: 'a.example' },
 ]
@@ -214,15 +207,36 @@ describe('failed rollouts', () => {
 })
 
 describe('the job page names the next step', () => {
-  it('says the two PRTG steps after a successful enrollment', async () => {
+  it('shows the current match instead of inferring registration from the job or NATS', async () => {
     await changeLanguage('en')
+    server.use(http.get('/api/v1/probes', () => HttpResponse.json([{
+      ...PROBES[0], status: 'healthy', package_version: '3.10.0', nats_connection: 'connected',
+      prtg_registered: true, prtg: { source: 'api', state: 'ambiguous' },
+    }])))
     wrap(job({}))
 
-    expect(await screen.findByText('The probe is enrolled')).toBeInTheDocument()
+    expect(await screen.findByText('The probe is enrolled locally')).toBeVisible()
+    expect(await screen.findByText('Multiple matches')).toBeVisible()
+    expect(screen.getByText(/Check the object id/)).toBeVisible()
+    expect(screen.queryByText('Connected')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mark as registered' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Deploy a sensor' })).toHaveAttribute('href', '/probes/P1?tab=sensors')
     // The enrollment job names its probe by NATS account, not record id -
     // the link still has to reach the probe's page.
     const link = screen.getByRole('link', { name: 'Open the probe' })
     expect(link).toHaveAttribute('href', '/probes/P1')
+  })
+
+  it('uses the token path for a 4.x probe not yet found in PRTG', async () => {
+    await changeLanguage('de')
+    server.use(http.get('/api/v1/probes', () => HttpResponse.json([{
+      ...PROBES[0], status: 'healthy', package_version: '4.3.0',
+      prtg: { source: 'api', state: 'not_found' },
+    }])))
+    wrap(job({}))
+    expect(await screen.findByText(/Multi-Platform Probes > Access Tokens/)).toBeVisible()
+    expect(screen.queryByText(/Access Key/i)).toBeNull()
   })
 
   it('points a finished rollout at PRTG and renders its outcome', async () => {

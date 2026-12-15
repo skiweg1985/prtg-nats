@@ -151,6 +151,7 @@ describe('registration without the PRTG API', () => {
     wrap()
 
     expect(await screen.findByText(/Multi-Platform Probes > Access Tokens/)).toBeInTheDocument()
+    expect(screen.queryByText(/access key/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Approve and auto-discover/)).not.toBeInTheDocument()
   })
 
