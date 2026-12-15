@@ -255,7 +255,7 @@ export function SetupChecklistCard({
                 )}
               </div>
               {(prtgPage || link) && (
-                <div className="flex shrink-0 flex-wrap gap-2 pl-7 sm:pl-0">
+                <div className="flex w-full shrink-0 flex-wrap gap-2 pl-7 sm:w-auto sm:pl-0">
                   {prtgPage && (
                     <ButtonLink
                       to={prtgPage}
