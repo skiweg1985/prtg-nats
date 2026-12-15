@@ -614,7 +614,10 @@ The sensor detail carries `installations`, one entry per probe reporting the
 sensor: `{"probe", "version", "current"}`. It replaced the bare
 `probes: ["..."]` list - "outdated on twelve" is only useful together with
 which twelve. Each deployment target records `previous_version`, so a rollout
-answers "was v3, is now v4" per probe.
+answers "was v3, is now v4" per probe. A failed target carries `error_code`,
+`error_params` and `error_details`. The corresponding entry in the job's
+`result.failed` uses `probe`, `code`, `params` and `details`. Older records
+may lack the parameters needed to interpolate a command name.
 
 #### Test interfaces
 

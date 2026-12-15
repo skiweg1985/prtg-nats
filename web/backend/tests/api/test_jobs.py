@@ -679,7 +679,7 @@ async def test_a_failed_activation_rolls_back_and_reports(
     write_probe_inventory(project_dir, "mpp-berlin-01")
     write_sensor(project_dir, "internet-speed")
     transport.responses["sensor-activate"] = ProbeRejectedError(
-        params={"probe": "mpp-berlin-01"},
+        params={"probe": "mpp-berlin-01", "command": "sensor-activate"},
         details="self-test produced no valid Script v2 JSON",
     )
     await sign_in(client)
@@ -695,6 +695,11 @@ async def test_a_failed_activation_rolls_back_and_reports(
     await drain(build_runner(settings, transport))
 
     assert "sensor-rollback" in transport.commands()
+
+    rollout = (await client.get(f"/api/v1/deployments/{deployment_id}")).json()
+    job = (await client.get(f"/api/v1/jobs/{rollout['job_id']}")).json()
+    assert job["result"]["failed"][0]["params"]["command"] == "sensor-activate"
+    assert rollout["targets"][0]["error_params"]["command"] == "sensor-activate"
 
     async with session_factory() as db:
         deployment = await db.get(Deployment, deployment_id)

@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ApiError } from '@/api/client'
+import { formatError } from '@/utils/format'
 
 import { Button, Mono } from './primitives'
 
@@ -19,11 +20,13 @@ export function ErrorDetails({
   error,
   step,
   target,
+  guidance,
   onRetry,
 }: {
   error: ApiError | Error
   step?: string | null
   target?: string | null
+  guidance?: ReactNode
   onRetry?: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -32,19 +35,21 @@ export function ErrorDetails({
   const api = error instanceof ApiError ? error : null
   const messageKey = api?.body.message_key ?? 'errors.internal.unexpected'
   const params = api?.body.params ?? {}
-  const details = api?.body.details ?? (error instanceof Error ? error.message : null)
+  const details = api ? api.body.details : error.message
 
   const causeKey = api ? `errors.${api.code}.cause` : null
   const actionKey = api ? `errors.${api.code}.action` : null
-  const hasCause = causeKey ? i18n.exists(causeKey) : false
-  const hasAction = actionKey ? i18n.exists(actionKey) : false
+  const cause = !guidance && causeKey && i18n.exists(causeKey) && formatError(causeKey, params, '')
+  const action = !guidance && actionKey && i18n.exists(actionKey) && formatError(actionKey, params, '')
 
   return (
     <div className="rounded-card border-danger/30 bg-danger-soft overflow-hidden border">
       <div className="space-y-3 p-4">
         <div>
           <p className="text-danger text-xs font-medium">{t('errors.whatFailed')}</p>
-          <p className="text-ink mt-0.5 text-sm font-medium">{t(messageKey, params)}</p>
+          <p className="text-ink mt-0.5 text-sm font-medium">
+            {formatError(messageKey, params, api?.code ?? messageKey)}
+          </p>
         </div>
 
         {target && (
@@ -61,17 +66,18 @@ export function ErrorDetails({
           </div>
         )}
 
-        {hasCause && causeKey && (
+        {guidance}
+        {cause && (
           <div>
             <p className="text-ink-3 text-xs font-medium">{t('errors.likelyCause')}</p>
-            <p className="text-ink-2 text-sm">{t(causeKey, params)}</p>
+            <p className="text-ink-2 text-sm">{cause}</p>
           </div>
         )}
 
-        {hasAction && actionKey && (
+        {action && (
           <div>
             <p className="text-ink-3 text-xs font-medium">{t('errors.recommendedAction')}</p>
-            <p className="text-ink-2 text-sm">{t(actionKey, params)}</p>
+            <p className="text-ink-2 text-sm">{action}</p>
           </div>
         )}
 
@@ -81,7 +87,7 @@ export function ErrorDetails({
               {t('common.retry')}
             </Button>
           )}
-          {details && (
+          {(details || api?.body.correlation_id) && (
             <Button size="sm" variant="ghost" onClick={() => setShowRaw(!showRaw)}>
               {showRaw
                 ? t('common.hideTechnicalDetails')
@@ -91,12 +97,14 @@ export function ErrorDetails({
         </div>
       </div>
 
-      {showRaw && details && (
+      {showRaw && (details || api?.body.correlation_id) && (
         <div className="border-danger/20 bg-surface-2 border-t px-4 py-3">
           {/* Never translated: this is the machine's own words. */}
-          <pre className="text-ink-2 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">
-            {details}
-          </pre>
+          {details && (
+            <pre className="text-ink-2 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">
+              {details}
+            </pre>
+          )}
           {api?.body.correlation_id && (
             <p className="text-ink-3 mt-2 font-mono text-[0.6875rem]">
               {t('errors.correlationId')}: {api.body.correlation_id}
