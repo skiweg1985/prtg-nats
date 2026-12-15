@@ -271,3 +271,5 @@ async def change_password(
         object_id=user.id,
         object_label=user.username,
     )
+    # As at login, the next request must already see the replacement session.
+    await db.commit()

@@ -45,7 +45,7 @@ for mode in online offline; do
   # Carry the generated password on stdin. The first login leaves its cookie
   # in this disposable container for the second reset to invalidate.
   printf '%s\n' "${result}" | docker exec -i "${id}" python -c '
-import httpx, json, pathlib, re, sys
+import httpx, json, pathlib, re, secrets, sys
 password, = re.findall(r"One-time password: (\S+)", sys.stdin.read())
 cookie = pathlib.Path("/tmp/previous-session.json")
 with httpx.Client(base_url="http://127.0.0.1:8100/api/v1/") as client:
@@ -55,7 +55,12 @@ with httpx.Client(base_url="http://127.0.0.1:8100/api/v1/") as client:
         client.cookies.clear()
     reply = client.post("auth/login", json={"username":"admin", "password":password})
     assert reply.raise_for_status().json()["principal"]["must_change_password"], "password change not enforced"
-    assert client.get("auth/state").json()["authenticated"], [(c.name, c.secure, c.domain) for c in client.cookies.jar]
+    assert client.get("auth/state").json()["authenticated"]
+    client.post("auth/change-password", json={
+        "current_password": password, "new_password": secrets.token_urlsafe(24)
+    }).raise_for_status()
+    state = client.get("auth/state").raise_for_status().json()
+    assert state["authenticated"] and not state["principal"]["must_change_password"]
     cookie.write_text(json.dumps(dict(client.cookies)))'
   printf '  ok    %s administrator recovery\n' "${mode}"
 done
