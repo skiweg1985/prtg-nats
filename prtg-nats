@@ -52,6 +52,9 @@ MPP rollout (needs an interactive shell, stays here):
 
 Recovery (the web interface is the regular path; these call the same code):
   init                  Initialise runtime/ without the web interface
+  reset-admin-password [USER]
+                        Unlock a web administrator and issue a one-time password
+                        Omit USER to list administrators and their status
   user ...              add | list | show | rotate | delete NATS accounts
   verify [--offline]    Check configuration, TLS, health, and login
   renew-certificate     Renew the server certificate and restart NATS
@@ -1807,6 +1810,9 @@ case "${command_name}" in
     fi
     ensure_environment
     run_ops setup-code
+    ;;
+  reset-admin-password)
+    run_ops reset-admin-password "$@"
     ;;
   verify)
     case "${1:-}" in

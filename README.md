@@ -91,15 +91,10 @@ The complete task index is [docs/README.md](docs/README.md).
 
 ## Operate safely
 
-The runtime volume is the installation. Back it up separately from JetStream;
-the latter contains messages, while the runtime contains the CA key,
-credentials, probe inventory, web database, and management keys.
-
-```bash
-sudo ./prtg-nats status
-sudo ./prtg-nats verify
-sudo ./prtg-nats backup
-```
+`sudo ./prtg-nats backup` backs up only JetStream messages. For the CA key,
+credentials, probe inventory, management keys and web database, choose
+**Export runtime** under **Infrastructure > Maintenance** in the web interface.
+Download the archive to protected storage.
 
 Never run `docker compose down --volumes`: it deletes persistent data. Use the
 documented [backup and restore procedures](docs/guides/operations.md) before a

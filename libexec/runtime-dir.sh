@@ -25,31 +25,46 @@ RUNTIME_DIR_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 RUNTIME_DIR_PROJECT_DIR="$(cd -- "${RUNTIME_DIR_SCRIPT_DIR}/.." && pwd)"
 RUNTIME_VOLUME="${PRTG_NATS_RUNTIME_VOLUME:-prtg-nats-runtime}"
 
-# PRTG_NATS_RUNTIME_DIR wins over the lookup. The end-to-end test needs it: it
-# drives prtg-nats from inside a container that talks to the host's Docker
-# socket, where the host's mountpoint does not resolve.
+# Keep the daemon path separate from the path usable by this shell. A nested
+# client may not see the mountpoint. Only a plain local volume can be bound
+# directly while stopped: with driver options it might be an unmounted share.
 resolve_runtime_dir() {
-  local mountpoint=""
+  local volume_info=""
 
+  RUNTIME_LOCAL_MOUNTPOINT=""
   if [[ -n "${PRTG_NATS_RUNTIME_DIR:-}" ]]; then
-    printf '%s' "${PRTG_NATS_RUNTIME_DIR}"
+    RUNTIME_DIR="${PRTG_NATS_RUNTIME_DIR}"
     return 0
   fi
-  mountpoint="$(
-    docker volume inspect --format '{{.Mountpoint}}' "${RUNTIME_VOLUME}" \
-      2>/dev/null || true
-  )"
-  if [[ -n "${mountpoint}" && -d "${mountpoint}" ]]; then
-    printf '%s' "${mountpoint}"
-    return 0
+  volume_info="$(docker volume inspect --format \
+    '{{if and (eq .Driver "local") (not .Options)}}local{{else}}other{{end}}:{{.Mountpoint}}' \
+    -- "${RUNTIME_VOLUME}" 2>/dev/null)" || volume_info=""
+  if [[ "${volume_info}" == local:* ]]; then
+    RUNTIME_LOCAL_MOUNTPOINT="${volume_info#*:}"
   fi
-  # Before the first "compose up" the volume does not exist. Falling back to
-  # the old location keeps the help and "config" usable on a machine that has
-  # not been set up yet, instead of failing on a path nobody created.
-  printf '%s' "${RUNTIME_DIR_PROJECT_DIR}/runtime"
+  if [[ -d "${volume_info#*:}" ]]; then
+    RUNTIME_DIR="${volume_info#*:}"
+  else
+    # Before the first "compose up" the volume does not exist. Keep help and
+    # "config" usable on a machine that has not been set up yet.
+    RUNTIME_DIR="${RUNTIME_DIR_PROJECT_DIR}/runtime"
+  fi
 }
 
-RUNTIME_DIR="$(resolve_runtime_dir)"
+resolve_runtime_dir
+
+# The fallback above suits help and "config", never a command that changes the
+# installation's accounts or replaces its state: acting on a stale checkout
+# directory would report success on an installation nothing serves. Those
+# commands call this and stop instead.
+require_installation_runtime_dir() {
+  [[ -n "${PRTG_NATS_RUNTIME_DIR:-}" ]] && return 0
+  [[ "${RUNTIME_DIR}" != "${RUNTIME_DIR_PROJECT_DIR}/runtime" ]] && return 0
+  printf 'ERROR: the %s volume was not found.\n' "${RUNTIME_VOLUME}" >&2
+  printf 'Refusing to act on %s instead.\n' "${RUNTIME_DIR}" >&2
+  printf 'Check "docker volume ls", or set PRTG_NATS_RUNTIME_DIR.\n' >&2
+  return 1
+}
 CERT_DIR="${RUNTIME_DIR}/certs"
 PRIVATE_DIR="${RUNTIME_DIR}/private"
 CREDENTIAL_DIR="${RUNTIME_DIR}/credentials"
