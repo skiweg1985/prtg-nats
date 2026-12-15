@@ -660,7 +660,6 @@ async def mpp4_adapter_check(target: Any) -> Any:
     return AdapterCheck(AdapterState.READY)
 
 
-
 def prtg_transport() -> httpx.MockTransport:
     """Serve the same objects to the periodic sync and the link dialog."""
 
