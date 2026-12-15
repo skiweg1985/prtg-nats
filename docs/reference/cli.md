@@ -363,6 +363,13 @@ API is running. To work on a directory instead, set `PRTG_NATS_RUNTIME_DIR`.
 This explicitly selects the local backend and the database in that directory;
 the path may have a different meaning on the Docker host.
 
+`python -m app.ops restore ARCHIVE [--yes] [--force]` runs directly with the
+API stopped. It prints the resolved runtime directory and preview. `--yes`
+skips the archive name prompt. If the CA, its key or the NATS configuration
+is missing, check that the runtime volume is mounted. Only `--force` allows
+such a target. The command needs the runtime volume and Docker socket. See
+[Restore](../guides/operations.md#restore) for the Compose invocation.
+
 ## Shell integration
 
 | Command | What it does |

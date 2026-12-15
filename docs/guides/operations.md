@@ -228,6 +228,27 @@ The [restore API](../reference/api.md#restore-a-runtime-export) also accepts
 exports made before the manifest was introduced. Allow room in the runtime
 volume for the staged files, the live installation and the safety export.
 
+If the interface itself will not start, use a one-off API container with the
+same runtime volume and Docker socket. Stop the regular API first so it has
+no open database connections. Leave the NATS container in place. Put the
+export in a directory called `recovery` beside `compose.yaml`:
+
+```bash
+docker compose stop web-api
+docker compose run --rm --no-deps -v "$PWD/recovery:/source:ro" web-api \
+  python -m app.ops restore /source/ARCHIVE.tar.gz
+docker compose start web-api
+```
+
+Check the target directory and preview, then type the archive name. `--yes`
+skips only this prompt. If the target lacks the CA, its key or the NATS
+configuration, check the volume mount before using `--force` to recover an
+incomplete installation. The command can run without a local `.env` when the
+container already has the site settings in its environment.
+
+The command takes the same safety export and performs the same rollback on
+failure as a restore started from the interface.
+
 As a last resort, with the stack down, extract a verified export into a new
 volume. Keep the original until the restored installation has been tested:
 
