@@ -12,6 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from alembic.script import ScriptDirectory
 
 from alembic import command
 from app.core.config import Settings
@@ -24,10 +25,22 @@ from app.core.errors import (
     RestoreUnsupportedError,
 )
 from app.infrastructure.docker import DockerAdapter
-from app.persistence.schema import _alembic_config
+from app.persistence.schema import SCRIPT_LOCATION, _alembic_config
 from app.services.provisioning import ProvisioningService
-from app.services.restore_staging import RestoreStaging, exclusive
+from app.services.restore_staging import (
+    RestoreStaging,
+    _migrated_schema,
+    _model_schema,
+    exclusive,
+)
 from app.services.runtime_export import EXCLUDED, MANIFEST
+
+SCRIPTS = ScriptDirectory(str(SCRIPT_LOCATION))
+HEAD = SCRIPTS.get_current_head()
+# Oldest first, without head: every revision an older export can carry.
+OLDER = [
+    script.revision for script in SCRIPTS.walk_revisions() if script.revision != HEAD
+][::-1]
 
 
 def _file(bundle: tarfile.TarFile, name: str, data: bytes = b"example") -> None:
@@ -183,12 +196,13 @@ def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
         staging.inspect(Path(service.export_runtime().archive), work)
 
 
+@pytest.mark.parametrize("revision", OLDER)
 def test_legacy_snapshot_includes_committed_roles_in_wal(
-    settings: Settings, runtime_web_database: Path
+    settings: Settings, runtime_web_database: Path, revision: str
 ) -> None:
     service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
     service.initialise_runtime()
-    command.downgrade(_alembic_config(), "fc92d48b6910")
+    command.downgrade(_alembic_config(), revision)
     with closing(sqlite3.connect(runtime_web_database)) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("UPDATE user_role SET role='viewer'")
@@ -200,8 +214,53 @@ def test_legacy_snapshot_includes_committed_roles_in_wal(
     staging = RestoreStaging(settings)
     with staging.workspace() as work:
         preview = staging.inspect(path, work, require_database=True).preview
-        assert preview.schema_revision == "fc92d48b6910"
+        assert preview.schema_revision == revision
         assert preview.web_user_count == 1
+
+
+def test_replayed_schema_follows_the_revision_chain() -> None:
+    assert len(OLDER) == len({*OLDER, HEAD}) - 1 and HEAD
+    assert _migrated_schema(HEAD) == _model_schema()
+    # prtg_registered_at arrived in d4a2c9e71f3b, prtg_status in ce96a4b83f12,
+    # and e8b3f1a26c47 dropped retired_at again.
+    before, registration, hidden = (
+        _migrated_schema(revision)
+        for revision in ("b17d95c5b98e", "d4a2c9e71f3b", "f3a8c61d2b47")
+    )
+    assert "prtg_registered_at" not in before["probe_record"]
+    assert "retired_at" in registration["probe_record"]
+    assert "retired_at" not in hidden["probe_record"]
+    assert {"prtg_registered_at"} <= hidden["probe_record"]
+    assert "prtg_status" not in hidden["probe_record"]
+    assert "hidden_sensor_stream" in hidden
+    assert "hidden_sensor_stream" not in _migrated_schema("b9d4e2f7a813")
+
+
+@pytest.mark.parametrize(
+    ("revision", "damage"),
+    [
+        ("f3a8c61d2b47", "ALTER TABLE probe_record DROP COLUMN prtg_registered_at"),
+        ("f3a8c61d2b47", "DROP TABLE hidden_sensor_stream"),
+        ("b9d4e2f7a813", "DROP TABLE probe_return_channel"),
+        ("c1f0a7d4e2b8", "ALTER TABLE probe_observed_state DROP COLUMN refresh_due"),
+        ("707972bba671", "DROP TABLE enrollment_token"),
+        ("fc92d48b6910", "DROP TABLE job_step"),
+    ],
+)
+def test_older_snapshot_must_have_the_schema_of_its_revision(
+    settings: Settings, runtime_web_database: Path, revision: str, damage: str
+) -> None:
+    service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
+    service.initialise_runtime()
+    command.downgrade(_alembic_config(), revision)
+    with closing(sqlite3.connect(runtime_web_database)) as db:
+        db.execute(damage)
+        db.commit()
+    path = _legacy_archive(settings)
+    staging = RestoreStaging(settings)
+    with pytest.raises(RestoreInvalidError), staging.workspace() as work:
+        staging.inspect(path, work)
+    assert not list(staging.root.iterdir())
 
 
 @pytest.mark.parametrize(
@@ -239,6 +298,7 @@ def test_refuse_missing_empty_or_foreign_snapshots(
         "DROP TABLE job_step",
         "DROP TABLE hidden_sensor_stream",
         "ALTER TABLE web_user DROP COLUMN password_hash",
+        "ALTER TABLE probe_record DROP COLUMN prtg_status",
         "DELETE FROM web_user",
         "UPDATE user_role SET role='operator'",
         "UPDATE web_user SET is_active=0",
