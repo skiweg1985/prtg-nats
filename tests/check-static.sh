@@ -1988,6 +1988,43 @@ check "the probe helper reads the PRTG session of a 4.x probe from its journal" 
   "$(core_session_scenario)" \
   "refused=refused approved=up lost=down back=up gone=down at=20 quiet=none 3x=0 none-rc=0"
 
+# The access token of a 4.x probe, as probe-admin-tool prints it: passed on
+# when it has PRTG's shape, "none" for anything else, nothing at all on 3.x.
+prtg_identity_scenario() {
+  (
+    installed="4.3.0-1"
+    shown="11111111-2222-3333-4444-555555555555:$(printf 'K%.0s' {1..52})"
+    tool_rc=0
+    installed_package_version() { printf '%s' "${installed}"; }
+    MPP_ADMIN_TOOL="$(mktemp)"
+    trap 'rm -f "${MPP_ADMIN_TOOL}"' EXIT
+    printf '#!/bin/sh\nprintf "%%s\\n" "$SHOWN"\nexit "$TOOL_RC"\n' \
+      >"${MPP_ADMIN_TOOL}"
+    chmod 700 "${MPP_ADMIN_TOOL}"
+    # shellcheck disable=SC1090  # process substitution selects shipped code
+    source <(sed -n '/^print_prtg_identity_field()/,/^}/p
+      /^package_major()/,/^}/p' libexec/prtg-nats-probe-helper)
+
+    value() {
+      SHOWN="${shown}" TOOL_RC="${tool_rc}" print_prtg_identity_field |
+        sed -n 's/^prtg_identity=//p'
+    }
+    [[ "$(value)" == "${shown}" ]] && printf 'token=ok '
+    shown="Error: no identity"; tool_rc=1; printf 'missing=%s ' "$(value)"
+    shown="garbage"; tool_rc=0; printf 'odd=%s ' "$(value)"
+    installed="3.11.0-1"
+    printf '3x=%s ' "$(print_prtg_identity_field | wc -l | tr -d ' ')"
+    installed=""
+    (set -Eeuo pipefail; print_prtg_identity_field; printf 'none-rc=0')
+  )
+}
+
+check "the probe helper reports the access token of a 4.x probe" \
+  "$(prtg_identity_scenario)" \
+  "token=ok missing=none odd=none 3x=0 none-rc=0"
+check "probe-info reports the access token" \
+  "$(grep -c '^  print_prtg_identity_field$' libexec/prtg-nats-probe-helper)" "1"
+
 # The access token prtgmpprobe 4.x logs at start must not leave the probe with
 # the journal lines probe-status forwards.
 token_mask_scenario() {

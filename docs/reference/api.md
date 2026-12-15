@@ -349,6 +349,12 @@ does not advance `management_route.observed_at`. A successful live request
 to `GET /probes/{id}/status` can update the route but does not replace the
 cached state check.
 
+For prtgmpprobe 4.x, `observed.prtg_identity` is the access token the probe
+signs in to PRTG with, `<probe id>:<public key>`, as its last state check
+read it with `probe-admin-tool identity show`. It holds no secret and is
+returned without a reveal step. It is `null` on 3.x, on a probe without an
+identity and on helpers below 27.
+
 `GET /probes/{id}` also carries `return_channel`, the probe's channel back to
 the platform ([ADR 0013](../architecture/decisions/0013-probes-report-back-over-a-channel-of-their-own.md)):
 `last_contact_at`, `buffer_bytes` and `buffer_limit` from the probe's last

@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import type { PrtgStatus } from '@/api/types'
 import { AppProviders } from '@/app/providers'
-import { EnrollmentResult } from '@/features/probes/PrtgHandoff'
+import { EnrollmentResult, PrtgHandoff } from '@/features/probes/PrtgHandoff'
 import { changeLanguage } from '@/i18n'
 import en from '@/i18n/locales/en.json'
 import { prtgStatus } from './fixtures/prtg'
@@ -254,5 +254,45 @@ describe('when the fleet listing does not answer', () => {
     probesResponse = () => HttpResponse.json([])
     wrap()
     expect(await screen.findByText(en.probes.enroll.step3.waiting)).toBeVisible()
+  })
+})
+
+describe('the handoff on the page of a 4.x probe', () => {
+  const token = `11111111-2222-3333-4444-555555555555:${'K'.repeat(52)}`
+
+  function wrapHandoff(accessToken: string | null) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return render(
+      <AppProviders client={client}>
+        <MemoryRouter>
+          <dl>
+            <PrtgHandoff
+              probe={summary({ package_version: '4.3.0-1' }) as never}
+              accessKeyPresent
+              accessToken={accessToken}
+            />
+          </dl>
+        </MemoryRouter>
+      </AppProviders>,
+    )
+  }
+
+  it('shows the access token to enter in PRTG, without a reveal', async () => {
+    await changeLanguage('en')
+    // Nobody needs credential.read for it: the token holds no secret.
+    permissions = ['probe.read']
+    wrapHandoff(token)
+    expect(await screen.findByText(token)).toBeVisible()
+    expect(screen.getByText(en.probes.accessToken)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled()
+    expect(screen.queryByText(en.probes.accessKey)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull()
+  })
+
+  it('leaves the row out while the probe has not reported one', async () => {
+    await changeLanguage('en')
+    wrapHandoff(null)
+    expect(await screen.findByText('Not registered')).toBeVisible()
+    expect(screen.queryByText(en.probes.accessToken)).toBeNull()
   })
 })

@@ -115,6 +115,7 @@ def _detail_out(detail: ProbeDetail) -> ProbeDetailOut:
                 helper_sha256=detail.observed.helper_sha256,
                 platform=detail.observed.platform,
                 helper_outdated=detail.observed.helper_outdated,
+                prtg_identity=detail.observed.prtg_identity,
                 error_code=detail.observed.error_code,
                 error_details=detail.observed.error_details,
             )
@@ -549,6 +550,7 @@ async def refresh_probe(
         helper_version=observed.helper_version,
         helper_sha256=observed.helper_sha256,
         helper_outdated=observed.helper_outdated,
+        prtg_identity=observed.prtg_identity,
         error_code=observed.error_code,
         error_details=observed.error_details,
     )

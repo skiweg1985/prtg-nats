@@ -182,6 +182,7 @@
     "natsUser": "NATS account",
     "probeId": "Probe id",
     "accessKey": "PRTG access key",
+    "accessToken": "PRTG access token",
     "accessKeyHint": "If the access key is missing, add it on a new line under {{path}}.",
     "accessKeyRevealTitle": "PRTG access key for {{probe}}",
     "accessKeyAudited": "This disclosure has been recorded in the audit trail.",

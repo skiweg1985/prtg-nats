@@ -642,6 +642,7 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
               key={summary.id}
               probe={summary}
               accessKeyPresent={inventory.access_key_present}
+              accessToken={observed?.prtg_identity}
             />
             <DetailRow label={t('probes.probeId')}>
               <Mono truncate>{inventory.probe_id ?? '—'}</Mono>

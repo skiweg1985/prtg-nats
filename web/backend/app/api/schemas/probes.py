@@ -129,6 +129,9 @@ class ObservedStateOut(ApiModel):
     helper_sha256: str | None = None
     platform: str | None = None
     helper_outdated: bool = False
+    # The access token a 4.x probe signs in to PRTG with. Not a secret: the
+    # probe id and the public half of its key.
+    prtg_identity: str | None = None
     error_code: str | None = None
     error_details: str | None = None
 

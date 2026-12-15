@@ -152,7 +152,10 @@ FIELD_SEPARATOR = "\t"
 #
 # Version 26 serialises configuration changes and retains the last outcome
 # so a lost commit reply cannot be mistaken for a rollback.
-CURRENT_HELPER_VERSION = 26
+#
+# Version 27 reports the access token of a 4.x probe (prtg_identity in
+# probe-info), so the probe page shows what to enter in PRTG.
+CURRENT_HELPER_VERSION = 27
 CONFIG_RECOVERY_VERSION = 26
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the

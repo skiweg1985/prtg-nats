@@ -52,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=26
+HELPER_VERSION=27
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -784,6 +784,7 @@ probe_info() {
   printf 'channel_service=%s\n' "$(return_channel_service_state)"
   printf 'addresses=%s\n' "$(own_addresses)"
   print_core_session_fields
+  print_prtg_identity_field
   if [[ -f "${TOML_CONFIG}" ]]; then
     printf 'config=%s\n' "${TOML_CONFIG}"
     return 0
@@ -950,6 +951,28 @@ print_core_session_fields() {
         printf "core_session_at=%s\n", (at > 0 ? at : "")
       }
     '
+}
+
+# The access token of a 4.x probe: its id and the public half of its
+# identity key, which is what PRTG lists under Access Tokens. Reported on
+# every probe-info so the platform can show it after the migration job is
+# long gone, and is right again after a key rotation on the probe. Nothing
+# in it lets anybody act as the probe; the private half never leaves
+# MPP_IDENTITY_KEY. Named "identity" because the platform masks any field
+# whose name contains "token".
+print_prtg_identity_field() {
+  local major="" token=""
+
+  major="$(package_major "$(installed_package_version)")" || major=""
+  [[ -n "${major}" ]] && (( major >= 4 )) || return 0
+  if [[ -x "${MPP_ADMIN_TOOL}" ]]; then
+    token="$("${MPP_ADMIN_TOOL}" identity show 2>/dev/null | head -n 1)" ||
+      token=""
+  fi
+  # Only the shape PRTG takes; anything else is an error message on stdout.
+  [[ "${token}" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9A-Za-z]{16,128}~?$ ]] ||
+    token="none"
+  printf 'prtg_identity=%s\n' "${token}"
 }
 
 # The active path's round trip to the target, and the last lines the MPP
