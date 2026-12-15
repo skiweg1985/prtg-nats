@@ -466,6 +466,11 @@ lock_configuration() {
   elif [[ -n "${expected}" ]]; then
     # A reply can be lost after a successful restart or commit. Report only
     # the exact transaction's outcome, never guess from an absent snapshot.
+    if [[ "${command_name}" == commit && -f "${CONFIGURATION_RESULT}" &&
+          "$(<"${CONFIGURATION_RESULT}")" == "committed ${expected}" ]]; then
+      printf 'OK committed %s\n' "${expected}"
+      exit 0
+    fi
     if [[ "${command_name}" == rollback && -f "${CONFIGURATION_RESULT}" ]]; then
       case "$(<"${CONFIGURATION_RESULT}")" in
         "rolled-back ${expected}") printf 'OK rolled-back %s\n' "${expected}"; exit 0 ;;

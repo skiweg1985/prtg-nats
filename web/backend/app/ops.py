@@ -567,6 +567,9 @@ class _ChannelCommand:
         level: LogLevel | None = None,
         raw: str | None = None,
     ) -> None:
+        if raw and code in {"jobs.probe.config_activated", "jobs.probe.configured"}:
+            print(raw)
+            return
         details = " ".join(f"{key}={value}" for key, value in (params or {}).items())
         print(f"{code.removeprefix('jobs.')} {details}".rstrip())
 

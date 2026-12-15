@@ -31,7 +31,9 @@ async def test_rotation_restores_the_original_password_when_nats_is_offline(
     runtime = NatsRuntime(settings)
     original = runtime.create_account(username)
     write_probe_inventory(project_dir, username, probe_name="Berlin", password=original)
-    transport.responses["probe-info"] = "OK probe-info\npackage=3.10.0-1\n"
+    transport.responses["probe-info"] = (
+        "OK probe-info\npackage=3.10.0-1\nhelper_version=26\n"
+    )
     monkeypatch.setattr(ops, "_helper_client", lambda _: ProbeHelperClient(transport))
     monkeypatch.setattr(nats, "CONNECTION_TIMEOUT", 0.02)
     monkeypatch.setattr(
@@ -53,13 +55,14 @@ async def test_rotation_restores_the_original_password_when_nats_is_offline(
 
 
 @pytest.mark.parametrize(
-    "failure", ["write-config", "activate", "commit", "lost-reply"]
+    "failure", ["write-config", "activate", "commit", "lost-reply", "success"]
 )
 async def test_rotation_respects_the_helpers_final_outcome(
     project_dir: Path,
     settings: Settings,
     transport: ScriptedTransport,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     failure: str,
 ) -> None:
     username = "mpp-berlin"
@@ -75,10 +78,15 @@ async def test_rotation_respects_the_helpers_final_outcome(
     transport.responses["probe-info"] = (
         "OK probe-info\npackage=3.10.0-1\nhelper_version=26\n"
     )
-    if failure == "lost-reply":
-        transport.responses["commit"] = ProbeCommandInterruptedError()
-        transport.responses["rollback"] = f"OK committed {transaction}\n"
+    if failure in {"lost-reply", "success"}:
+        receipt = f"OK committed {transaction}"
+        if failure == "lost-reply":
+            transport.responses["commit"] = ProbeCommandInterruptedError()
+            transport.responses["rollback"] = receipt + "\n"
+        else:
+            transport.responses["commit"] = receipt + "\n"
         await ops._rotate(username, server_only=False)
+        assert capsys.readouterr().out.splitlines().count(receipt) == 1
         assert runtime.read_password(username) != old
         assert transport.commands().count("commit") == 1
     else:
@@ -86,6 +94,7 @@ async def test_rotation_respects_the_helpers_final_outcome(
         transport.responses["rollback"] = f"OK rolled-back {transaction}\n"
         with pytest.raises(ProbeRejectedError):
             await ops._rotate(username, server_only=False)
+        assert "OK committed" not in capsys.readouterr().out
         assert runtime.read_password(username) == old
         assert ("rollback" in transport.commands()) == (failure != "write-config")
     assert RuntimeFileStore(settings).read_probe(username).pending_transaction is None

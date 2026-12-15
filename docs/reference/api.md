@@ -555,7 +555,9 @@ within 30 seconds, the job requests a rollback and reports
 `probe.nats_unconfirmed`. A failed rollback leaves `pending_transaction` in
 the inventory. The next configuration job resolves that transaction before
 staging a new one. Helper 26 recognises the last commit or rollback by id,
-so a lost reply does not undo a successful password change.
+so a lost reply does not undo a successful password change. Rotation on an
+enrolled probe requires this support and otherwise returns
+`probe.helper_outdated` before changing the account.
 A probe on prtgmpprobe 4.x connects to the core directly and
 refuses NATS configuration before staging.
 

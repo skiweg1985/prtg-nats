@@ -575,6 +575,11 @@ class RuntimeFileStore:
     def set_pending_transaction(self, username: str, transaction: str) -> None:
         self._update_probe_values(username, {"PENDING_TRANSACTION": transaction})
 
+    def confirm_probe_name(self, username: str, probe_name: str) -> None:
+        self._update_probe_values(
+            username, {"PROBE_NAME": probe_name, "PENDING_TRANSACTION": ""}
+        )
+
     def confirm_probe_configuration(
         self, username: str, *, probe_id: str, access_key: str, probe_name: str
     ) -> None:

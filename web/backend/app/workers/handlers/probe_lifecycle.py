@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from app.core.errors import (
     ConflictError,
+    ProbeHelperOutdatedError,
     ProbeProtocolError,
     ProbeRejectedError,
     ProbeUnreachableError,
@@ -97,8 +98,8 @@ async def _recover_configuration(
     transaction: str,
     *,
     receipts: bool,
-) -> bool:
-    """Return true only for a matching commit receipt, never for a missing id."""
+) -> str | None:
+    """Return only a matching commit receipt, never infer it from a missing id."""
     username = connection.nats_username
     if not re.fullmatch(r"web-[0-9a-f]{16}", transaction):
         raise ConflictError(
@@ -107,14 +108,14 @@ async def _recover_configuration(
     response = await context.helper.rollback(connection, transaction, recover=receipts)
     if receipts:
         if response.raw.strip() == f"OK committed {transaction}":
-            return True
+            return response.raw.strip()
         if response.raw.strip() == f"OK no-active {transaction}" and not NatsRuntime(
             context.settings
         ).has_rotation(username, transaction):
             # A worker may have died before sending write-config. With no
             # account change and no reservation there is nothing to undo.
             context.runtime.set_pending_transaction(username, "")
-            return False
+            return None
         if response.raw.strip() != f"OK rolled-back {transaction}":
             raise ProbeProtocolError(
                 params={"command": "rollback"},
@@ -131,7 +132,7 @@ async def _recover_configuration(
         params={"probe": username},
         target=username,
     )
-    return False
+    return None
 
 
 async def run_config_transaction(
@@ -179,10 +180,22 @@ async def _configure_locked(
     )
     probe_config.require_nats_package(username, observed.package_version)
     receipts = (observed.helper_version or 0) >= CONFIG_RECOVERY_VERSION
+    if rotate and not receipts:
+        raise ProbeHelperOutdatedError(
+            params={"probe": username, "command": "rollback recover"},
+            details="credential rotation requires configuration receipts (helper 26)",
+        )
     if inventory.pending_transaction and await _recover_configuration(
         context, connection, inventory.pending_transaction, receipts=receipts
     ):
-        context.runtime.set_pending_transaction(username, "")
+        # A previous worker may have died after commit but before persisting
+        # the new name. The matching receipt makes the live name authoritative.
+        recovered_name = observed.probe_name or inventory.probe_name
+        if recovered_name and probe_config.PROBE_NAME_PATTERN.fullmatch(recovered_name):
+            context.runtime.confirm_probe_name(username, recovered_name)
+            inventory = context.runtime.read_probe(username)
+        else:
+            context.runtime.set_pending_transaction(username, "")
     probe_id = inventory.probe_id or probe_config.generate_probe_id()
     resolved_name = (
         probe_name
@@ -231,6 +244,7 @@ async def _configure_locked(
     await context.step("stage_files")
     context.runtime.set_pending_transaction(username, transaction)
     committing = False
+    receipt: str | None
     try:
         try:
             await context.helper.write_config(connection, transaction, rendered)
@@ -280,12 +294,17 @@ async def _configure_locked(
         )
         await context.step("commit")
         committing = True
-        await context.helper.commit(connection, transaction)
+        result = await context.helper.commit(connection, transaction)
+        receipt = result.raw.strip()
+        if receipts and receipt != f"OK committed {transaction}":
+            raise ProbeProtocolError(
+                params={"command": "commit"}, details="unexpected commit receipt"
+            )
     except (Exception, asyncio.CancelledError) as original:
         if context.runtime.read_probe(username).pending_transaction != transaction:
             raise
         try:
-            committed = await _recover_configuration(
+            receipt = await _recover_configuration(
                 context, connection, transaction, receipts=receipts
             )
         except Exception as exc:
@@ -297,10 +316,10 @@ async def _configure_locked(
                 target=username,
                 raw=technical_details(exc),
             )
-            committed = False
+            receipt = None
         if (
             not committing
-            or not committed
+            or not receipt
             or isinstance(original, asyncio.CancelledError)
         ):
             raise
@@ -312,7 +331,10 @@ async def _configure_locked(
         probe_name=resolved_name,
     )
     await context.log(
-        "jobs.probe.configured", params={"probe": username}, target=username
+        "jobs.probe.configured",
+        params={"probe": username},
+        target=username,
+        raw=receipt,
     )
     return {"probe": username, "probe_name": resolved_name, "probe_id": probe_id}
 

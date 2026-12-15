@@ -95,6 +95,8 @@ request "${rotate}"
 reject "write-config\tthird\n${payload}"
 request 'activate\tsecond'
 request 'commit\tsecond'
+request 'commit\tsecond'
+reject 'commit\tfirst'
 reject 'rollback\tfirst'
 reject 'rollback\tsecond'
 [[ "$(printf 'rollback\tsecond\trecover\n' | bash "${probe}/helper")" == 'OK committed second' ]]

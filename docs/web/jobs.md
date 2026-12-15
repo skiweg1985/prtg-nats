@@ -87,7 +87,12 @@ printf 'rollback\t%s\n' ID | sudo /usr/local/sbin/prtg-nats-probe-helper
 ```
 
 If the service fails to restart during rollback, the helper keeps the snapshot.
-Correct the service failure and repeat the rollback with the same id.
+Correct the service failure and repeat the rollback with the same id. Until it
+succeeds the helper also blocks package changes and retirement. If a shell
+commit lost its reply, repeating `commit` with that exact id returns the last
+commit receipt. After confirming the outcome, clear only the matching
+`PENDING_TRANSACTION` in `runtime/probes/USER.env` if the shell did not clear
+it. Never clear a pending platform rotation this way.
 
 ## Live output
 

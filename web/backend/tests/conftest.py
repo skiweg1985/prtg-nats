@@ -321,6 +321,10 @@ class ScriptedTransport:
             # The shipped version, not a written-down one: a helper bump used
             # to fail every test that never mentions a version.
             default += f"helper_version={CURRENT_HELPER_VERSION}\n"
+        elif request.command.value == "commit":
+            default = f"OK committed {request.arguments[0]}\n"
+        elif request.command.value == "rollback":
+            default = f"OK rolled-back {request.arguments[0]}\n"
         elif request.command.value == "channel-csr":
             # A fresh key per request, as on the probe: an empty answer here
             # would fail every enrolment test that never mentions the channel.

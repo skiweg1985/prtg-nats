@@ -718,7 +718,9 @@ async def test_active_service_without_a_nats_connection_rolls_back(
     assert bool(inventory.pending_transaction) is not confirmed
 
 
-@pytest.mark.parametrize("outcome", ["connected", "error", "timeout", "direct"])
+@pytest.mark.parametrize(
+    "outcome", ["connected", "error", "timeout", "direct", "old-helper"]
+)
 async def test_rotation_commits_only_after_nats_accepts_the_probe(
     client: AsyncClient,
     settings: Settings,
@@ -735,8 +737,9 @@ async def test_rotation_commits_only_after_nats_accepts_the_probe(
     config = settings.runtime_dir / "conf" / "nats-server.conf"
     before = config.read_bytes()
     version = "4.0.0-1" if outcome == "direct" else "3.10.0-1"
+    helper = 25 if outcome == "old-helper" else CURRENT_HELPER_VERSION
     transport.responses["probe-info"] = (
-        f"OK probe-info\npackage={version}\nservice=active\n"
+        f"OK probe-info\npackage={version}\nservice=active\nhelper_version={helper}\n"
     )
     monkeypatch.setattr(nats, "CONNECTION_POLL_INTERVAL", 0)
     monkeypatch.setattr(nats, "CONNECTION_TIMEOUT", 0.1)
@@ -772,7 +775,9 @@ async def test_rotation_commits_only_after_nats_accepts_the_probe(
     assert "commit" not in transport.commands()
     assert runtime.read_password(username) == password
     assert config.read_bytes() == before
-    if outcome == "direct":
+    if outcome in {"direct", "old-helper"}:
+        if outcome == "old-helper":
+            assert job["error_code"] == "probe.helper_outdated"
         connected.assert_not_awaited()
         assert "write-config" not in transport.commands()
     else:

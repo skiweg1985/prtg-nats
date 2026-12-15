@@ -386,6 +386,7 @@ NATS account on the probe's page in the web interface, or from the shell:
 sudo ./prtg-nats user rotate mpp-probe-01
 ```
 
+Update the probe helper to version 26 or newer before rotating credentials.
 The rotation stages the new configuration on the probe before changing its
 NATS account. It reloads NATS and restarts `prtg.mpprobe.service`. If activation
 or verification fails, the platform restores the previous password once the
