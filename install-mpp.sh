@@ -57,8 +57,9 @@ Probe configuration:
                           instead of generating config.yaml
   --no-config             Install package and CA only, write no configuration
   --repository-only       Register the Paessler repository and install the CA,
-                          but no package (Debian and Ubuntu only). For a probe
-                          the platform sets up with prtgmpprobe 4.x itself
+                          but no package (Debian 12+ and Ubuntu 24.04+ only).
+                          For a probe the platform sets up with prtgmpprobe
+                          4.x itself
   --render-config         Print the rendered configuration and exit without
                           touching the host (no root required)
 
@@ -618,6 +619,35 @@ esac
 
 log "Detected ${PRETTY_NAME:-${distribution_id}} (${package_family})"
 
+# Paessler builds prtgmpprobe 4.x for Debian 12+ and Ubuntu 24.04+ among the
+# systems apt serves - the rule the probe helper applies before it installs
+# 4.x (supports_mpp4). Refused here, before this script changes anything on
+# the host, so the reason travels back with the bootstrap's report and the
+# platform turns the host away before it writes an inventory entry.
+mpp4_distribution_supported() {
+  local major="${distribution_version%%.*}"
+
+  [[ "${package_family}" == "debian" && "${major}" =~ ^[0-9]+$ ]] || return 1
+  case "${distribution_id}" in
+    debian | raspbian) ((major >= 12)) ;;
+    ubuntu) ((major >= 24)) ;;
+    *)
+      if [[ " ${distribution_like} " == *" ubuntu "* ]]; then
+        ((major >= 24))
+      else
+        [[ " ${distribution_like} " == *" debian "* ]] && ((major >= 12))
+      fi
+      ;;
+  esac
+}
+
+if [[ "${REPOSITORY_ONLY}" == "true" ]]; then
+  [[ "${package_family}" == "debian" ]] ||
+    die "prtgmpprobe 4.x is set up through apt only; enrol this probe with 3.x"
+  mpp4_distribution_supported ||
+    die "${PRETTY_NAME:-${distribution_id} ${distribution_version}} is not supported by prtgmpprobe 4.x; enrol this probe with 3.x"
+fi
+
 check_package_manager_state() {
   local dpkg_audit=""
   local pending_packages="0"
@@ -962,10 +992,19 @@ install_rhel_package() {
 }
 
 if [[ "${REPOSITORY_ONLY}" == "true" ]]; then
-  [[ "${package_family}" == "debian" ]] ||
-    die "prtgmpprobe 4.x is set up through apt only; enrol this probe with 3.x"
   log "Registering the Paessler package repository"
   register_debian_repository
+  # The architecture is checked against the repository itself: which ones
+  # Paessler builds 4.x for is its call, and apt lists only the releases this
+  # host can install. Still before the platform writes an inventory entry.
+  run apt-get update
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    printf '+ check that the repository offers prtgmpprobe 4.x for this architecture\n'
+  elif ! LC_ALL=C apt-cache madison prtgmpprobe 2>/dev/null |
+    awk -F'|' '{ gsub(/[[:space:]]/, "", $2); if ($2 ~ /^([0-9]+:)?4\./) found = 1 }
+      END { exit !found }'; then
+    die "The Paessler repository offers no prtgmpprobe 4.x for this host ($(dpkg --print-architecture 2>/dev/null || uname -m)); enrol this probe with 3.x"
+  fi
 elif [[ "${package_installed}" == "true" ]]; then
   log "prtgmpprobe is already installed; package installation skipped"
 else

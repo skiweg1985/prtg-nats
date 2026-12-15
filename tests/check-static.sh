@@ -2061,11 +2061,71 @@ repository_only_scenario() {
     "$(grep -c 'apt-get install' <<<"${output}")" \
     "$(grep -c 'Checking the NATS endpoint' <<<"${output}")" \
     "$(grep -c 'the platform installs prtgmpprobe 4.x' <<<"${output}")"
+  printf ' arch=%s' \
+    "$(grep -c 'offers prtgmpprobe 4.x for this architecture' <<<"${output}")"
   rm -rf -- "${sandbox}"
 }
 
 check "install-mpp.sh --repository-only registers the repository and installs nothing" \
-  "$(repository_only_scenario)" "repository=1 install=0 nats=0 done=1"
+  "$(repository_only_scenario)" "repository=1 install=0 nats=0 done=1 arch=1"
+# Which systems take 4.x is decided before the script changes anything: a
+# refusal travels back with the report, and the platform turns the host away
+# before it writes an inventory entry. Every step of a dry run prints a "+"
+# line, so none may come before the refusal.
+repository_only_distribution() {
+  local sandbox="" output=""
+  sandbox="$(mktemp -d)"
+  printf 'test-ca\n' > "${sandbox}/ca.pem"
+  printf 'ID=%s\nID_LIKE="%s"\nVERSION_ID="%s"\nVERSION_CODENAME=example\nPRETTY_NAME="%s %s"\n' \
+    "$1" "$2" "$3" "$1" "$3" > "${sandbox}/os-release"
+  sed "s|/etc/os-release|${sandbox}/os-release|g" install-mpp.sh > "${sandbox}/install-mpp.sh"
+  output="$(
+    bash "${sandbox}/install-mpp.sh" --dry-run --repository-only \
+      --ca-file "${sandbox}/ca.pem" 2>&1
+  )" && printf 'accepted' || printf 'refused steps=%s: %s' \
+    "$(grep -c '^+' <<<"${output}")" \
+    "$(grep -oE 'not supported by prtgmpprobe 4.x|apt only' <<<"${output}" | head -n 1)"
+  rm -rf -- "${sandbox}"
+}
+
+check "install-mpp.sh --repository-only takes Debian 12 and Ubuntu 24.04" \
+  "$(repository_only_distribution debian '' 12) $(repository_only_distribution ubuntu debian 24.04) $(repository_only_distribution raspbian debian 12)" \
+  "accepted accepted accepted"
+check "install-mpp.sh --repository-only refuses older systems before any step" \
+  "$(repository_only_distribution ubuntu debian 22.04)
+$(repository_only_distribution debian '' 11)
+$(repository_only_distribution linuxmint 'ubuntu debian' 21.3)" \
+  "refused steps=0: not supported by prtgmpprobe 4.x
+refused steps=0: not supported by prtgmpprobe 4.x
+refused steps=0: not supported by prtgmpprobe 4.x"
+check "install-mpp.sh --repository-only refuses a system without apt before any step" \
+  "$(repository_only_distribution rocky 'rhel centos fedora' 10)" \
+  "refused steps=0: apt only"
+# The helper applies the same rule before it installs 4.x, so a host the
+# installer let through is not refused later for its system, or the reverse.
+helper_supports_mpp4() {
+  local sandbox=""
+  sandbox="$(mktemp -d)"
+  printf 'ID=%s\nID_LIKE="%s"\nVERSION_ID="%s"\n' "$1" "$2" "$3" > "${sandbox}/os-release"
+  (
+    # shellcheck disable=SC1090  # process substitution selects shipped code
+    source <(sed -n '/^os_release_value()/,/^}/p
+      /^supports_mpp4()/,/^}/p' libexec/prtg-nats-probe-helper |
+      sed "s|/etc/os-release|${sandbox}/os-release|g")
+    supports_mpp4 && printf 'accepted' || printf 'refused'
+  )
+  rm -rf -- "${sandbox}"
+}
+
+check "the probe helper and install-mpp.sh agree on the systems for 4.x" \
+  "$(for system in 'debian||12' 'ubuntu|debian|24.04' 'raspbian|debian|12' \
+      'ubuntu|debian|22.04' 'debian||11' 'linuxmint|ubuntu debian|21.3'; do
+      IFS='|' read -r id like version <<<"${system}"
+      printf '%s=%s/%s ' "${id}-${version}" \
+        "$(helper_supports_mpp4 "${id}" "${like}" "${version}")" \
+        "$(repository_only_distribution "${id}" "${like}" "${version}" | cut -d' ' -f1)"
+    done)" \
+  "debian-12=accepted/accepted ubuntu-24.04=accepted/accepted raspbian-12=accepted/accepted ubuntu-22.04=refused/refused debian-11=refused/refused linuxmint-21.3=refused/refused "
 check "install-mpp.sh refuses --repository-only with --render-config" \
   "$(bash ./install-mpp.sh --repository-only --render-config 2>&1 |
     grep -c 'cannot be used together')" "1"
@@ -2074,7 +2134,9 @@ check "install-mpp.sh refuses --repository-only with --render-config" \
 # host or the network. What is pinned here is the order and the refusals: a
 # host that runs a 3.x probe is never provisioned afresh, "check" installs
 # nothing, the probe is named and not migrated, and a failed provisioning
-# leaves no configuration behind that would start a half-made probe.
+# leaves no configuration behind that would start a half-made probe. What it
+# wrote is set aside rather than deleted, so a repeat starts clean, and an
+# identity key that was there before is never provisioned over.
 mpp_provision_scenario() {
   local sandbox=""
   sandbox="$(mktemp -d)"
@@ -2085,6 +2147,8 @@ mpp_provision_scenario() {
     MPP_MIGRATE_FROM_MINIMUM="3.9"
     YAML_CONFIG="${sandbox}/config.yaml"
     MPP_NEW_CONFIG="${sandbox}/prtg-probe.toml"
+    MPP_IDENTITY_KEY="${sandbox}/probe-identity.key"
+    STATE_DIR="${sandbox}/state"
     MPP_REPOSITORY_FILES=("${sandbox}/paessler.sources")
     MPP_ADMIN_TOOL="${sandbox}/probe-admin-tool"
     calls="${sandbox}/calls"
@@ -2093,6 +2157,9 @@ mpp_provision_scenario() {
     supported=true
     # shellcheck disable=SC1090  # process substitution selects shipped code
     source <(sed -n '/^provision_mpp()/,/^}/p
+      /^refuse_unconfigured_identity()/,/^}/p
+      /^set_aside_mpp4_attempt()/,/^}/p
+      /^note_mpp4_identity_key()/,/^}/p
       /^valid_mpp_probe_name()/,/^}/p
       /^valid_core_name()/,/^}/p
       /^package_major()/,/^}/p
@@ -2121,8 +2188,12 @@ mpp_provision_scenario() {
     cat > "${MPP_ADMIN_TOOL}" <<STUBEOF
 #!/usr/bin/env bash
 printf 'tool %s\n' "\$*" >> "${calls}"
+# Like the real tool, which may have written both before it gives up.
+[[ "\$1" != "provision" ]] || {
+  : > "${MPP_NEW_CONFIG}"
+  printf 'new-key\n' > "${MPP_IDENTITY_KEY}"
+}
 [[ ! -e "${sandbox}/tool-fails" ]] || { printf 'refused\n' >&2; exit 1; }
-[[ "\$1" != "provision" ]] || : > "${MPP_NEW_CONFIG}"
 printf '11111111-2222-3333-4444-555555555555:KEY\n'
 STUBEOF
     # What probe-admin-tool writes for a probe that fell back to TCP.
@@ -2131,6 +2202,8 @@ STUBEOF
     chmod 0700 "${MPP_ADMIN_TOOL}"
 
     run() { (provision_mpp "$@" 2>&1); }
+    # The ownership "install -o root" asks for is not this test's to have.
+    install() { command install -d -m 0700 "${@: -2:1}" "${@: -1}"; }
     : > "${MPP_REPOSITORY_FILES[0]}"
 
     printf 'name: %s\n' "$(run 192.0.2.20 - 'Testprobe 1')"
@@ -2146,9 +2219,26 @@ STUBEOF
     printf 'check: %s\n' "$(run 192.0.2.20 prtg.example.test berlin check)"
     printf 'check-calls=%s\n' "$(paste -sd '|' "${calls}")"
 
+    # 4.x installed without its configuration, and the 3.x one still there:
+    # its probe id is only kept by the move.
+    printf 4.3.0-1 > "${version}"; : > "${YAML_CONFIG}"
+    printf 'orphan-3x: %s\n' "$(run 192.0.2.20 - berlin | grep -c 'move the probe to 4.x')"
+    rm -f -- "${YAML_CONFIG}" "${version}"
+
+    # A key from before, without its configuration, is left alone.
+    printf 'old-key\n' > "${MPP_IDENTITY_KEY}"
+    printf 'old-key: %s %s\n' \
+      "$(run 192.0.2.20 - berlin | grep -c 'Put the configuration back')" \
+      "$(cat "${MPP_IDENTITY_KEY}")"
+    rm -f -- "${MPP_IDENTITY_KEY}"
+
     : > "${calls}"; touch "${sandbox}/tool-fails"
-    printf 'failed: %s\n' "$(run 192.0.2.20 - berlin | grep -c 'failed: refused')"
-    printf 'failed-config=%s\n' "$([[ -e "${MPP_NEW_CONFIG}" ]] && printf left || printf gone)"
+    printf 'failed: %s\n' "$(run 192.0.2.20 - berlin |
+      grep -c 'failed; the request can be repeated (what it wrote is kept in .*): refused')"
+    printf 'failed-config=%s failed-key=%s\n' \
+      "$([[ -e "${MPP_NEW_CONFIG}" ]] && printf left || printf gone)" \
+      "$([[ -e "${MPP_IDENTITY_KEY}" ]] && printf left || printf gone)"
+    printf 'kept=%s\n' "$(cd "${STATE_DIR}/mpp4-failed" && ls -1 ./*/ | sort | paste -sd ' ')"
 
     rm -f -- "${sandbox}/tool-fails" "${version}"; : > "${calls}"
     run 192.0.2.20 prtg.example.test berlin
@@ -2174,8 +2264,11 @@ old: 1
 os: 1
 check: OK mpp-provision-checked from=none to=4.3.0-1 state=checked protocol=quic via=direct
 check-calls=check WORK 192.0.2.20 true --address 192.0.2.20 --ca-file WORK/ca.pem --name berlin --server-name prtg.example.test
+orphan-3x: 1
+old-key: 1 old-key
 failed: 1
-failed-config=gone
+failed-config=gone failed-key=gone
+kept=probe-identity.key prtg-probe.toml
 OK mpp-provisioned from=none to=4.3.0-1 state=provisioned protocol=quic via=direct service=active
 access_token=11111111-2222-3333-4444-555555555555:KEY
 calls=3
@@ -2184,6 +2277,127 @@ again: OK mpp-provisioned from=4.3.0-1 to=4.3.0-1 state=current protocol=quic vi
 again-tcp: OK mpp-provisioned from=4.3.0-1 to=4.3.0-1 state=current protocol=tcp via=none service=active
 epoch: OK mpp-provisioned from=1:4.3.0-1 to=1:4.3.0-1 state=current protocol=tcp via=none service=active
 epoch-3x: 1"
+# The move to 4.x, where it stopped after the package: 4.x installed, its
+# configuration missing, the 3.x one still there - a way back that failed, or
+# a package upgraded by hand. mpp-migrate finishes it with the probe id of
+# 3.x instead of calling the probe current, keeps the release it has when
+# that is the one checked, and a failure there leaves the host as it was for
+# the next attempt. A failed move from 3.x sets the new key aside as well.
+mpp_migrate_resume_scenario() {
+  local sandbox=""
+  sandbox="$(mktemp -d)"
+  # shellcheck disable=SC2034
+  (
+    MPP_PACKAGE="prtgmpprobe"
+    MPP_SUPPORTED_MAJOR=3
+    MPP_MIGRATE_FROM_MINIMUM="3.9"
+    MPP_SERVICE="prtg.mpprobe.service"
+    YAML_CONFIG="${sandbox}/config.yaml"
+    MPP_NEW_CONFIG="${sandbox}/prtg-probe.toml"
+    MPP_IDENTITY_KEY="${sandbox}/probe-identity.key"
+    STATE_DIR="${sandbox}/state"
+    MPP_REPOSITORY_FILES=("${sandbox}/paessler.sources")
+    MPP_ADMIN_TOOL="${sandbox}/probe-admin-tool"
+    calls="${sandbox}/calls"
+    installed="${sandbox}/installed"
+    # shellcheck disable=SC1090  # process substitution selects shipped code
+    source <(sed -n '/^migrate_mpp()/,/^}/p
+      /^restore_mpp3()/,/^}/p
+      /^refuse_unconfigured_identity()/,/^}/p
+      /^set_aside_mpp4_attempt()/,/^}/p
+      /^note_mpp4_identity_key()/,/^}/p
+      /^valid_core_name()/,/^}/p
+      /^pinned_major()/,/^}/p
+      /^package_major()/,/^}/p
+      /^report_current_mpp4()/,/^}/p
+      /^configured_mpp4_protocol()/,/^}/p' libexec/prtg-nats-probe-helper)
+    die() { printf 'ERROR: %s' "$*"; exit 1; }
+    installed_package_version() { cat "${installed}" 2>/dev/null || printf none; }
+    dpkg() { :; }
+    supports_mpp4() { :; }
+    systemctl() { return 0; }
+    read_scalar() { printf 'berlin'; }
+    make_mpp4_work() { MPP4_WORK="${sandbox}/work"; mkdir -p "${MPP4_WORK}"; }
+    read_mpp4_trust() { MPP4_TRUST=(--system-ca); }
+    refuse_pending_packages() { :; }
+    fetch_mpp4_tool() { MPP4_TARGET="4.3.0-1"; }
+    check_mpp4_connection() { MPP4_PROTOCOL="quic"; MPP4_VIA="direct"; }
+    remove_core_overlay_rules() { :; }
+    keep_mpp_pin() { :; }
+    start_mpp4_service() { MPP4_SERVICE_STATE="active"; }
+    apt-get() {
+      printf 'apt-get %s\n' "${*: -1}" >> "${calls}"
+      printf '%s' "${*: -1}" | sed 's/^prtgmpprobe=//' > "${installed}"
+    }
+    install() { command install -d -m 0700 "${@: -2:1}" "${@: -1}"; }
+    cat > "${MPP_ADMIN_TOOL}" <<STUBEOF
+#!/usr/bin/env bash
+printf 'tool %s\n' "\$1" >> "${calls}"
+[[ "\$1" != "provision" ]] || {
+  : > "${MPP_NEW_CONFIG}"
+  printf 'new-key\n' > "${MPP_IDENTITY_KEY}"
+}
+[[ ! -e "${sandbox}/tool-fails" ]] || { printf 'refused\n' >&2; exit 1; }
+printf '11111111-2222-3333-4444-555555555555:KEY\n'
+STUBEOF
+    chmod 0700 "${MPP_ADMIN_TOOL}"
+    run() { (migrate_mpp "$@" 2>&1); }
+    files() {
+      printf 'yaml=%s toml=%s key=%s' \
+        "$([[ -e "${YAML_CONFIG}" ]] && printf y || printf n)" \
+        "$([[ -e "${MPP_NEW_CONFIG}" ]] && printf y || printf n)" \
+        "$([[ -e "${MPP_IDENTITY_KEY}" ]] && printf y || printf n)"
+    }
+    : > "${MPP_REPOSITORY_FILES[0]}"
+
+    printf 4.3.0-1 > "${installed}"; printf 'id: x\n' > "${YAML_CONFIG}"
+    touch "${sandbox}/tool-fails"; : > "${calls}"
+    printf 'resume-failed: %s\n' "$(run 192.0.2.20 - |
+      grep -c 'the 3.x configuration stays and the move can be started again')"
+    printf 'after-failure: %s version=%s calls=%s\n' "$(files)" "$(cat "${installed}")" \
+      "$(paste -sd '|' "${calls}")"
+
+    rm -f -- "${sandbox}/tool-fails"; : > "${calls}"
+    printf 'resume: %s\n' "$(run 192.0.2.20 - | head -n 1)"
+    printf 'resumed: %s calls=%s\n' "$(files)" "$(paste -sd '|' "${calls}")"
+    printf 'again: %s\n' "$(run 192.0.2.20 - | head -n 1)"
+
+    # A move from 3.x that fails goes back to 3.x and keeps the key aside.
+    rm -f -- "${MPP_NEW_CONFIG}" "${MPP_IDENTITY_KEY}"
+    rm -rf -- "${STATE_DIR}"
+    printf 3.11.0-1 > "${installed}"; touch "${sandbox}/tool-fails"; : > "${calls}"
+    printf 'move-failed: %s\n' "$(run 192.0.2.20 - | grep -c 'so the probe is back on 3.11.0-1')"
+    printf 'after-move: %s version=%s kept=%s' "$(files)" "$(cat "${installed}")" \
+      "$(cd "${STATE_DIR}/mpp4-failed" && ls -1 ./*/ | sort | paste -sd ' ')"
+  )
+  rm -rf -- "${sandbox}"
+}
+
+check "the probe helper finishes a move that stopped after the 4.x package" \
+  "$(mpp_migrate_resume_scenario)" \
+  "resume-failed: 1
+after-failure: yaml=y toml=n key=n version=4.3.0-1 calls=tool provision
+resume: OK mpp-migrated from=4.3.0-1 to=4.3.0-1 state=migrated protocol=quic via=direct service=active
+resumed: yaml=y toml=y key=y calls=tool provision
+again: OK mpp-migrated from=4.3.0-1 to=4.3.0-1 state=current protocol=quic via=none service=active
+move-failed: 1
+after-move: yaml=y toml=n key=n version=3.11.0-1 kept=probe-identity.key prtg-probe.toml"
+
+# The newest 4.x is found behind a Debian epoch too.
+check "the probe helper finds a 4.x release behind an epoch" \
+  "$(
+    apt-cache() {
+      printf ' prtgmpprobe | 3.11.0-1 | https://packages.example.test stable/main amd64 Packages\n'
+      printf ' prtgmpprobe | 1:4.3.0-1 | https://packages.example.test stable/main amd64 Packages\n'
+      printf ' prtgmpprobe | 4.2.0-1 | https://packages.example.test stable/main amd64 Packages\n'
+    }
+    # shellcheck disable=SC2034  # read by the shipped code below
+    MPP_PACKAGE="prtgmpprobe"
+    # shellcheck disable=SC1090  # process substitution selects shipped code
+    source <(sed -n '/^newest_mpp4_version()/,/^}/p' libexec/prtg-nats-probe-helper)
+    newest_mpp4_version
+  )" "1:4.3.0-1"
+
 check "the probe helper takes a fourth argument for mpp-provision only" \
   "$(grep -c '"${command_name}" == "mpp-provision" ]] ||' \
     libexec/prtg-nats-probe-helper)" "1"

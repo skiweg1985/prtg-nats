@@ -529,7 +529,15 @@ provisions it with `probe-admin-tool provision --migrate-from`, which keeps
 the probe id so PRTG keeps the probe, its sensors and their history, and
 starts the service. When the install or the provisioning fails, the probe
 goes back to the 3.x release it had; `config.yaml` is never touched on the
-way. The pin follows to 4.x, so later upgrades stay on it.
+way. What the failed provisioning wrote, the new identity key included, is
+moved to `/var/lib/prtg-nats-probe-state/mpp4-failed/` instead of being
+deleted. The pin follows to 4.x, so later upgrades stay on it.
+
+If the way back fails too, or 4.x was installed by hand, the probe is left
+with 4.x but no 4.x configuration, and `config.yaml` is still there. Start
+the move again: it finishes such a probe with the probe id from
+`config.yaml`, and keeps the installed 4.x if that is the release it checked.
+A new 4.x enrolment refuses that host, since it would give it a new id.
 
 The job log ends with an access token. Enter it in PRTG under *Setup > System
 Administration > Probes > Multi-Platform Probes > Access Tokens*; until then
