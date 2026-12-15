@@ -26,25 +26,40 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.permissions import RoleName
+from app.infrastructure import nats
 from app.infrastructure.docker import DockerAdapter
 from app.infrastructure.nats import NatsMonitoringClient
+from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.probe_helper import HelperRequest, ProbeHelperClient
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
 from app.persistence.models.inventory import EnrollmentToken
 from app.services.events import get_broadcaster
 from app.workers.job_runner import JobRunner
-from tests.conftest import SETUP_CODE, ScriptedTransport, channel_csr_answer, probe_csr
+from tests.conftest import (
+    SETUP_CODE,
+    ScriptedTransport,
+    channel_csr_answer,
+    probe_csr,
+    write_probe_inventory,
+)
 
 PASSWORD = "correct-horse-battery"
 
 
 @pytest.fixture(autouse=True)
-def _nats_accepts_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+def _nats_accepts_the_probe(
+    monkeypatch: pytest.MonkeyPatch, transport: ScriptedTransport
+) -> None:
+    def connz(_client: AsyncClient, path: str) -> dict:
+        if "write-config" not in transport.commands():
+            return {"connections": []}
+        return {"connections": [transport.nats_session()]}
+
     monkeypatch.setattr(
         NatsMonitoringClient,
-        "connected_users",
-        AsyncMock(return_value=frozenset({"mpp-berlin"})),
+        "_get",
+        AsyncMock(side_effect=connz),
     )
 
 
@@ -221,8 +236,6 @@ async def test_a_host_that_is_already_enrolled_is_refused(
     both - the survivor then reads as unreachable while still connected to
     NATS. Reproduced on a real installation before this check existed.
     """
-    from tests.conftest import write_probe_inventory
-
     await _sign_in(client)
     await _initialise(project_dir)
     write_probe_inventory(project_dir, "mpp-berlin", host="192.0.2.10")
@@ -250,8 +263,6 @@ async def test_re_enrolling_the_same_probe_is_still_allowed(
     project_dir: Path,
 ) -> None:
     """The normal case: a probe that was rebuilt, under the account it had."""
-    from tests.conftest import write_probe_inventory
-
     await _sign_in(client)
     await _initialise(project_dir)
     write_probe_inventory(project_dir, "mpp-berlin", host="192.0.2.10")
@@ -295,8 +306,6 @@ async def test_a_different_host_is_not_confused_with_an_enrolled_one(
     session_factory: async_sessionmaker[AsyncSession],
     project_dir: Path,
 ) -> None:
-    from tests.conftest import write_probe_inventory
-
     await _sign_in(client)
     await _initialise(project_dir)
     write_probe_inventory(project_dir, "mpp-berlin", host="192.0.2.10")
@@ -315,8 +324,6 @@ async def test_the_check_survives_a_missing_expected_host(
 ) -> None:
     """Without an address there is nothing to compare - the handler checks
     again with the one the host reports from."""
-    from tests.conftest import write_probe_inventory
-
     await _sign_in(client)
     await _initialise(project_dir)
     write_probe_inventory(project_dir, "mpp-berlin", host="192.0.2.10")
@@ -796,6 +803,103 @@ async def test_a_probe_that_carries_the_package_enrols_as_before(
     job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
     assert job["status"] == "successful", job.get("error_details")
     assert "write-config" in transport.commands()
+
+
+async def test_the_first_enrolment_creates_the_probe_directory(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+) -> None:
+    """A runtime from before any probe has no probes directory to lock in."""
+    await _sign_in(client)
+    await _initialise(project_dir)
+    settings.probe_dir.rmdir()
+    token = (await _invite(client, probe_name="Requested"))["token"]
+    transport.responses["probe-info"] = (
+        "OK probe-info\npackage=3.10.0-1\nservice=active\nname=Running\n"
+    )
+
+    callback = await client.post(
+        f"/api/v1/enroll/{token}/callback",
+        json={
+            "hostname": "probe.example.test",
+            "host_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample"],
+            "access_installed": True,
+            "package_installed": True,
+        },
+    )
+    job_id = callback.json()["job_id"]
+    await _drain(_build_runner(settings, transport))
+
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert job["status"] == "successful", job.get("error_details")
+    assert settings.probe_dir.stat().st_mode & 0o777 == 0o700
+    assert RuntimeFileStore(settings).read_probe("mpp-berlin").probe_name == (
+        "Requested"
+    )
+    # Logged once the commit wrote the name, never the one asked for alone.
+    log = (await client.get(f"/api/v1/jobs/{job_id}/log")).json()
+    written = [e for e in log if e["code"] == "jobs.probe.inventory_written"]
+    assert [e["params"]["probe_name"] for e in written] == ["Requested"]
+    codes = [e["code"] for e in log]
+    assert codes.index("jobs.probe.configured") < codes.index(
+        "jobs.probe.inventory_written"
+    )
+    assert job["result"]["probe_name"] == "Requested"
+
+
+@pytest.mark.parametrize("existing", [False, True])
+async def test_enrolment_does_not_accept_an_old_session_or_publish_a_new_identity(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    existing: bool,
+) -> None:
+    await _sign_in(client)
+    await _initialise(project_dir)
+    username = "mpp-berlin"
+    runtime = RuntimeFileStore(settings)
+    accounts = NatsRuntime(settings)
+    original = accounts.create_account(username)
+    if existing:
+        write_probe_inventory(
+            project_dir, username, probe_name="Original", password=original
+        )
+    token = (await _invite(client))["token"]
+    transport.responses["probe-info"] = (
+        "OK probe-info\npackage=3.10.0-1\nservice=active\nhelper_version=26\n"
+    )
+    old = {"authorized_user": username, "name": "prtgmpprobe", "subscriptions": 5}
+    monkeypatch.setattr(nats, "CONNECTION_TIMEOUT", 0.2)
+    monkeypatch.setattr(
+        NatsMonitoringClient, "_get", AsyncMock(return_value={"connections": [old]})
+    )
+    callback = await client.post(
+        f"/api/v1/enroll/{token}/callback",
+        json={
+            "hostname": "probe.example.test",
+            "host_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample"],
+            "access_installed": True,
+            "package_installed": True,
+        },
+    )
+    await _drain(_build_runner(settings, transport))
+    job = (await client.get(f"/api/v1/jobs/{callback.json()['job_id']}")).json()
+    assert job["status"] == "failed"
+    assert job["error_code"] == "probe.nats_unconfirmed"
+    assert "commit" not in transport.commands()
+    assert "rollback" in transport.commands()
+    assert accounts.read_password(username) == original
+    inventory = runtime.read_probe(username)
+    assert inventory.pending_transaction is None
+    assert inventory.probe_name == ("Original" if existing else None)
+    assert inventory.probe_id == (
+        "11111111-2222-3333-4444-555555555555" if existing else None
+    )
+    assert runtime.read_access_key(username) == ("ACCESSKEY123" if existing else None)
 
 
 async def test_a_probe_keeps_the_access_key_it_already_carries(

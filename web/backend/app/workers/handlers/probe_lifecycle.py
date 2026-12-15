@@ -36,7 +36,10 @@ from app.infrastructure.nats import NatsMonitoringClient
 from app.infrastructure.nats_runtime import NatsRuntime, generate_password
 from app.infrastructure.overlay import OverlayRuntime
 from app.infrastructure.probe_helper import ProbeConnection
-from app.infrastructure.probe_helper.protocol import CONFIG_RECOVERY_VERSION
+from app.infrastructure.probe_helper.protocol import (
+    CONFIG_RECOVERY_VERSION,
+    normalise_optional,
+)
 from app.services.provisioning import ProvisioningService
 from app.workers.context import JobContext
 from app.workers.handlers import deploy_sensor as deploy_sensor_handler
@@ -98,33 +101,50 @@ async def _recover_configuration(
     transaction: str,
     *,
     receipts: bool,
+    no_active_means_unstaged: bool,
 ) -> str | None:
-    """Return only a matching commit receipt, never infer it from a missing id."""
+    """Return only a matching commit receipt, never infer it from a missing id.
+
+    ``no_active_means_unstaged`` is true only inside the attempt that chose
+    the id, while the helper has not confirmed staging it. A pending id read
+    from the inventory may already be staged, activated or committed, and the
+    helper may no longer know it - after a restart, or because a helper older
+    than 26 staged it without a record - so ``no-active`` proves nothing there.
+    """
     username = connection.nats_username
     if not re.fullmatch(r"web-[0-9a-f]{16}", transaction):
         raise ConflictError(
             details="a configuration transaction is pending outside the platform"
         )
+    rotation = NatsRuntime(context.settings).has_rotation(username, transaction)
+    if rotation and not receipts:
+        raise ProbeHelperOutdatedError(
+            params={"probe": username, "command": "rollback recover"},
+            details="a pending rotation requires configuration receipts (helper 26)",
+        )
     response = await context.helper.rollback(connection, transaction, recover=receipts)
+    outcome = response.raw.strip()
     if receipts:
-        if response.raw.strip() == f"OK committed {transaction}":
-            return response.raw.strip()
-        if response.raw.strip() == f"OK no-active {transaction}" and not NatsRuntime(
-            context.settings
-        ).has_rotation(username, transaction):
+        if outcome == f"OK committed {transaction}":
+            return outcome
+        if (
+            outcome == f"OK no-active {transaction}"
+            and no_active_means_unstaged
+            and not rotation
+        ):
             # A worker may have died before sending write-config. With no
             # account change and no reservation there is nothing to undo.
             context.runtime.set_pending_transaction(username, "")
             return None
-        if response.raw.strip() != f"OK rolled-back {transaction}":
-            raise ProbeProtocolError(
-                params={"command": "rollback"},
-                details="unconfirmed configuration rollback",
-            )
+    if outcome != f"OK rolled-back {transaction}":
+        raise ProbeProtocolError(
+            params={"command": "rollback"},
+            details="unconfirmed configuration rollback",
+        )
     # Never restore the old password while the probe may have committed the new one.
-    await ProvisioningService(context.settings, context.docker).restore_probe_rotation(
-        username, transaction
-    )
+    if rotation:
+        provisioning = ProvisioningService(context.settings, context.docker)
+        await provisioning.restore_probe_rotation(username, transaction)
     context.runtime.set_pending_transaction(username, "")
     await context.log(
         "jobs.probe.config_rolled_back",
@@ -167,6 +187,8 @@ async def _configure_locked(
     whether it connected, while the probe can still roll back.
     """
     inventory = context.runtime.read_probe(username)
+    if inventory.nats_username != username:
+        raise ConflictError(details="probe inventory names a different NATS account")
     connection = ProbeConnection.for_probe(inventory)
     site = context.runtime.site_settings()
 
@@ -175,9 +197,8 @@ async def _configure_locked(
     # a caller: this is the one gate every configuration passes through, so a
     # probe without the package is turned away once instead of in four
     # handlers.
-    observed = parse_probe_info(
-        username, await context.helper.probe_info(connection), datetime.now(UTC)
-    )
+    info = await context.helper.probe_info(connection)
+    observed = parse_probe_info(username, info, datetime.now(UTC))
     probe_config.require_nats_package(username, observed.package_version)
     receipts = (observed.helper_version or 0) >= CONFIG_RECOVERY_VERSION
     if rotate and not receipts:
@@ -186,16 +207,39 @@ async def _configure_locked(
             details="credential rotation requires configuration receipts (helper 26)",
         )
     if inventory.pending_transaction and await _recover_configuration(
-        context, connection, inventory.pending_transaction, receipts=receipts
+        context,
+        connection,
+        inventory.pending_transaction,
+        receipts=receipts,
+        no_active_means_unstaged=False,
     ):
-        # A previous worker may have died after commit but before persisting
-        # the new name. The matching receipt makes the live name authoritative.
-        recovered_name = observed.probe_name or inventory.probe_name
-        if recovered_name and probe_config.PROBE_NAME_PATTERN.fullmatch(recovered_name):
-            context.runtime.confirm_probe_name(username, recovered_name)
-            inventory = context.runtime.read_probe(username)
-        else:
-            context.runtime.set_pending_transaction(username, "")
+        # A worker can die after the first commit but before persisting a
+        # generated id or access key. Never generate replacements on retry.
+        # A probe that reports a legacy config.toml has no id, key or name to
+        # read, and cannot hold our commit either: write-config refuses to
+        # stage while config.toml is active. Someone changed the probe since,
+        # so the inventory cannot be trusted to describe it.
+        recovered_id = observed.probe_id
+        recovered_key = normalise_optional(info.value("access_key"))
+        recovered_name = observed.probe_name
+        if not (
+            recovered_id
+            and probe_config.PROBE_ID_PATTERN.fullmatch(recovered_id)
+            and recovered_key
+            and probe_config.ACCESS_KEY_PATTERN.fullmatch(recovered_key)
+            and recovered_name
+            and probe_config.PROBE_NAME_PATTERN.fullmatch(recovered_name)
+            and inventory.probe_id in (None, recovered_id)
+            and context.runtime.read_access_key(username) in (None, recovered_key)
+        ):
+            raise ConflictError(details="cannot confirm the committed probe identity")
+        context.runtime.confirm_probe_configuration(
+            username,
+            probe_id=recovered_id,
+            access_key=recovered_key,
+            probe_name=recovered_name,
+        )
+        inventory = context.runtime.read_probe(username)
     probe_id = inventory.probe_id or probe_config.generate_probe_id()
     resolved_name = (
         probe_name
@@ -214,6 +258,7 @@ async def _configure_locked(
     await context.step("render_config")
     if not site.nats_fqdn:
         raise RuntimeStateError(details="NATS_FQDN is not configured")
+    transaction = probe_config.new_transaction_id()
     values = probe_config.ProbeConfigValues(
         probe_id=probe_id,
         access_key=access_key,
@@ -224,6 +269,9 @@ async def _configure_locked(
         nats_host=inventory.nats_host_override or site.nats_fqdn,
         nats_port=site.nats_port,
         nats_user=username,
+        # Even a reconnect from the previous process must not prove that the
+        # candidate worked. Only this file carries the new NATS client name.
+        client_name=f"{probe_config.DEFAULT_CLIENT_NAME}-{transaction}",
         nats_password=(
             generate_password()
             if rotate
@@ -238,20 +286,27 @@ async def _configure_locked(
         "jobs.probe.config_rendered", params={"probe": username}, target=username
     )
 
-    transaction = probe_config.new_transaction_id()
     # The inventory records the pending transaction first, so a crash between
     # here and commit leaves a visible trace instead of a mystery.
     await context.step("stage_files")
     context.runtime.set_pending_transaction(username, transaction)
+    staged = False
     committing = False
     receipt: str | None
     try:
         try:
-            await context.helper.write_config(connection, transaction, rendered)
+            response = await context.helper.write_config(
+                connection, transaction, rendered
+            )
         except (ProbeRejectedError, ProbeUnreachableError):
             # A refusal or a failed connect cannot have activated our candidate.
             context.runtime.set_pending_transaction(username, "")
             raise
+        if response.raw.strip() != f"OK staged-config {transaction}":
+            raise ProbeProtocolError(
+                params={"command": "write-config"}, details="unexpected staging receipt"
+            )
+        staged = True
         if rotate:
             provisioning = ProvisioningService(context.settings, context.docker)
             await provisioning.rotate_for_probe(
@@ -276,6 +331,10 @@ async def _configure_locked(
             "jobs.probe.config_activating", params={"probe": username}, target=username
         )
         response = await context.helper.activate(connection, transaction)
+        if response.raw.strip() != f"OK activated {transaction}":
+            raise ProbeProtocolError(
+                params={"command": "activate"}, details="unexpected activation receipt"
+            )
         await context.log(
             "jobs.probe.config_activated",
             params={"probe": username},
@@ -289,14 +348,13 @@ async def _configure_locked(
         await context.log(
             "jobs.probe.checking_nats", params={"probe": username}, target=username
         )
-        await NatsMonitoringClient(context.settings.nats_monitoring_url).wait_for_user(
-            username
-        )
+        monitoring = NatsMonitoringClient(context.settings.nats_monitoring_url)
+        await monitoring.wait_for_probe(username, client_name=values.client_name)
         await context.step("commit")
         committing = True
         result = await context.helper.commit(connection, transaction)
         receipt = result.raw.strip()
-        if receipts and receipt != f"OK committed {transaction}":
+        if receipt != f"OK committed {transaction}":
             raise ProbeProtocolError(
                 params={"command": "commit"}, details="unexpected commit receipt"
             )
@@ -305,7 +363,13 @@ async def _configure_locked(
             raise
         try:
             receipt = await _recover_configuration(
-                context, connection, transaction, receipts=receipts
+                context,
+                connection,
+                transaction,
+                receipts=receipts,
+                # Staging comes before activation and rotation, so an
+                # unconfirmed write-config means neither has begun.
+                no_active_means_unstaged=not staged,
             )
         except Exception as exc:
             # Keep the transaction id for recovery if the probe did not answer.

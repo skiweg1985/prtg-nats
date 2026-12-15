@@ -321,6 +321,10 @@ class ScriptedTransport:
             # The shipped version, not a written-down one: a helper bump used
             # to fail every test that never mentions a version.
             default += f"helper_version={CURRENT_HELPER_VERSION}\n"
+        elif request.command.value == "write-config":
+            default = f"OK staged-config {request.arguments[0]}\n"
+        elif request.command.value == "activate":
+            default = f"OK activated {request.arguments[0]}\n"
         elif request.command.value == "commit":
             default = f"OK committed {request.arguments[0]}\n"
         elif request.command.value == "rollback":
@@ -342,6 +346,23 @@ class ScriptedTransport:
 
     def commands(self) -> list[str]:
         return [request.command.value for _, request in self.calls]
+
+    def nats_session(self) -> dict[str, object]:
+        """The login the last staged YAML would produce in NATS /connz."""
+        for _, request in reversed(self.calls):
+            if request.command.value == "write-config":
+                assert request.payload
+                fields = dict(
+                    line.strip().split(": ", 1)
+                    for line in request.payload.splitlines()
+                    if line.strip().startswith(("user: ", "client_name: "))
+                )
+                return {
+                    "authorized_user": fields["user"],
+                    "name": fields["client_name"],
+                    "subscriptions": 7,
+                }
+        raise AssertionError("no configuration was staged")
 
 
 @pytest.fixture
