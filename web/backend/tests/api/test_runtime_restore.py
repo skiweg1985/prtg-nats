@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import sqlite3
 import tarfile
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -25,6 +27,7 @@ from app.persistence.models.jobs import Job, ResourceLock
 from app.persistence.session import dispose_engine, init_engine, session_scope
 from app.services.provisioning import ProvisioningService
 from app.services.restore_staging import RestoreStaging
+from app.services.runtime_export import DATABASE, EXCLUDED, SIDECARS
 from app.services.runtime_restore import RuntimeRestore
 from app.services.setup_code import SetupCodeStore
 from tests.api.test_permissions import _sign_in_as
@@ -216,9 +219,54 @@ async def test_restore_assigns_modes_even_without_directory_entries(
         assert not (root / "web-certs/probe-ca.pem").exists()
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_web_restore_needs_an_admin_even_with_a_setup_code(
+    client: AsyncClient,
+    settings: Settings,
+    session_factory,
+    docker: AsyncMock,
+    legacy: bool,
+) -> None:
+    service = ProvisioningService(settings, docker)
+    service.initialise_runtime()
+    if legacy:
+        path = settings.backup_dir / "old.tar.gz"
+        with tarfile.open(path, "w:gz") as bundle:
+            for entry in settings.runtime_dir.iterdir():
+                if entry.name not in EXCLUDED | SIDECARS | {DATABASE}:
+                    bundle.add(entry, arcname=f"runtime/{entry.name}")
+    else:
+        # A safety backup from first setup has a schema but no administrator.
+        path = Path(service.export_runtime().archive)
+
+    files = {"file": (path.name, path.read_bytes())}
+    refused = await client.post(SETUP + "/uploads", headers=HEADERS, files=files)
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "restore.invalid_archive"
+    assert SetupCodeStore(settings).matches(SETUP_CODE)
+
+    await _sign_in_as(client, session_factory, RoleName.ADMINISTRATOR)
+    for response in (
+        await client.post(BASE + "/uploads", files=files),
+        await client.post(BASE + "/preview", json={"backup": path.name}),
+    ):
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "restore.invalid_archive"
+    assert not list(RestoreStaging(settings).root.iterdir())
+    assert (await client.get("/api/v1/auth/state")).json()["authenticated"]
+    docker.restart_web_api.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "setup,failure",
-    [(False, None), (True, None), (True, "nats"), (False, "interrupted")],
+    [
+        (False, None),
+        (True, None),
+        (True, "nats"),
+        (False, "interrupted"),
+        (False, "missing-db"),
+        (True, "disabled-admin"),
+    ],
 )
 async def test_restore_across_restart(
     client: AsyncClient,
@@ -312,6 +360,13 @@ async def test_restore_across_restart(
             docker.wait_healthy.return_value,
         ]
     restore = RuntimeRestore(settings, docker)
+    snapshot = restore.pending / "runtime/web.db"
+    if failure == "missing-db":
+        snapshot.unlink()
+    if failure == "disabled-admin":
+        with closing(sqlite3.connect(snapshot)) as db:
+            db.execute("UPDATE web_user SET is_active=0")
+            db.commit()
     assert await restore.settle() is not fail
     assert not await restore.settle()
     assert not list(restore.staging.root.iterdir())

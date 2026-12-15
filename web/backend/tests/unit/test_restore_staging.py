@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from alembic import command
 from app.core.config import Settings
 from app.core.errors import (
     ConflictError,
@@ -22,9 +23,10 @@ from app.core.errors import (
     RestoreUnsupportedError,
 )
 from app.infrastructure.docker import DockerAdapter
+from app.persistence.schema import _alembic_config
 from app.services.provisioning import ProvisioningService
 from app.services.restore_staging import RestoreStaging, exclusive
-from app.services.runtime_export import MANIFEST
+from app.services.runtime_export import EXCLUDED, MANIFEST
 
 
 def _file(bundle: tarfile.TarFile, name: str, data: bytes = b"example") -> None:
@@ -136,19 +138,20 @@ def test_extra_pem_block_cannot_be_published_as_the_ca(settings: Settings) -> No
     assert "unexpected data in ca.pem" in error.value.details
 
 
+def _legacy_archive(settings: Settings) -> Path:
+    path = settings.project_dir / "old.tar.gz"
+    with tarfile.open(path, "w:gz") as bundle:
+        for entry in settings.runtime_dir.iterdir():
+            if entry.name not in EXCLUDED:
+                bundle.add(entry, arcname=f"runtime/{entry.name}")
+    return path
+
+
 def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
     service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
     service.initialise_runtime()
     staging = RestoreStaging(settings)
-    path = settings.project_dir / "old.tar.gz"
-
-    def legacy() -> None:
-        with tarfile.open(path, "w:gz") as bundle:
-            for entry in settings.runtime_dir.iterdir():
-                if entry.name not in ("backups", "archive", "restore-staging"):
-                    bundle.add(entry, arcname=f"runtime/{entry.name}")
-
-    legacy()
+    path = _legacy_archive(settings)
     checksum = Path(f"{path}.sha256")
     checksum.write_text(
         f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
@@ -172,11 +175,107 @@ def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
         db.execute("CREATE TABLE alembic_version(version_num TEXT)")
         db.execute("INSERT INTO alembic_version VALUES ('unknown-revision')")
         db.commit()
-    legacy()
+    _legacy_archive(settings)
     with pytest.raises(RestoreUnsupportedError), staging.workspace() as work:
         staging.inspect(path, work)
     with pytest.raises(RestoreUnsupportedError), staging.workspace() as work:
         staging.inspect(Path(service.export_runtime().archive), work)
+
+
+def test_legacy_snapshot_includes_committed_roles_in_wal(
+    settings: Settings, runtime_web_database: Path
+) -> None:
+    service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
+    service.initialise_runtime()
+    command.downgrade(_alembic_config(), "fc92d48b6910")
+    with closing(sqlite3.connect(runtime_web_database)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("UPDATE user_role SET role='viewer'")
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.execute("UPDATE user_role SET role='administrator'")
+        db.commit()
+        path = _legacy_archive(settings)
+    staging = RestoreStaging(settings)
+    with staging.workspace() as work:
+        preview = staging.inspect(path, work, require_database=True).preview
+        assert preview.schema_revision == "fc92d48b6910"
+        assert preview.web_user_count == 1
+
+
+@pytest.mark.parametrize(
+    "kind", ["missing", "orphan_wal", "empty", "foreign", "garbage"]
+)
+def test_refuse_missing_empty_or_foreign_snapshots(
+    settings: Settings, kind: str
+) -> None:
+    service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
+    service.initialise_runtime()
+    database = settings.runtime_dir / "web.db"
+    if kind == "empty":
+        database.touch()
+    elif kind == "foreign":
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("CREATE TABLE changes(id INTEGER)")
+    elif kind == "garbage":
+        database.write_bytes(b"not a SQLite database")
+    elif kind == "orphan_wal":
+        (settings.runtime_dir / "web.db-wal").touch()
+    path = (
+        Path(service.export_runtime().archive)
+        if kind == "missing"
+        else _legacy_archive(settings)
+    )
+    staging = RestoreStaging(settings)
+    with pytest.raises(RestoreInvalidError), staging.workspace() as work:
+        staging.inspect(path, work)
+    assert not list(staging.root.iterdir())
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "DROP TABLE job_step",
+        "DROP TABLE hidden_sensor_stream",
+        "ALTER TABLE web_user DROP COLUMN password_hash",
+        "DELETE FROM web_user",
+        "UPDATE user_role SET role='operator'",
+        "UPDATE web_user SET is_active=0",
+    ],
+)
+def test_snapshot_must_have_a_working_schema_and_an_active_admin(
+    settings: Settings, runtime_web_database: Path, damage: str
+) -> None:
+    service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
+    service.initialise_runtime()
+    with closing(sqlite3.connect(runtime_web_database)) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute(damage)
+        db.commit()
+    staging = RestoreStaging(settings)
+    with pytest.raises(RestoreInvalidError), staging.workspace() as work:
+        staging.inspect(Path(service.export_runtime().archive), work)
+
+
+def test_preview_checks_pages_outside_the_inventory(
+    settings: Settings, runtime_web_database: Path
+) -> None:
+    service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
+    service.initialise_runtime()
+    with closing(sqlite3.connect(runtime_web_database)) as db:
+        page = db.execute(
+            "SELECT rootpage FROM sqlite_master WHERE name='setting'"
+        ).fetchone()[0]
+        size = db.execute("PRAGMA page_size").fetchone()[0]
+    with runtime_web_database.open("r+b") as f:
+        f.seek((page - 1) * size)
+        f.write(b"\0")
+    with closing(sqlite3.connect(runtime_web_database)) as db:
+        assert db.execute("SELECT count(*) FROM web_user").fetchone() == (1,)
+    staging = RestoreStaging(settings)
+    with pytest.raises(RestoreInvalidError) as error, staging.workspace() as work:
+        staging.inspect(_legacy_archive(settings), work)
+    assert "integrity check" in error.value.details
 
 
 def test_jetstream_backup_never_restores_as_runtime(settings: Settings) -> None:

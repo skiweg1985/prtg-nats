@@ -14,7 +14,7 @@ import time
 import uuid
 import zlib
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from alembic.script import ScriptDirectory
@@ -33,15 +33,18 @@ from app.core.errors import (
     RestoreUnsupportedError,
     ValidationFailedError,
 )
+from app.core.permissions import RoleName
 from app.domain.enums import CertificateKind
 from app.infrastructure.certificates import read_certificate
 from app.infrastructure.runtime_files import NATS_USERNAME_PATTERN
+from app.persistence.models import Base
 from app.persistence.schema import SCRIPT_LOCATION
 from app.services.runtime_export import (
     DATABASE,
     EXCLUDED,
     FORMAT_VERSION,
     MANIFEST,
+    SIDECARS,
     Manifest,
     ca_fingerprint,
     inventory,
@@ -49,6 +52,32 @@ from app.services.runtime_export import (
 
 MAX_AGE = 3600
 UPLOAD_ID = r"^[0-9a-f]{32}$"
+# The first revision had all of these. Later revisions added tables and
+# columns; an older snapshot must still be able to run those migrations.
+INITIAL_TABLES = (
+    "alert",
+    "audit_event",
+    "deployment",
+    "deployment_target",
+    "job",
+    "job_event",
+    "job_step",
+    "login_attempt",
+    "probe_desired_state",
+    "probe_observed_state",
+    "probe_record",
+    "resource_lock",
+    "saved_view",
+    "session",
+    "setting",
+    "user_role",
+    "web_user",
+)
+ACTIVE_ADMIN = (
+    "SELECT 1 FROM web_user u JOIN user_role r ON r.user_id = u.id "
+    "WHERE u.is_active = 1 AND r.role COLLATE BINARY = :role "
+    "AND u.username_folded != '' AND u.password_hash != '' LIMIT 1"
+)
 
 
 class Preview(Manifest):
@@ -110,6 +139,38 @@ def _validate_accounts(staged: Settings) -> None:
             raise RestoreInvalidError(details="invalid NATS account name")
         _require_file(staged.credential_dir / f"{name}.env")
         _require_file(staged.auth_user_dir / f"{name}.auth")
+
+
+def _validate_snapshot(database: Path, *, at_head: bool) -> None:
+    # Inspect the WAL too, without opening the installation for writes or
+    # letting an empty/foreign database fall through to first-run migrations.
+    with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
+            raise RestoreInvalidError(details="web.db failed the integrity check")
+        tables = Base.metadata.tables
+        for name in tables if at_head else INITIAL_TABLES:
+            columns = {
+                row[0]
+                for row in db.execute(
+                    "SELECT c.name FROM sqlite_master m, pragma_table_info(m.name) c "
+                    "WHERE m.type='table' AND m.rootpage > 0 AND m.name=?",
+                    (name,),
+                )
+            }
+            required = set(tables[name].columns.keys())
+            if not at_head:
+                required -= {"prtg_registered_at", "prtg_registered_by", "refresh_due"}
+            if not columns.issuperset(required):
+                raise RestoreInvalidError(
+                    details=f"missing or incomplete table: {name}"
+                )
+        if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise RestoreInvalidError(details="web.db has broken references")
+        if not db.execute(
+            ACTIVE_ADMIN, {"role": RoleName.ADMINISTRATOR.value}
+        ).fetchone():
+            raise RestoreInvalidError(details="web.db has no active administrator")
 
 
 @contextmanager
@@ -183,6 +244,8 @@ class RestoreStaging:
         work: Path,
         name: str | None = None,
         expected: str | None = None,
+        *,
+        require_database: bool = False,
     ) -> StagedRestore:
         name = path.name if name is None else name
         if (
@@ -235,6 +298,10 @@ class RestoreStaging:
                 update={"runtime_dir_override": work / "runtime"}
             )
             self._validate(staged, manifest)
+            if require_database and manifest.web_user_count is None:
+                raise RestoreInvalidError(
+                    details="exports without web.db require offline recovery"
+                )
         except (
             tarfile.TarError,
             OSError,
@@ -389,19 +456,30 @@ class RestoreStaging:
             (root / name).mkdir(exist_ok=True)
             (root / name).chmod(0o755)
         _private_directory(root / "overlay")
+        database = root / DATABASE
+        if not database.is_file() and (
+            database.exists()
+            or manifest.format_version is not None
+            or any((root / name).exists() for name in SIDECARS)
+        ):
+            raise RestoreInvalidError(details="missing or invalid web.db")
         # A WAL may contain committed pages in an old export. Its shared-memory
         # index is disposable and must be rebuilt from the WAL on this host.
         (root / "web.db-shm").unlink(missing_ok=True)
         declared = manifest.schema_revision
-        inventory(staged, root / DATABASE, manifest)
-        known = {
-            revision.revision
-            for revision in ScriptDirectory(str(SCRIPT_LOCATION)).walk_revisions()
-        }
+        inventory(staged, database, manifest)
+        scripts = ScriptDirectory(str(SCRIPT_LOCATION))
+        known = {revision.revision for revision in scripts.walk_revisions()}
         if any(
             revision and revision not in known
             for revision in (declared, manifest.schema_revision)
         ):
             raise RestoreUnsupportedError()
+        if database.is_file():
+            # Unversioned create_all databases can only be adopted at head.
+            _validate_snapshot(
+                database,
+                at_head=manifest.schema_revision in (None, scripts.get_current_head()),
+            )
         if not manifest.ca_sha256:
             raise RestoreInvalidError(details="cannot read CA fingerprint")

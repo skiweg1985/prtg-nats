@@ -16,12 +16,15 @@ from app.core.config import Settings
 from app.infrastructure import docker
 from app.infrastructure.docker import ContainerState, DockerAdapter, StackContainer
 from app.services.provisioning import ProvisioningService
+from app.services.setup_code import SetupCodeStore
+from tests.unit.test_ops_setup_code import CODE
 
 
 def test_offline_restore(
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     settings.database_url = ""
     adapter = AsyncMock(spec=DockerAdapter)
@@ -34,6 +37,8 @@ def test_offline_restore(
     monkeypatch.setattr(docker, "DockerAdapter", lambda _: adapter)
     service = ProvisioningService(settings, adapter)
     service.initialise_runtime()
+    codes = SetupCodeStore(settings)
+    old_code = codes.issue()
     # The only surviving copy may predate the manifest and still have the
     # original checksum beside it, with neither a web database nor a .env.
     archive = settings.project_dir / "old-export.tar.gz"
@@ -59,6 +64,13 @@ def test_offline_restore(
     database.write_bytes(b"not a SQLite database")
     ops.main(["restore", str(archive), "--yes"])
     assert not marker.exists()
+    assert database.stat().st_mode & 0o777 == 0o600
+    assert "prtg-nats setup-code" in caplog.text
+    assert not codes.matches(old_code)
+    assert not codes.path.exists()
+    ops.main(["setup-code", "--if-needed"])
+    fresh_code = CODE.search(capsys.readouterr().out)
+    assert fresh_code and codes.matches(fresh_code.group(1))
     adapter.restart_web_api.assert_not_awaited()
     adapter.stop.assert_awaited_once_with(StackContainer.NATS)
     adapter.start.assert_awaited_once_with(StackContainer.NATS)

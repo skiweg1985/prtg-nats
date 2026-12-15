@@ -136,19 +136,22 @@ def test_the_checksum_beside_the_archive_matches_it(
 
 
 def test_export_during_a_write_restores_a_consistent_database(
-    settings: Settings, provisioning: ProvisioningService
+    settings: Settings, provisioning: ProvisioningService, runtime_web_database: Path
 ) -> None:
     _initialised(settings, provisioning)
     writing = Event()
     finish = Event()
 
     def writer() -> None:
-        with closing(sqlite3.connect(settings.runtime_dir / "web.db")) as live:
+        insert = (
+            "INSERT INTO setting(key, value, created_at, updated_at) "
+            "VALUES (?, zeroblob(?), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        )
+        with closing(sqlite3.connect(runtime_web_database)) as live:
             live.execute("PRAGMA journal_mode=WAL")
-            live.execute("CREATE TABLE changes (id INTEGER PRIMARY KEY, data BLOB)")
-            live.execute("INSERT INTO changes VALUES (1, zeroblob(4096))")
+            live.execute(insert, ("committed", 4096))
             live.commit()
-            live.execute("INSERT INTO changes VALUES (2, zeroblob(4194304))")
+            live.execute(insert, ("pending", 4194304))
             writing.set()
             assert finish.wait(timeout=30)
             live.commit()
@@ -166,7 +169,9 @@ def test_export_during_a_write_restores_a_consistent_database(
         staging.inspect(Path(archive.archive), work)
         with closing(sqlite3.connect(work / "runtime" / "web.db")) as restored:
             assert restored.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-            assert restored.execute("SELECT id FROM changes").fetchall() == [(1,)]
+            assert restored.execute("SELECT key FROM setting").fetchall() == [
+                ("committed",)
+            ]
 
 
 def test_backups_are_listed_newest_first_with_their_kind(

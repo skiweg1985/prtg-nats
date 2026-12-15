@@ -218,7 +218,9 @@ async def _upload(
     with exclusive(staging.root), staging.workspace() as work:
         path = work / "upload.tar.gz"
         name = await _receive(request, path, restore.settings.restore_max_upload_bytes)
-        result = await run_in_threadpool(staging.inspect, path, work, name, expected)
+        result = await run_in_threadpool(
+            staging.inspect, path, work, name, expected, require_database=True
+        )
         path.unlink()
         return result
 
@@ -266,7 +268,9 @@ async def preview(
     path = restore.provisioning.backup_path(body.backup)
     staging = restore.staging
     with exclusive(staging.root), staging.workspace() as work:
-        return await run_in_threadpool(staging.inspect, path, work)
+        return await run_in_threadpool(
+            staging.inspect, path, work, require_database=True
+        )
 
 
 # The Docker restart call completes only once this process has exited. Let

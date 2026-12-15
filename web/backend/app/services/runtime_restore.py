@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -30,10 +30,12 @@ from app.core.errors import (
     ConflictError,
     DockerUnavailableError,
     RestoreFailedError,
+    RestoreInvalidError,
     ValidationFailedError,
     technical_details,
 )
 from app.core.logging import get_logger
+from app.core.permissions import RoleName
 from app.domain.enums import AuditResult, JobStatus, JobStepStatus, LogLevel
 from app.infrastructure.docker import DockerAdapter, StackContainer
 from app.persistence.models.identity import Session
@@ -46,7 +48,12 @@ from app.services.auth import Principal
 from app.services.events import get_broadcaster
 from app.services.jobs import JobRequest, JobService, ResourceRef
 from app.services.provisioning import ProvisioningService
-from app.services.restore_staging import Preview, RestoreStaging, exclusive
+from app.services.restore_staging import (
+    ACTIVE_ADMIN,
+    Preview,
+    RestoreStaging,
+    exclusive,
+)
 from app.services.runtime_export import DATABASE, EXCLUDED
 from app.services.setup_code import SetupCodeStore
 
@@ -111,9 +118,9 @@ class RuntimeRestore:
             preview = self.staging.lookup(upload_id)
             if confirmation != preview.archive:
                 raise ValidationFailedError(fields=["confirmation"])
-            if principal is None and not preview.web_user_count:
-                raise ValidationFailedError(
-                    details="setup requires an export with web users"
+            if not preview.web_user_count:
+                raise RestoreInvalidError(
+                    details="web restore requires an administrator"
                 )
             job = await jobs.create(
                 JobRequest(
@@ -278,6 +285,20 @@ class RuntimeRestore:
                 await self.docker.start(StackContainer.WEB_PROXY)
 
     async def _activate(self, record: Pending) -> None:
+        # A missing snapshot after preview must never become an empty database
+        # through ensure_schema. Only pre-manifest console recovery can start
+        # without one, and only if there was none at preview either.
+        database = self.settings.runtime_dir / DATABASE
+        legacy = (
+            record.job_id is None
+            and not record.setup
+            and record.preview.format_version is None
+            and record.preview.web_user_count is None
+        )
+        if legacy:
+            database.touch(mode=0o600, exist_ok=False)
+        elif not database.is_file() or not database.stat().st_size:
+            raise RestoreInvalidError(details="missing web.db after preview")
         engine = create_engine(self.settings)
         try:
             await ensure_schema(engine)
@@ -299,8 +320,22 @@ class RuntimeRestore:
                 )
                 await self._start()
                 await self._report(db, record)
+                # Check the final state as well: migrations and cleanup have
+                # now run, and the previous installation can still be recovered.
+                await db.flush()
+                if not legacy and not await db.scalar(
+                    text(ACTIVE_ADMIN), {"role": RoleName.ADMINISTRATOR.value}
+                ):
+                    raise RestoreInvalidError(
+                        details="web.db has no active administrator"
+                    )
         finally:
             await engine.dispose()
+        if legacy:
+            logger.warning(
+                "This legacy export has no web accounts. Run 'sudo ./prtg-nats "
+                "setup-code' on the host to create the first administrator."
+            )
 
     async def _report(
         self, db: AsyncSession, record: Pending, error: Exception | None = None
