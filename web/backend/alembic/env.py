@@ -81,5 +81,10 @@ async def run_migrations_online() -> None:
 
 if context.is_offline_mode():
     run_migrations_offline()
+elif (connection := config.attributes.get("connection")) is not None:
+    # Restore staging replays the migrations into a scratch database to learn
+    # which schema an older snapshot must have. It hands over that connection
+    # so nothing here reaches for the service's own database.
+    do_run_migrations(connection)
 else:
     asyncio.run(run_migrations_online())
