@@ -3,6 +3,26 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.3 - test version (2026-12-15)
+
+This test version on `dev` shows release notes before an update. The
+confirmation dialog on the *Updates* page lists the changelog sections
+between the installed version and the new one, so you can read what changes
+before the stack is replaced.
+
+- The update check fetches the new state into a separate Git reference. The
+  checkout, its branch and the working tree stay unchanged until you start
+  the update.
+- The list of changes and their count now appear after the first check, not
+  only after an earlier update brought the commits in.
+- An update to commits that no release names yet shows no release notes,
+  only the commits.
+
+The first update to this version still runs the previous updater, so its
+dialog shows no release notes yet; the next check brings them. The update
+adds a database migration for the stored changelog. To return to
+`v0.2.0-dev.2`, restore the runtime archive taken before the update first.
+
 ## 0.2.0-dev.2 - test version (2026-12-15)
 
 This test version on `dev` distinguishes successful local enrollment from a
