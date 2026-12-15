@@ -7,13 +7,7 @@ import { keys } from '@/api/hooks'
 import type { AuthState } from '@/api/types'
 import { Banner, Button, Spinner } from '@/components/ui/primitives'
 
-export function RestoreWait({
-  fromSetup,
-  onReady,
-}: {
-  fromSetup: boolean
-  onReady: (state: 'returned' | 'idle') => void
-}) {
+export function RestoreWait({ onReady }: { onReady: (state: 'returned') => void }) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [timedOut, setTimedOut] = useState(false)
@@ -34,16 +28,11 @@ export function RestoreWait({
         const state = await request<AuthState>('/auth/state', {
           signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
         })
-        // A 200 can still be the old process. Setup requires an export with
-        // users, whereas maintenance can also restore a pre-account export.
-        if (
-          !signal.aborted &&
-          state.authenticated === false &&
-          (!fromSetup || !state.setup_required)
-        ) {
+        // The old process still has either a session or an unfinished setup.
+        if (!signal.aborted && state.authenticated === false && !state.setup_required) {
           client.removeQueries({ type: 'inactive' })
           client.setQueryData(keys.auth, state)
-          onReady(state.setup_required ? 'idle' : 'returned')
+          onReady('returned')
           return
         }
       } catch {
@@ -57,7 +46,7 @@ export function RestoreWait({
       window.clearTimeout(timer)
       window.clearTimeout(deadline)
     }
-  }, [client, fromSetup, onReady])
+  }, [client, onReady])
 
   return (
     <div className="mx-auto flex min-h-screen max-w-md items-center justify-center p-4">

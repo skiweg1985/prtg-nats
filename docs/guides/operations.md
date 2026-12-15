@@ -215,7 +215,8 @@ audited as such.
 Use a trusted **runtime export**. A JetStream backup contains message data
 and cannot restore the installation. Verify the SHA-256 checksum against
 the copy you kept with the export. For a stored export or a console restore,
-the preview checks `ARCHIVE.tar.gz.sha256` automatically if present.
+the preview checks `ARCHIVE.tar.gz.sha256` automatically if present. Both
+web restore paths require a valid web database with an active administrator.
 
 ### From Maintenance
 
@@ -246,8 +247,8 @@ volume for the staged files, the live installation and the safety export.
 Run `sudo ./prtg-nats setup` with the original site settings. Open the web
 interface and choose **Restore from backup** instead of creating an
 administrator. Enter the setup code printed on the host and upload an export
-with web users. Check the preview and confirm as above. The new server's
-temporary CA is replaced by the one from the archive. After the restart,
+with an active administrator. Check the preview and confirm as above. The CA
+from the archive replaces the temporary CA on the new server. After restart,
 sign in with an account from that archive.
 
 ### If the interface will not start
@@ -265,6 +266,10 @@ sudo ./prtg-nats start
 
 The command refuses a running API. It uses a one-off API container and takes
 the same safety export and performs the same rollback as the interface.
+Only this offline path can recover a legacy export that has neither a
+manifest nor a web database. Run `sudo ./prtg-nats setup-code` after
+starting the stack and create the first administrator in the interface.
+Archived setup codes are never reactivated.
 
 ### Last resort: a new volume
 

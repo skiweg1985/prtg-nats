@@ -92,13 +92,13 @@ Gib den Einrichtungscode von <code>setup</code>, einen Benutzernamen und ein
 Passwort mit mindestens zwölf Zeichen ein. Klicke auf {ui:auth.createAccount}.
 Der Code gilt 24 Stunden. Einen neuen erhältst du mit
 <code>sudo ./prtg-nats setup-code</code>.</p>
-<p>Hast du bereits einen Laufzeit-Export mit Webbenutzern, wähle stattdessen
+<p>Hast du einen Laufzeit-Export mit aktivem Administratorkonto, wähle stattdessen
 {ui:auth.setupRestore}. <a href="@backup-and-move">So stellst du die Installation wieder her.</a></p>`,
             `<p>Open <code>https://nats.example.test</code> and choose {ui:auth.setupNew}.
 Enter the setup code printed by <code>setup</code>, a user name and a password
 of at least twelve characters. Click {ui:auth.createAccount}. The code lasts
 24 hours. Run <code>sudo ./prtg-nats setup-code</code> to issue a new one.</p>
-<p>If you have a runtime export with web users, choose {ui:auth.setupRestore}
+<p>If your export has an active administrator, choose {ui:auth.setupRestore}
 instead. See <a href="@backup-and-move">Backing up, restoring and moving</a>.</p>`,
           ),
         },
@@ -312,7 +312,7 @@ die Wiederherstellung und kontrolliere, ob die Probes verbunden sind.</li>
 und <code>sudo ./prtg-nats setup</code> ein. Passe den DNS-Eintrag für
 <code>NATS_FQDN</code> an.</p>
 <p>Wähle {ui:auth.setupRestore}, gib den Einrichtungscode ein und lade den
-Export mit den Webbenutzern hoch. Prüfe und bestätige ihn wie oben. Die CA
+Export mit aktivem Administratorkonto hoch. Prüfe und bestätige ihn wie oben. Die CA
 aus dem Archiv ersetzt die vorläufige CA des neuen Servers.</p>
 <h2>Wenn die Oberfläche nicht startet</h2>
 <p>Stoppe die API mit <code>sudo docker compose stop web-api</code>. Führe
@@ -337,7 +337,7 @@ on the old server. Set up the <a href="@install-the-server">new server</a>
 with the original site settings and <code>sudo ./prtg-nats setup</code>.
 Point <code>NATS_FQDN</code> at the new host.</p>
 <p>Choose {ui:auth.setupRestore}, enter the setup code and upload the export
-with web users. Check and confirm it as above. The archived CA replaces the
+with an active administrator. Check and confirm it as above. The archived CA replaces the
 temporary CA created during setup.</p>
 <h2>If the interface will not start</h2>
 <p>Stop the API with <code>sudo docker compose stop web-api</code>. Run

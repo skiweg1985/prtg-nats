@@ -20,10 +20,10 @@ import { guideHomeHref } from '@/utils/guide'
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const { state, isLoading } = useAuth()
-  const [restore, setRestore] = useState<'idle' | 'setup' | 'maintenance' | 'returned'>('idle')
+  const [restore, setRestore] = useState<'idle' | 'waiting' | 'returned'>('idle')
 
-  if (restore === 'setup' || restore === 'maintenance') {
-    return <RestoreWait fromSetup={restore === 'setup'} onReady={setRestore} />
+  if (restore === 'waiting') {
+    return <RestoreWait onReady={setRestore} />
   }
 
   if (isLoading || !state) {
@@ -42,7 +42,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // spares the user a page full of refusals.
   if (state.principal?.must_change_password) return <ChangePasswordScreen />
   return (
-    <RestoreAccepted.Provider value={setRestore}>
+    <RestoreAccepted.Provider value={() => setRestore('waiting')}>
       {state.setup_required ? <SetupScreen /> : children}
     </RestoreAccepted.Provider>
   )

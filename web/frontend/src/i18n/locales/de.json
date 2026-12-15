@@ -1587,7 +1587,7 @@
       "unavailable.action": "/var/run/docker.sock einbinden oder diese Aktion auf dem Server ausführen."
     },
     "restore": {
-      "invalid_archive": "Das Archiv enthält keinen gültigen Laufzeit-Export.",
+      "invalid_archive": "Das Archiv enthält keinen gültigen Laufzeit-Export. Wähle einen vollständigen Export mit einem aktiven Administratorkonto.",
       "checksum_mismatch": "Die SHA-256-Prüfsumme stimmt nicht mit dem Archiv überein.",
       "jetstream": "Das ist eine JetStream-Sicherung. Wähle einen Laufzeit-Export aus.",
       "unsupported_version": "Diese Version kann das Archiv oder seine Datenbank nicht lesen.",
@@ -1780,7 +1780,6 @@
       "checksum": "SHA-256 des Archivs",
       "caChanged": "Das Archiv verwendet eine andere CA",
       "caTrust": "Damit sich alle Probes und der PRTG-Core wieder verbinden können, müssen sie der CA aus dem Archiv vertrauen.",
-      "missingUsers": "Wähle einen Export mit Webbenutzern, damit du dich nach der Einrichtung anmelden kannst.",
       "expired": "Diese Vorschau ist nicht mehr gültig. Wähle das Archiv erneut aus.",
       "busy": "Warte, bis die anderen Jobs beendet sind, und versuche es erneut.",
       "change": "Archiv wechseln",

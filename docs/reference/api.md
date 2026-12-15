@@ -162,6 +162,10 @@ send `{"backup":"prtg-nats-runtime-20261215T120000Z.tar.gz"}` as JSON to
 }
 ```
 
+Both web restore paths require an intact web database with at least one
+active administrator. Preview checks the SQLite schema, integrity and foreign
+keys. The API checks administrator access again before committing the swap.
+
 `GET /auth/state` reports `restore_max_upload_bytes` even during first setup.
 The limit applies to the whole upload, including the multipart headers.
 `sha256` covers the compressed file. Both upload routes accept the optional
@@ -193,8 +197,8 @@ On a rebuilt host, `prtg-nats setup` creates a temporary CA and prints a
 setup code. While `/auth/state` reports `setup_required: true`, use
 `POST /auth/setup/restore/uploads` and `POST /auth/setup/restore` with the
 same bodies and an `X-Setup-Code` header on **both** requests. No session is
-needed. Preview releases the claim on the code. Applying requires an export
-with web users and reserves the code until the restore succeeds or rolls
+needed. Preview releases the claim on the code. Applying the export
+reserves the code until the restore succeeds or rolls
 back. Success replaces the new CA, consumes the code and brings the browser
 back to sign-in. Poll `/auth/state` after the restart; the job stream itself
 requires a session.
@@ -206,8 +210,8 @@ requires a session.
 | 404 | `common.not_found` | unknown backup or expired preview |
 | 409 | `common.conflict` | setup already complete, busy installation or database outside `runtime/web.db` |
 | 413 | `restore.too_large` | [upload, member or extraction limit](configuration.md) exceeded |
-| 422 | `common.validation_failed` | invalid request, wrong confirmation or no web users for first setup |
-| 422 | `restore.invalid_archive` / `restore.unsupported_version` | unsafe or incomplete archive, unsupported format or unknown migration |
+| 422 | `common.validation_failed` | invalid request or wrong confirmation |
+| 422 | `restore.invalid_archive` / `restore.unsupported_version` | unsafe or incomplete archive, missing active administrator, invalid database, unsupported format or unknown migration |
 | 422 | `restore.checksum_mismatch` / `restore.jetstream` | SHA-256 mismatch or a JetStream volume backup instead of a runtime export |
 | 503 | `docker.unavailable` | no Docker socket for the restart |
 

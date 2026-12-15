@@ -1587,7 +1587,7 @@
       "unavailable.action": "Mount /var/run/docker.sock, or perform this action on the server."
     },
     "restore": {
-      "invalid_archive": "The archive does not contain a valid runtime export.",
+      "invalid_archive": "The archive does not contain a valid runtime export. Choose a complete export with an active administrator account.",
       "checksum_mismatch": "The archive does not match its SHA-256 checksum.",
       "jetstream": "This is a JetStream backup. Select a runtime export instead.",
       "unsupported_version": "This version cannot read the archive or its database.",
@@ -1780,7 +1780,6 @@
       "checksum": "Archive SHA-256",
       "caChanged": "The archive uses a different CA",
       "caTrust": "Every probe and the PRTG core must trust the CA from the archive to reconnect.",
-      "missingUsers": "Choose an export with web users so you can sign in after setup.",
       "expired": "This preview is no longer valid. Select the archive again.",
       "busy": "Wait for the other jobs to finish, then try again.",
       "change": "Change archive",

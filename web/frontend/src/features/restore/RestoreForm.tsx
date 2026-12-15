@@ -22,7 +22,7 @@ import { formatDateTime } from '@/utils/format'
 
 // The auth gate owns the wait: neither the maintenance page nor the setup
 // wizard survives the session change after the API restarts.
-export const RestoreAccepted = createContext<(mode: 'setup' | 'maintenance') => void>(() => {})
+export const RestoreAccepted = createContext<() => void>(() => {})
 
 function Preview({ preview }: { preview: RestorePreview }) {
   const { t } = useTranslation()
@@ -79,20 +79,18 @@ export function RestoreForm({ backups, setupCode }: RestoreSource) {
   const staged = stage.data
   const apply = useMutation({
     mutationFn: (id: string) => applyRestore(id, confirmation, code),
-    onSuccess: () => accepted(code === undefined ? 'maintenance' : 'setup'),
+    onSuccess: accepted,
     onError: () => setConfirming(false),
   })
 
   if (staged) {
     const { preview } = staged
-    const missingUsers = code !== undefined && !preview.web_user_count
     const error = apply.error instanceof ApiError ? apply.error : null
     const expired = error?.code === 'common.not_found'
     const busy = error?.code === 'common.conflict' && error.body.params.resource === 'jobs'
     return (
       <div className="space-y-4">
         <Preview preview={preview} />
-        {missingUsers && <Banner tone="danger">{t('system.restore.missingUsers')}</Banner>}
         {expired && <Banner>{t('system.restore.expired')}</Banner>}
         {busy && <Banner>{t('system.restore.busy')}</Banner>}
         {!busy && !expired && apply.error && <ErrorDetails error={apply.error} />}
@@ -109,7 +107,7 @@ export function RestoreForm({ backups, setupCode }: RestoreSource) {
           </Button>
           <Button
             icon={RotateCcw}
-            disabled={missingUsers || expired || code === ''}
+            disabled={expired || code === ''}
             onClick={() => {
               setConfirmation('')
               setConfirming(true)
