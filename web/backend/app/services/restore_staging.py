@@ -18,6 +18,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from alembic.script import ScriptDirectory
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
 from pydantic import BaseModel
 
 from app.core.config import Settings
@@ -33,6 +35,7 @@ from app.core.errors import (
 )
 from app.domain.enums import CertificateKind
 from app.infrastructure.certificates import read_certificate
+from app.infrastructure.runtime_files import NATS_USERNAME_PATTERN
 from app.persistence.schema import SCRIPT_LOCATION
 from app.services.runtime_export import (
     DATABASE,
@@ -46,13 +49,6 @@ from app.services.runtime_export import (
 
 MAX_AGE = 3600
 UPLOAD_ID = r"^[0-9a-f]{32}$"
-REQUIRED = (
-    "certs/ca.pem",
-    "private/ca-key.pem",
-    "certs/server.pem",
-    "certs/server-key.pem",
-    "conf/nats-server.conf",
-)
 
 
 class Preview(Manifest):
@@ -64,6 +60,56 @@ class Preview(Manifest):
 class StagedRestore(BaseModel):
     upload_id: str
     preview: Preview
+
+
+def _private_directory(path: Path) -> None:
+    # mkdir(parents=True) applies the mode only to the last component. A tar
+    # can omit every directory entry, including private/ and private/ssh/.
+    if not path.exists():
+        _private_directory(path.parent)
+        path.mkdir(mode=0o700)
+    elif not path.is_dir():
+        raise RestoreInvalidError(details="expected a runtime directory")
+
+
+def _require_file(path: Path) -> None:
+    if not path.is_file() or not 0 < path.stat().st_size <= 16 * 1024 * 1024:
+        raise RestoreInvalidError(
+            details=f"missing or invalid {path.parent.name}/{path.name}"
+        )
+
+
+def _validate_pair(
+    cert: Path, key: Path, kind: CertificateKind, *, optional: bool = False
+) -> None:
+    # Startup can issue a missing web leaf or probe CA on older installations,
+    # but must not silently replace half of a pair.
+    if optional and not cert.exists() and not key.exists():
+        return
+    _require_file(cert)
+    _require_file(key)
+    if not read_certificate(cert, kind, key_path=key).key_matches:
+        raise RestoreInvalidError(details=f"invalid certificate pair: {cert.name}")
+    # A PEM reader ignores extra text after a certificate. Only make the
+    # certificate itself readable, never an appended key or a second CA.
+    pem = cert.read_bytes()
+    certificate = x509.load_pem_x509_certificate(pem).public_bytes(Encoding.PEM)
+    if pem.strip().replace(b"\r\n", b"\n") != certificate.strip():
+        raise RestoreInvalidError(details=f"unexpected data in {cert.name}")
+    cert.chmod(0o644)
+
+
+def _validate_accounts(staged: Settings) -> None:
+    # Only the last account is protected from deletion, not a particular name.
+    credentials = {path.stem for path in staged.credential_dir.glob("*.env")}
+    auth = {path.stem for path in staged.auth_user_dir.glob("*.auth")}
+    if not credentials or credentials != auth:
+        raise RestoreInvalidError(details="incomplete NATS account files")
+    for name in credentials:
+        if not NATS_USERNAME_PATTERN.fullmatch(name):
+            raise RestoreInvalidError(details="invalid NATS account name")
+        _require_file(staged.credential_dir / f"{name}.env")
+        _require_file(staged.auth_user_dir / f"{name}.auth")
 
 
 @contextmanager
@@ -278,19 +324,24 @@ class RestoreStaging:
                     or parts[1].casefold() in EXCLUDED
                 ):
                     raise RestoreInvalidError(details="unexpected tar member")
-                # Only ordinary files and directories get created. Never apply
-                # the archive's uid, gid, special bits or group write access.
+                # Rebuild Caddy's document root and copy of the probe CA from
+                # the checked certificates and this image's health script.
+                if (
+                    parts[1].casefold() == "public"
+                    or member.name.casefold() == "runtime/web-certs/probe-ca.pem"
+                ):
+                    continue
                 target = work.joinpath(*parts)
                 if member.isdir():
-                    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    _private_directory(target)
                     continue
-                target.parent.mkdir(parents=True, exist_ok=True)
+                _private_directory(target.parent)
                 data = bundle.extractfile(member)
                 if data is None:
                     raise RestoreInvalidError()
-                with target.open("xb") as output:
+                fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(fd, "wb") as output:
                     shutil.copyfileobj(data, output)
-                target.chmod(0o600 | (member.mode & 0o144))
         # Read through gzip's trailer. Bound padding as well as file contents.
         while chunk := stream.read(65536):
             if (
@@ -306,26 +357,38 @@ class RestoreStaging:
 
     def _validate(self, staged: Settings, manifest: Manifest) -> None:
         root = staged.runtime_dir
-        for name in REQUIRED:
-            path = root / name
-            if (
-                not path.is_file()
-                or not path.stat().st_size
-                or path.stat().st_size > 16 * 1024 * 1024
-            ):
-                raise RestoreInvalidError(details=f"missing or invalid {name}")
-        for kind, cert, key in (
-            (CertificateKind.CA, "certs/ca.pem", "private/ca-key.pem"),
-            (CertificateKind.SERVER, "certs/server.pem", "certs/server-key.pem"),
-        ):
-            if not read_certificate(root / cert, kind, key_path=root / key).key_matches:
-                raise RestoreInvalidError(details=f"invalid certificate pair: {cert}")
+        _validate_pair(
+            staged.cert_dir / "ca.pem",
+            staged.private_dir / "ca-key.pem",
+            CertificateKind.CA,
+        )
+        _validate_pair(
+            staged.cert_dir / "server.pem",
+            staged.cert_dir / "server-key.pem",
+            CertificateKind.SERVER,
+        )
+        _validate_pair(
+            staged.web_cert_dir / "web.pem",
+            staged.web_cert_dir / "web-key.pem",
+            CertificateKind.SERVER,
+            optional=True,
+        )
+        _validate_pair(
+            staged.probe_ca_dir / "ca.pem",
+            staged.probe_ca_dir / "ca-key.pem",
+            CertificateKind.CA,
+            optional=True,
+        )
+        _require_file(root / "conf/nats-server.conf")
+        _require_file(staged.ssh_key_path)
+        _require_file(Path(f"{staged.ssh_key_path}.pub"))
+        _validate_accounts(staged)
+        # Match provisioning: NATS reads its key and config as their owner;
+        # only the subpath mounts and public certificates need wider access.
         for name in ("conf", "certs", "public", "web-certs"):
             (root / name).mkdir(exist_ok=True)
             (root / name).chmod(0o755)
-        for name in ("private", "credentials", "auth-users", "overlay"):
-            if (root / name).exists():
-                (root / name).chmod(0o700)
+        _private_directory(root / "overlay")
         # A WAL may contain committed pages in an old export. Its shared-memory
         # index is disposable and must be rebuilt from the WAL on this host.
         (root / "web.db-shm").unlink(missing_ok=True)

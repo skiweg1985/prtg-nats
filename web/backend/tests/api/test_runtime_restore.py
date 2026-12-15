@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import tarfile
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -23,10 +24,11 @@ from app.persistence.models.identity import Session, WebUser
 from app.persistence.models.jobs import Job, ResourceLock
 from app.persistence.session import dispose_engine, init_engine, session_scope
 from app.services.provisioning import ProvisioningService
+from app.services.restore_staging import RestoreStaging
 from app.services.runtime_restore import RuntimeRestore
 from app.services.setup_code import SetupCodeStore
 from tests.api.test_permissions import _sign_in_as
-from tests.conftest import SETUP_CODE
+from tests.conftest import REPO_ROOT, SETUP_CODE
 
 BASE = "/api/v1/system/restore"
 SETUP = "/api/v1/auth/setup/restore"
@@ -163,6 +165,57 @@ async def test_upload_bounds_header_fragments_before_reading_the_file(
     assert SetupCodeStore(settings).matches(SETUP_CODE)
 
 
+async def test_restore_assigns_modes_even_without_directory_entries(
+    client: AsyncClient, settings: Settings, session_factory, docker: AsyncMock
+) -> None:
+    await _sign_in_as(client, session_factory, RoleName.ADMINISTRATOR)
+    provisioning = ProvisioningService(settings, docker)
+    provisioning.initialise_runtime()
+    provisioning.ensure_probe_ca()
+    (settings.probe_dir / "example.env").write_text("NATS_USERNAME=example\n")
+    (settings.public_dir / "unexpected").write_text("not a public asset")
+    export = provisioning.export_runtime()
+    path = settings.project_dir / "unsafe-modes.tar.gz"
+    with tarfile.open(export.archive) as source, tarfile.open(path, "w:gz") as target:
+        for member in source:
+            if member.isfile():
+                member.mode = 0o7777
+                target.addfile(member, source.extractfile(member))
+
+    staging = RestoreStaging(settings)
+    with staging.workspace() as work:
+        staging.inspect(path, work)
+        root = work / "runtime"
+        for name in (
+            "private/ca-key.pem",
+            "private/ssh/prtg-nats-mpp-admin",
+            "private/probe-ca/ca-key.pem",
+            "certs/server-key.pem",
+            "web-certs/web-key.pem",
+            "conf/nats-server.conf",
+            "auth-users/prtg-nats.auth",
+            "credentials/prtg-nats.env",
+            "probes/example.env",
+            "web.db",
+        ):
+            assert (root / name).stat().st_mode & 0o7777 == 0o600, name
+        for name in ("certs/ca.pem", "certs/server.pem", "web-certs/web.pem"):
+            assert (root / name).stat().st_mode & 0o7777 == 0o644, name
+        for name in (
+            "private/ssh",
+            "private",
+            "probes",
+            "auth-users",
+            "credentials",
+            "overlay",
+        ):
+            assert (root / name).stat().st_mode & 0o7777 == 0o700, name
+        for name in ("public", "conf", "certs", "web-certs"):
+            assert (root / name).stat().st_mode & 0o7777 == 0o755, name
+        assert not list((root / "public").iterdir())
+        assert not (root / "web-certs/probe-ca.pem").exists()
+
+
 @pytest.mark.parametrize(
     "setup,failure",
     [(False, None), (True, None), (True, "nats"), (False, "interrupted")],
@@ -181,6 +234,13 @@ async def test_restore_across_restart(
     provisioning = ProvisioningService(settings, docker)
     provisioning.initialise_runtime()
     root = settings.runtime_dir
+    cgi = settings.http_asset_dir / "cgi-bin/nats-health"
+    cgi.parent.mkdir(parents=True)
+    cgi.write_bytes((REPO_ROOT / "http/cgi-bin/nats-health").read_bytes())
+    (settings.public_dir / "cgi-bin").mkdir()
+    (settings.public_dir / "cgi-bin/nats-health").write_text("untrusted")
+    (settings.public_dir / "other").touch()
+    (settings.public_dir / "nats-ca.pem").write_text("stale CA")
     (root / "marker").write_text("archived")
     export = provisioning.export_runtime()
     archive = Path(export.archive)
@@ -282,6 +342,12 @@ async def test_restore_across_restart(
             assert (settings.public_dir / "nats-ca.pem").read_bytes() == (
                 settings.cert_dir / "ca.pem"
             ).read_bytes()
+            assert not (settings.public_dir / "other").exists()
+            health = settings.public_dir / "cgi-bin/nats-health"
+            assert health.read_bytes() == cgi.read_bytes()
+            assert health.stat().st_mode & 0o777 == 0o555
+            assert (settings.public_dir / "nats-ca.pem").stat().st_mode & 0o777 == 0o644
+            assert (root / "web-certs/probe-ca.pem").stat().st_mode & 0o777 == 0o644
     state = (await client.get("/api/v1/auth/state")).json()
     assert state["setup_required"] is (setup and fail)
     assert state["authenticated"] is (not setup and fail)

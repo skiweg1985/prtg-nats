@@ -101,6 +101,41 @@ def test_newer_format(settings: Settings) -> None:
         staging.inspect(path, work)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "credentials/prtg-nats.env",
+        "auth-users/prtg-nats.auth",
+        "private/ssh/prtg-nats-mpp-admin",
+        "web-certs/web-key.pem",
+        "private/probe-ca/ca-key.pem",
+    ],
+)
+def test_incomplete_runtime_pairs(settings: Settings, name: str) -> None:
+    service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
+    service.initialise_runtime()
+    service.ensure_probe_ca()
+    (settings.runtime_dir / name).unlink()
+    staging = RestoreStaging(settings)
+    with pytest.raises(RestoreInvalidError) as error, staging.workspace() as work:
+        staging.inspect(Path(service.export_runtime().archive), work)
+    assert (
+        "missing or invalid" in error.value.details
+        or "incomplete NATS" in error.value.details
+    )
+
+
+def test_extra_pem_block_cannot_be_published_as_the_ca(settings: Settings) -> None:
+    service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
+    service.initialise_runtime()
+    with (settings.cert_dir / "ca.pem").open("ab") as ca:
+        ca.write((settings.private_dir / "ca-key.pem").read_bytes())
+    staging = RestoreStaging(settings)
+    with pytest.raises(RestoreInvalidError) as error, staging.workspace() as work:
+        staging.inspect(Path(service.export_runtime().archive), work)
+    assert "unexpected data in ca.pem" in error.value.details
+
+
 def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
     service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
     service.initialise_runtime()
