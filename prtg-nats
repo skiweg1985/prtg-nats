@@ -594,6 +594,20 @@ restore_runtime() {
     printf 'The web API is running. Restore from Infrastructure > Maintenance instead.\n' >&2
     return 1
   fi
+  # Compose would create a missing volume, and does not honour the local
+  # interpreter's runtime overrides. Neither is a safe restore target.
+  if [[ -n "${PRTG_NATS_RUNTIME_DIR:-}" || "${PRTG_NATS_RUNTIME_VOLUME:-prtg-nats-runtime}" != prtg-nats-runtime ]]; then
+    printf 'Restore requires the installed Compose volume prtg-nats-runtime.\n' >&2
+    return 1
+  fi
+  if [[ ! -r "${ENVIRONMENT_FILE}" ]]; then
+    printf 'Restore the original site settings in %s first.\n' "${ENVIRONMENT_FILE}" >&2
+    return 1
+  fi
+  if ! docker volume inspect prtg-nats-runtime >/dev/null 2>&1; then
+    printf 'Cannot find the installed prtg-nats-runtime volume.\n' >&2
+    return 1
+  fi
   archive="$1"
   [[ "${archive}" == /* ]] || archive="${PWD}/${archive}"
   if [[ ! -f "${archive}" || ! -r "${archive}" || "${archive}" == *:* ]]; then

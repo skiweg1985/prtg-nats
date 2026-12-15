@@ -375,9 +375,11 @@ sudo ./prtg-nats restore /path/to/ARCHIVE.tar.gz
 sudo ./prtg-nats start
 ```
 
-`restore` refuses a running API. It runs `python -m app.ops restore` in a
-one-off `web-api` container with the runtime volume and Docker socket. It
-mounts the archive and any `ARCHIVE.tar.gz.sha256` beside it read-only.
+`restore` requires the original `.env` and the existing `prtg-nats-runtime`
+volume. It refuses a running API or a different runtime path or volume. It
+runs `python -m app.ops restore` in a one-off `web-api` container with the
+runtime volume and Docker socket. It mounts the archive and any accompanying
+`ARCHIVE.tar.gz.sha256` read-only.
 Check the target and preview, then type the archive name without its path.
 The command takes a safety export before replacing the runtime. If the CA,
 its key or the NATS configuration is missing, check the volume mount. See
