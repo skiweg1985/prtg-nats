@@ -29,6 +29,7 @@ import { AppRoutes } from '@/app/router'
 import { resolveCrumbs } from '@/components/ui/Breadcrumb'
 import { changeLanguage } from '@/i18n'
 import { oneOf, pageNumber, patchParams } from '@/utils/urlState'
+import { prtgStatus } from './fixtures/prtg'
 
 /**
  * The state of a page and the way between pages, in the whole application.
@@ -67,6 +68,7 @@ function probeSummary(overrides: Record<string, unknown> = {}) {
     package_version: '3.10.0-1',
     ca_state: 'ok',
     nats_connection: 'connected',
+    prtg: prtgStatus(),
     sensor_count: 1,
     deviation_count: 0,
     observed_at: null,

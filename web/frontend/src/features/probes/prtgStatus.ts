@@ -22,9 +22,17 @@ export function prtgPresentation(status: PrtgStatus) {
   return { label: state.label, tone: dated ? 'neutral' : state.tone, dated, failure } as const
 }
 
-/** Match the dashboard: enrollment has to finish before PRTG needs attention. */
-export function needsPrtgAttention({ status, prtg }: Pick<ProbeSummary, 'status' | 'prtg'>) {
-  if (status === 'pending' || status === 'enrolled' || !prtg) return false
+/**
+ * Match the dashboard: enrollment has to finish before PRTG needs attention.
+ *
+ * A finished enrollment job is that proof even while the probe still waits
+ * for its first observation, so its own result asks for the handoff at once.
+ */
+export function needsPrtgAttention(
+  { status, prtg }: Pick<ProbeSummary, 'status' | 'prtg'>,
+  { enrolled = false }: { enrolled?: boolean } = {},
+) {
+  if (!enrolled && (status === 'pending' || status === 'enrolled')) return false
   return prtg.state !== 'unknown' && prtg.state !== 'connected' && prtg.state !== 'registered'
 }
 

@@ -1,6 +1,6 @@
 import { FIELD } from './field-query'
 import { QueryClient } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { AppProviders } from '@/app/providers'
+import { keys } from '@/api/hooks'
 import { EnrollWizard } from '@/features/probes/EnrollWizard'
 import { changeLanguage } from '@/i18n'
 
@@ -80,7 +81,10 @@ const server = setupServer(
         username: 'admin',
         display_name: 'admin',
         roles: ['administrator'],
-        permissions: ['probe.read', 'probe.create', 'job.read', 'job.retry'],
+        permissions: [
+          'probe.read', 'probe.create', 'job.read', 'job.retry', 'probe.update',
+          'credential.read', 'deployment.create',
+        ],
         locale: 'en',
         is_development: false,
         must_change_password: false,
@@ -162,8 +166,7 @@ afterEach(() => {
 })
 afterAll(() => server.close())
 
-function wrap() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function wrap(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <AppProviders client={client}>
       <MemoryRouter>
@@ -297,12 +300,6 @@ describe('EnrollWizard', () => {
     expect(createdBodies[0]).toMatchObject({ probe_name: 'berlin-office' })
   })
 
-  /**
-   * The wizard's success banner is the last thing anybody reads before
-   * leaving, and two of the steps it describes cannot be taken here: the
-   * access key goes into the PRTG core by hand and the probe is approved
-   * there. It used to end at "the probe is enrolled", which reads as done.
-   */
   async function reachTheEnd(user: ReturnType<typeof userEvent.setup>) {
     server.use(
       http.get('/api/v1/jobs/:id', ({ params }) =>
@@ -328,52 +325,83 @@ describe('EnrollWizard', () => {
     await screen.findByText(/the probe is enrolled/i, {}, { timeout: 6000 })
   }
 
-  it('names the two PRTG steps that are still missing', async () => {
+  it('waits for the right account and follows PRTG approval without a manual mark', async () => {
     await changeLanguage('en')
     const user = userEvent.setup()
-    wrap()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    wrap(client)
 
     await reachTheEnd(user)
+    expect(screen.getByText(/not in the list yet/)).toBeVisible()
+    expect(screen.getByRole('link', { name: 'To the probe list' })).toHaveAttribute('href', '/probes')
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Deploy a sensor' })).toBeNull()
 
-    expect(screen.getByText(/access-key list/)).toBeInTheDocument()
-    expect(screen.getByText(/approve the probe/)).toBeInTheDocument()
+    let state = 'pending_approval'
+    server.use(http.get('/api/v1/probes', () => HttpResponse.json([{
+      id: 'P9', nats_username: 'mpp-berlin', package_version: '4.3.0', status: 'healthy',
+      prtg_registered: true, prtg: { source: 'api', state, object_id: '2045' },
+    }])))
+    await act(() => client.refetchQueries({ queryKey: keys.probes }))
+    expect(await screen.findByText('Pending approval')).toBeVisible()
+    expect(screen.getByText(/Approve the probe/)).toBeVisible()
+    expect(screen.queryByText(/access key/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Mark as registered' })).toBeNull()
+    state = 'connected'
+    await act(() => client.refetchQueries({ queryKey: keys.probes }))
+    expect(await screen.findByText('Connected')).toBeVisible()
+    expect(screen.queryByText(/Approve the probe/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Open the probe' })).toHaveAttribute('href', '/probes/P9')
+    expect(screen.getByRole('link', { name: 'Deploy a sensor' })).toHaveAttribute('href', '/probes/P9?tab=sensors')
   })
 
-  it('offers the promised next step, not just the promise', async () => {
+  it('reveals only on confirmation and records manual registration in the wizard', async () => {
     await changeLanguage('en')
     const user = userEvent.setup()
+    let reveals = 0
+    let registered = false
+    const summary = () => ({
+      id: 'P9',
+      nats_username: 'mpp-berlin',
+      probe_name: 'berlin',
+      status: 'healthy',
+      package_version: '3.10.0-1',
+      prtg: { source: 'manual', state: registered ? 'registered' : 'not_registered' },
+    })
+    const detail = () => ({
+      summary: summary(), prtg: summary().prtg, inventory: { access_key_present: true },
+    })
     server.use(
-      http.get('/api/v1/probes', () =>
-        HttpResponse.json([
-          {
-            id: 'P9',
-            nats_username: 'mpp-berlin',
-            display_name: null,
-            host: '192.0.2.11',
-            probe_name: 'berlin',
-            status: 'healthy',
-            service: 'active',
-            package_version: '3.10.0-1',
-            ca_state: 'ok',
-            nats_connection: 'connected',
-            sensor_count: 0,
-            deviation_count: 0,
-            observed_at: null,
-            stale: false,
-            running_job_id: null,
-            error_code: null,
-          },
-        ]),
-      ),
+      http.get('/api/v1/probes', () => HttpResponse.json([summary()])),
+      http.get('/api/v1/probes/P9', () => HttpResponse.json(detail())),
+      http.get('/api/v1/probes/P9/access-key', () => {
+        reveals++
+        return HttpResponse.json({ nats_username: 'mpp-berlin', access_key: 'demo-berlin' })
+      }),
+      http.patch('/api/v1/probes/P9', async ({ request }) => {
+        const body = await request.json() as { prtg_registered: boolean }
+        registered = body.prtg_registered
+        return HttpResponse.json(detail())
+      }),
     )
     wrap()
 
     await reachTheEnd(user)
 
-    // "Sensors deploy like on any other probe" used to be a sentence without
-    // a button; the button leads straight to the sensors tab.
-    const deploy = screen.getByRole('link', { name: /deploy a sensor/i })
-    expect(deploy).toHaveAttribute('href', '/probes/P9?tab=sensors')
+    expect(await screen.findByText(/Probe Connection Settings > Access Keys/)).toBeVisible()
+    await user.click(await screen.findByRole('button', { name: 'Reveal' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/recorded in the audit trail/)).toBeVisible()
+    expect(reveals).toBe(0)
+    await user.click(dialog.getByRole('button', { name: 'Show the access key' }))
+    expect(await dialog.findByText('demo-berlin')).toBeVisible()
+    expect(reveals).toBe(1)
+    await user.click(dialog.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByText('demo-berlin')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Mark as registered' }))
+    expect(await screen.findByText('Registered')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Open the job' })).toHaveAttribute('href', '/jobs/JOB1')
+    expect(reveals).toBe(1)
   })
 
   it('shows the cause and the recommended action when the job fails', async () => {
@@ -413,55 +441,6 @@ describe('EnrollWizard', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/what to do/i)).toBeInTheDocument()
   }, 10_000)
-
-  it('links to the probe itself, where the access key can be revealed', async () => {
-    await changeLanguage('en')
-    const user = userEvent.setup()
-    // The probe reaches the list through the enrollment that just finished.
-    server.use(
-      http.get('/api/v1/probes', () =>
-        HttpResponse.json([
-          {
-            id: 'P9',
-            nats_username: 'mpp-berlin',
-            display_name: null,
-            host: '192.0.2.11',
-            probe_name: 'berlin',
-            status: 'healthy',
-            service: 'active',
-            package_version: '3.10.0-1',
-            ca_state: 'ok',
-            nats_connection: 'connected',
-            sensor_count: 0,
-            deviation_count: 0,
-            observed_at: null,
-            stale: false,
-            running_job_id: null,
-            error_code: null,
-          },
-        ]),
-      ),
-    )
-    wrap()
-
-    await reachTheEnd(user)
-
-    const link = await screen.findByRole('link', { name: /open the probe/i })
-    expect(link).toHaveAttribute('href', '/probes/P9')
-  })
-
-  it('falls back to the probe list while the probe is not in it yet', async () => {
-    await changeLanguage('en')
-    const user = userEvent.setup()
-    wrap()
-
-    // The default handler only knows mpp-hamburg, so the id cannot be looked
-    // up - a dead link would be worse than one more click.
-    await reachTheEnd(user)
-
-    const link = await screen.findByRole('link', { name: /to the probe list/i })
-    expect(link).toHaveAttribute('href', '/probes')
-  })
 
   it('lists an open invitation, and reissues it as a fresh one', async () => {
     await changeLanguage('en')

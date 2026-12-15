@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { AppProviders } from '@/app/providers'
 import { ProbeDetailPage } from '@/features/probes/ProbeDetailPage'
 import { changeLanguage } from '@/i18n'
+import { prtgStatus } from './fixtures/prtg'
 
 /**
  * What the probe page says about how current it is, and what it offers.
@@ -40,6 +41,7 @@ function detail(overrides: {
       package_version: '3.10.0-1',
       ca_state: 'ok',
       nats_connection: 'connected',
+      prtg: prtgStatus(),
       sensor_count: 0,
       deviation_count: 0,
       observed_at: new Date().toISOString(),

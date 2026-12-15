@@ -9,6 +9,7 @@ import { AppProviders } from '@/app/providers'
 import { ProbeDetailPage } from '@/features/probes/ProbeDetailPage'
 import { ProbeListPage } from '@/features/probes/ProbeListPage'
 import { changeLanguage } from '@/i18n'
+import { prtgStatus } from './fixtures/prtg'
 
 /**
  * The name stored with a probe is the one it announced when it was enrolled.
@@ -29,6 +30,7 @@ const SUMMARY = {
   package_version: '3.10.0-1',
   ca_state: 'ok',
   nats_connection: 'connected',
+  prtg: prtgStatus(),
   sensor_count: 0,
   deviation_count: 0,
   observed_at: null,

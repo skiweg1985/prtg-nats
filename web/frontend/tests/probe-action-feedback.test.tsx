@@ -10,6 +10,7 @@ import { probeRefetchInterval } from '@/api/hooks'
 import { AppProviders } from '@/app/providers'
 import { ProbeDetailPage } from '@/features/probes/ProbeDetailPage'
 import { changeLanguage } from '@/i18n'
+import { prtgStatus } from './fixtures/prtg'
 
 /**
  * Every button in the header says what came of it.
@@ -32,6 +33,7 @@ const PROBE_DETAIL = {
     package_version: '3.10.0-1',
     ca_state: 'ok',
     nats_connection: 'connected',
+    prtg: prtgStatus(),
     sensor_count: 0,
     deviation_count: 0,
     observed_at: null,

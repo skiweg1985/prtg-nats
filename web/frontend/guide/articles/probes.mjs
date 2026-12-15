@@ -176,22 +176,22 @@ export const probes = {
         {
           title: L('Zusehen, wie die Plattform übernimmt', 'Watch the platform take over'),
           text: L(
-            '<p>Sobald sich die Probe meldet, geht die Seite von selbst zu {ui:probes.enroll.step3.title} weiter und zeigt den Job mit seinem Protokoll. Steht dort {ui:probes.enroll.step3.doneTitle}, verbindet sich die Probe mit NATS; {ui:probes.enroll.step3.toProbe} öffnet ihre Seite.</p>',
-            '<p>As soon as the probe reports in, the page moves on to {ui:probes.enroll.step3.title} by itself and shows the job with its log. When it says {ui:probes.enroll.step3.doneTitle}, the probe connects to NATS; {ui:probes.enroll.step3.toProbe} opens its page.</p>',
+            '<p>Sobald sich die Probe meldet, zeigt der Assistent unter {ui:probes.enroll.step3.title} den Job mit seinem Protokoll. {ui:probes.enroll.step3.doneTitle} bestätigt die Einrichtung auf dem Host. Den {ui:probes.prtg.label} siehst du im Assistenten, im Job und auf der Seite der Probe, sobald sie in der Liste steht.</p>',
+            '<p>As soon as the probe reports in, the wizard shows the job and its log under {ui:probes.enroll.step3.title}. {ui:probes.enroll.step3.doneTitle} confirms setup on the host. Once the probe is listed, check {ui:probes.prtg.label} in the wizard, on the job page or on the probe page.</p>',
           ),
         },
         {
           title: L('Den Access Key in PRTG eintragen', 'Add the access key in PRTG'),
           text: L(
-            '<p>Auf der Seite der Probe zeigt {ui:common.reveal} im Reiter {ui:probes.tabs.overview} den {ui:probes.accessKey}; das wird im Audit festgehalten. Trag ihn im PRTG-Core unter <i>Setup › System Administration › Probes › Probe Connection Settings › Access Keys</i> als neue Zeile ein, ohne vorhandene Keys zu ersetzen.</p>',
-            '<p>On the probe\'s page, {ui:common.reveal} on the {ui:probes.tabs.overview} tab shows the {ui:probes.accessKey}; this is recorded in the audit. In the PRTG core, add it as a new line under <i>Setup › System Administration › Probes › Probe Connection Settings › Access Keys</i>, without replacing existing keys.</p>',
+            '<p>Bei einer neuen 3.x-Probe wählst du neben {ui:probes.accessKey} auf einer dieser Seiten {ui:common.reveal} und bestätigst mit {ui:probes.accessKeyShow}. Die Anzeige wird im Audit festgehalten. Trag den Key im PRTG-Core unter {ui:probes.accessKeyPrtgPath} als neue Zeile ein. Eine 4.x-Probe verwendet stattdessen einen PRTG Access Token.</p>',
+            '<p>For a new 3.x probe, choose {ui:common.reveal} next to {ui:probes.accessKey} on any of these pages and confirm with {ui:probes.accessKeyShow}. The disclosure is recorded in the audit. Add the key as a new line under {ui:probes.accessKeyPrtgPath} in the PRTG core. A 4.x probe uses a PRTG access token instead.</p>',
           ),
         },
         {
           title: L('Die Probe in PRTG genehmigen', 'Approve the probe in PRTG'),
           text: L(
-            '<p>Genehmige die Verbindungsanfrage in PRTG mit <i>Approve</i>, nicht mit <i>Approve and auto-discover</i>. Mit API-Zugriff wechselt der {ui:probes.prtg.label} nach der Genehmigung auf {ui:probes.prtg.connected}. Ohne API-Zugriff wählst du {ui:probes.prtg.markDone} im Dialog des Access Keys oder auf der Seite der Probe.</p>',
-            '<p>Approve the request in PRTG with <i>Approve</i>, not <i>Approve and auto-discover</i>. With API access, the {ui:probes.prtg.label} changes to {ui:probes.prtg.connected} after approval. Without API access, choose {ui:probes.prtg.markDone} in the access key dialog or on the probe page.</p>',
+            '<p>Genehmige die Verbindungsanfrage in PRTG mit <i>Approve</i>, nicht mit <i>Approve and auto-discover</i>. Prüfe mit API-Zugriff, ob der {ui:probes.prtg.label} auf {ui:probes.prtg.connected} wechselt. Ohne API-Zugriff bestätigst du die Genehmigung mit {ui:probes.prtg.markDone}. Mit {ui:probes.enroll.step3.toDeploy} gelangst du zum Reiter {ui:probes.tabs.sensors} der Probe.</p>',
+            '<p>Approve the request in PRTG with <i>Approve</i>, not <i>Approve and auto-discover</i>. With API access, check that {ui:probes.prtg.label} changes to {ui:probes.prtg.connected}. Without API access, confirm approval with {ui:probes.prtg.markDone}. Choose {ui:probes.enroll.step3.toDeploy} to open the probe’s {ui:probes.tabs.sensors} tab.</p>',
           ),
         },
       ],
