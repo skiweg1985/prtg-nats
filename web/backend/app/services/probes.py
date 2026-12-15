@@ -52,6 +52,7 @@ from app.domain.models import (
     parse_sensor_list,
     parse_wireless_interfaces,
 )
+from app.domain.probe_config import dials_core
 from app.domain.prtg_status import PrtgAttempt, derive_prtg_status
 from app.domain.reconciliation import (
     ReconciliationPlan,
@@ -832,13 +833,7 @@ class ProbeService:
             if observed is not None
             else CaState.UNKNOWN
         )
-        nats_state = (
-            NatsConnectionState.CONNECTED
-            if inventory.nats_username in connected_users
-            else NatsConnectionState.DISCONNECTED
-            if connected_users
-            else NatsConnectionState.UNKNOWN
-        )
+        nats_state = _nats_state(observed, inventory.nats_username, connected_users)
         return ProbeSummary(
             id=record.id,
             nats_username=inventory.nats_username,
@@ -912,6 +907,26 @@ def _known_packages(
     return {platform: tuple(versions) for platform, versions in known.items()}
 
 
+def _nats_state(
+    observed: ObservedProbeState | None,
+    nats_username: str,
+    connected_users: frozenset[str],
+) -> NatsConnectionState:
+    """Whether NATS holds a connection under the probe's account.
+
+    An empty set means the monitoring endpoint did not answer, not that
+    nobody is connected. A 4.x probe never connects, so for it the question
+    does not arise.
+    """
+    if observed is not None and dials_core(observed.package_version):
+        return NatsConnectionState.NOT_USED
+    if nats_username in connected_users:
+        return NatsConnectionState.CONNECTED
+    if connected_users:
+        return NatsConnectionState.DISCONNECTED
+    return NatsConnectionState.UNKNOWN
+
+
 def _derive_status(
     record: ProbeRecord,
     observed: ObservedProbeState | None,
@@ -939,6 +954,10 @@ def _derive_status(
     if ca_state in {CaState.MISSING, CaState.MISMATCHED}:
         return ProbeStatus.DEGRADED
     if nats_state is NatsConnectionState.DISCONNECTED:
+        return ProbeStatus.DEGRADED
+    # What NATS says about a 3.x probe, the core says about a 4.x one: turned
+    # away (token not in PRTG, not approved) or no session at all.
+    if observed.core_session in {"refused", "down"}:
         return ProbeStatus.DEGRADED
     if deviation_count:
         return ProbeStatus.DEGRADED

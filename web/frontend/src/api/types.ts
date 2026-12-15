@@ -39,7 +39,7 @@ export type JobStepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'sk
 export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
 export type ServiceState = 'active' | 'inactive' | 'unknown'
 export type CaState = 'ok' | 'missing' | 'mismatched' | 'unknown'
-export type NatsConnectionState = 'connected' | 'disconnected' | 'unknown'
+export type NatsConnectionState = 'connected' | 'disconnected' | 'unknown' | 'not_used'
 export type CertificateStatus =
   | 'valid'
   | 'expiring_soon'

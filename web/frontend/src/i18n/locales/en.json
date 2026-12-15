@@ -1500,7 +1500,8 @@
     "nats": {
       "connected": "Connected",
       "disconnected": "Disconnected",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "not_used": "Not used"
     },
     "audit": {
       "success": "Succeeded",

@@ -145,6 +145,11 @@ to NATS, or a sensor is missing, outdated or modified. "Fix deviations" on the
 probe page previews the proposed changes. Review them before you choose "Fix
 deviations now".
 
+A `prtgmpprobe` 4.x probe dials the PRTG core and never signs in to NATS, so
+its NATS state reads **Not used** and does not count. Its session with the core
+takes that place: the badge turns degraded when the core turns the probe away
+or the probe holds no session with it.
+
 To rewrite just the probe configuration, choose **Apply configuration** under
 **More actions**. The preview names the probe and warns that its service will
 restart, even if there are no deviations. Confirm with **Apply configuration**
