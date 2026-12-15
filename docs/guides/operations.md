@@ -530,7 +530,10 @@ way. The pin follows to 4.x, so later upgrades stay on it.
 The job log ends with an access token. Enter it in PRTG under *Setup > System
 Administration > Probes > Multi-Platform Probes > Access Tokens*; until then
 the core turns the probe away and it keeps retrying, which the job reports
-as a warning rather than a failure. The service card on the probe page shows
+as a warning rather than a failure. The probe page keeps the token under
+**Identity** with a copy button, read from the probe on every state check,
+so it is still there after the job and follows a key rotation on the probe.
+It needs probe helper 27 or later. The service card on the probe page shows
 the state under "PRTG sign-in". With API access, **PRTG status** under
 **Identity** shows the connection as the PRTG core reports it. Without API
 access, the platform records registration when the probe signs in.

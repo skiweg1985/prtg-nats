@@ -144,6 +144,10 @@ class ObservedProbeState:
     # last said so (ISO 8601 UTC). None on 3.x and on helpers before 25.
     core_session: CoreSession | None = None
     core_session_at: str | None = None
+    # The access token of a 4.x probe, "<probe id>:<public key>", as PRTG
+    # lists it under Access Tokens. Public by construction, so stored and
+    # shown like the probe id. None on 3.x and on helpers before 27.
+    prtg_identity: str | None = None
 
     @property
     def helper_outdated(self) -> bool:
@@ -191,6 +195,7 @@ class ObservedProbeState:
             "channel_cert_issued": self.channel_cert_issued,
             "core_session": self.core_session,
             "core_session_at": self.core_session_at,
+            "prtg_identity": self.prtg_identity,
             "sensors": [
                 {
                     "name": sensor.name,
@@ -243,6 +248,7 @@ class ObservedProbeState:
             channel_cert_issued=document.get("channel_cert_issued"),
             core_session=parse_core_session(document.get("core_session")),
             core_session_at=document.get("core_session_at"),
+            prtg_identity=document.get("prtg_identity"),
             sensors=tuple(
                 InstalledSensor(
                     name=entry.get("name", ""),
@@ -295,6 +301,7 @@ def parse_probe_info(
             if (at := parse_core_session_at(response.value("core_session_at")))
             else None
         ),
+        prtg_identity=normalise_optional(response.value("prtg_identity")),
     )
 
 

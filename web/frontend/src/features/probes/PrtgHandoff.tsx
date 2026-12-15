@@ -106,10 +106,17 @@ export function EnrollmentResult({
 export function PrtgHandoff({
   probe,
   accessKeyPresent,
+  accessToken,
   enrolled = false,
 }: {
   probe: ProbeSummary
   accessKeyPresent?: boolean
+  /**
+   * What a 4.x probe signs in to PRTG with, as the probe last reported it.
+   * The probe id and the public half of its key, so shown as it is - no
+   * reveal, no audit record, unlike the 3.x key.
+   */
+  accessToken?: string | null
   /** Set where a finished enrollment job is the context. */
   enrolled?: boolean
 }) {
@@ -147,6 +154,18 @@ export function PrtgHandoff({
           {mayReveal && open && (
             <AccessKeyDialog probe={probe} enrolled={enrolled} onClose={() => setOpen(false)} />
           )}
+        </DetailRow>
+      )}
+      {major === 4 && accessToken && (
+        <DetailRow
+          label={t('probes.accessToken')}
+          actions={
+            <RowActions>
+              <CopyButton value={accessToken} />
+            </RowActions>
+          }
+        >
+          <Mono truncate>{accessToken}</Mono>
         </DetailRow>
       )}
     </>

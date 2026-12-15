@@ -175,6 +175,8 @@ export interface ObservedState {
   helper_sha256: string | null
   platform: string | null
   helper_outdated: boolean
+  /** The access token a 4.x probe signs in to PRTG with; null on 3.x. */
+  prtg_identity?: string | null
   error_code: string | null
   error_details: string | null
 }

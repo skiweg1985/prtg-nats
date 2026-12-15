@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
@@ -23,7 +24,7 @@ from app.infrastructure.probe_helper.protocol import (
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
 from app.services.probes import ProbeService
-from tests.conftest import ScriptedTransport, write_probe_inventory
+from tests.conftest import SETUP_CODE, ScriptedTransport, write_probe_inventory
 
 PROBE = "mpp-berlin-01"
 # Made up, in the shape prtgmpprobe 4.x logs: probe id, key, a trailing "~".
@@ -50,7 +51,7 @@ def status(session: str | None, *journal: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def info(session: str | None) -> str:
+def info(session: str | None, identity: str | None = None) -> str:
     lines = [
         "OK probe-info",
         "package=4.3.0-1",
@@ -59,6 +60,8 @@ def info(session: str | None) -> str:
     ]
     if session is not None:
         lines += [f"core_session={session}", "core_session_at=1797280702"]
+    if identity is not None:
+        lines.append(f"prtg_identity={identity}")
     return "\n".join(lines) + "\n"
 
 
@@ -185,3 +188,56 @@ async def test_an_older_helper_does_not_leak_the_access_token(
 def test_masking_leaves_text_without_a_token_alone() -> None:
     text = "QUIC probe auth handshake failed: i/o: connection lost"
     assert mask_access_tokens(text) == text
+
+
+async def test_the_probe_page_shows_the_access_token_to_enter_in_prtg(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir: Path,
+    transport: ScriptedTransport,
+    client: AsyncClient,
+) -> None:
+    """Long after the migration job: the token is what PRTG still lacks.
+
+    It is the probe id and the public half of the key, so it is stored and
+    sent as it is - unlike the 3.x access key, nothing here may mask it.
+    """
+    write_probe_inventory(project_dir, PROBE)
+    transport.responses[HelperCommand.PROBE_INFO.value] = info("refused", TOKEN)
+
+    async with session_factory() as db:
+        probes = service(settings, transport, db)
+        observed = await probes.refresh_observed_state(PROBE)
+        record = await probes.get_record_by_username(PROBE)
+        await db.commit()
+
+    assert observed.prtg_identity == TOKEN
+    assert observed.to_document()["prtg_identity"] == TOKEN
+
+    setup = await client.post(
+        "/api/v1/auth/setup",
+        json={
+            "setup_code": SETUP_CODE,
+            "username": "admin",
+            "password": "correct-horse-battery",
+        },
+    )
+    assert setup.status_code == 201, setup.text
+    detail = await client.get(f"/api/v1/probes/{record.id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["observed"]["prtg_identity"] == TOKEN
+
+
+async def test_a_probe_without_a_token_reports_none(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir: Path,
+    transport: ScriptedTransport,
+) -> None:
+    write_probe_inventory(project_dir, PROBE)
+    transport.responses[HelperCommand.PROBE_INFO.value] = info(None, "none")
+
+    async with session_factory() as db:
+        observed = await service(settings, transport, db).refresh_observed_state(PROBE)
+
+    assert observed.prtg_identity is None
