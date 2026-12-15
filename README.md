@@ -14,16 +14,17 @@ On an Ubuntu x86-64 host with Docker Engine, Docker Compose v2, OpenSSL, and
 Git:
 
 ```bash
-sudo git clone --branch dev git@github.com:skiweg1985/prtg-nats.git /opt/prtg-nats
+sudo git clone --branch main git@github.com:skiweg1985/prtg-nats.git /opt/prtg-nats
 cd /opt/prtg-nats
 sudo ./prtg-nats setup
-sudo ./prtg-nats verify
 ```
 
-`setup` asks for the site FQDN, host address, and PRTG core address. It creates
-the runtime volume, certificates, and NATS accounts, then starts the stack.
-Open `https://<NATS_FQDN>` and create the first administrator on the first
-visit, with the setup code `setup` prints at its end.
+Follow `main` for releases. A checkout following `dev` is a test installation
+and receives changes between releases, too.
+
+`setup` asks for the site settings, initialises the runtime volume and starts
+the stack. Open the URL under **Next steps** and use the setup code to create
+the first administrator. Check the installation with `sudo ./prtg-nats verify`.
 
 Before running this on a real host, read the prerequisites and network
 boundaries in [Install the server](docs/getting-started/install-the-server.md).

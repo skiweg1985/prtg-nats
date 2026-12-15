@@ -13,7 +13,8 @@ if [[ -e .env ]]; then
   echo "A .env exists here; this check writes its own. Run it in a clean checkout." >&2
   exit 1
 fi
-trap 'rm -f .env .env.tmp' EXIT
+rendered="$(mktemp)"
+trap 'rm -f .env .env.tmp "${rendered}"' EXIT
 
 if ! docker compose version >/dev/null 2>&1; then
   # A runner that should have Compose sets PRTG_REQUIRE_COMPOSE=1, so losing
@@ -40,9 +41,10 @@ echo "The Compose configuration is valid."
 # Who may see which part of the runtime volume. Parsed rather than
 # grepped: a pattern that silently stops matching is a check that
 # passes while checking nothing.
-docker compose --project-directory . config --format json > /tmp/compose.json
-python3 - /tmp/compose.json <<'PY'
-import json, sys
+docker compose --project-directory . config --format json > "${rendered}"
+python3 - "${rendered}" <<'PY'
+import json, subprocess, sys, tempfile
+from pathlib import Path
 
 services = json.load(open(sys.argv[1]))["services"]
 failures = []
@@ -100,22 +102,53 @@ for name in services:
 if services.get("overlay", {}).get("volumes"):
     failures.append("the overlay build service should mount nothing")
 
+# Exercise the actual guard without requiring a daemon or mounting a live
+# installation. Compose escapes dollars again when serialising the command.
+guard = "check-runtime-or-run-prtg-nats-setup"
+for name in ("nats", "web-api", "web-proxy"):
+    dependency = services[name].get("depends_on", {}).get(guard, {})
+    if dependency.get("condition") != "service_completed_successfully" \
+            or not dependency.get("required", True):
+        failures.append(f"{name} can start without the runtime check")
+check = services[guard]
+if check["restart"] != "no" or not all(v.get("read_only") for v in check["volumes"]):
+    failures.append("the runtime check must be read-only and run only once")
+with tempfile.TemporaryDirectory() as root:
+    command = [arg.replace("$$", "$") for arg in check["command"]]
+    for file in ("conf/nats-server.conf", "certs/ca.pem", "certs/server.pem",
+                 "certs/server-key.pem"):
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+        if not result.returncode or "sudo ./prtg-nats setup" not in result.stderr:
+            failures.append(f"missing {file} did not point to setup")
+        path = Path(root) / file
+        path.parent.mkdir(exist_ok=True)
+        # An empty file is what an interrupted restore leaves behind.
+        path.write_text("")
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+        if not result.returncode:
+            failures.append(f"an empty {file} passed the runtime check")
+        path.write_text("fixture")
+    if subprocess.run(command, cwd=root).returncode:
+        failures.append("the runtime check rejected a pre-existing installation")
+
 if failures:
     print("\n".join(failures))
     sys.exit(1)
-print("Volume exposure is as intended.")
+print("Volume exposure and runtime checks are as intended.")
 PY
 
 # The port from .env has to reach the port binding.
 sed 's/^NATS_PORT=.*/NATS_PORT=24999/' .env > .env.tmp && mv .env.tmp .env
 docker compose --project-directory . config |
-  grep -q 'published: "24999"' ||
+  grep 'published: "24999"' >/dev/null ||
   { echo "NATS_PORT does not reach the port binding"; exit 1; }
 echo "NATS_PORT reaches the port binding."
 
 # A missing required value has to make Compose itself refuse.
 grep -v '^NATS_HOST_IP' .env > .env.tmp && mv .env.tmp .env
-if docker compose --project-directory . config --quiet 2>/dev/null; then
+if docker compose --project-directory . config --quiet 2>"${rendered}"; then
   echo "A missing NATS_HOST_IP went unnoticed"; exit 1
 fi
-echo "A missing required value is detected."
+grep -Fq 'sudo ./prtg-nats setup' "${rendered}" ||
+  { echo "A missing NATS_HOST_IP must point to setup"; exit 1; }
+echo "A missing required value points to setup."

@@ -1,6 +1,6 @@
 # The whole stack: NATS, the management platform, and the proxy in front of it.
 #
-#   docker compose up -d
+#   sudo ./prtg-nats setup
 #
 # State lives in the prtg-nats-runtime volume, not on a host path. That is what
 # makes an installation portable: the volume is the installation, and moving it
@@ -35,6 +35,49 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # Detached Compose reports only the failing service name, not its stderr.
+  # Check the files older installations already have: the API can still issue
+  # a missing web certificate or probe CA when it starts.
+  check-runtime-or-run-prtg-nats-setup:
+    image: busybox:1.37.0-musl@sha256:222ad6d973c0d198014546a65cd02c5fdedcc172123c5b4c2bf0af636550bd94
+    container_name: prtg-nats-runtime-check
+    depends_on:
+      runtime-init:
+        condition: service_completed_successfully
+    working_dir: /runtime
+    command:
+      - sh
+      - -ec
+      - |
+        for file in conf/nats-server.conf certs/ca.pem certs/server.pem certs/server-key.pem; do
+          if [ ! -s "$$file" ]; then
+            echo "Missing $$file in the runtime." >&2
+            echo "New installation: run sudo ./prtg-nats setup." >&2
+            echo "Existing installation: restore the runtime volume from a backup." >&2
+            exit 1
+          fi
+        done
+    volumes:
+      - type: volume
+        source: runtime
+        target: /runtime/conf
+        read_only: true
+        volume:
+          subpath: conf
+      - type: volume
+        source: runtime
+        target: /runtime/certs
+        read_only: true
+        volume:
+          subpath: certs
+    restart: "no"
+    read_only: true
+    network_mode: none
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
   nats:
     image: nats:2.15.2-alpine@sha256:afae2fdbe2e326c65e1246cb83b9d05d319188734f3bd577ac8072daae78a10f
     container_name: prtg-nats
@@ -42,7 +85,7 @@ services:
       - --config
       - /etc/nats/conf/nats-server.conf
     ports:
-      - "${NATS_HOST_IP:?NATS_HOST_IP is missing - set it in .env}:${NATS_PORT:-23561}:${NATS_PORT:-23561}"
+      - "${NATS_HOST_IP:?NATS_HOST_IP is missing - run sudo ./prtg-nats setup}:${NATS_PORT:-23561}:${NATS_PORT:-23561}"
       - "127.0.0.1:8222:8222"
     volumes:
       # Two subpath mounts rather than the whole volume, so this container
@@ -65,11 +108,8 @@ services:
         source: nats-data
         target: /data
     depends_on:
-      runtime-init:
+      check-runtime-or-run-prtg-nats-setup:
         condition: service_completed_successfully
-    # No condition on the configuration existing: the container retries until
-    # the setup job writes it, which is what lets an operator bring the stack
-    # up before configuring it.
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -128,9 +168,9 @@ services:
       PRTG_NATS_WEB_SESSION_COOKIE_SECURE: "true"
       # The site settings. These used to be read from a bind-mounted .env;
       # compose passes them in now, so nothing outside the volume is needed.
-      NATS_FQDN: ${NATS_FQDN:?NATS_FQDN is missing - set it in .env}
+      NATS_FQDN: ${NATS_FQDN:?NATS_FQDN is missing - run sudo ./prtg-nats setup}
       NATS_PORT: ${NATS_PORT:-23561}
-      NATS_HOST_IP: ${NATS_HOST_IP:?NATS_HOST_IP is missing - set it in .env}
+      NATS_HOST_IP: ${NATS_HOST_IP:?NATS_HOST_IP is missing - run sudo ./prtg-nats setup}
       CA_HTTP_PORT: ${CA_HTTP_PORT:-80}
       CA_ORGANIZATION: ${CA_ORGANIZATION:-PRTG NATS}
       PRTG_CORE_IP: ${PRTG_CORE_IP:-}
@@ -159,7 +199,7 @@ services:
     # leaves from the host address the authorized_keys from= clause expects.
     network_mode: host
     depends_on:
-      runtime-init:
+      check-runtime-or-run-prtg-nats-setup:
         condition: service_completed_successfully
     restart: unless-stopped
     stop_grace_period: 30s
@@ -261,14 +301,14 @@ services:
       - caddy-config:/config
     environment:
       WEB_FQDN: ${WEB_FQDN:-${NATS_FQDN}}
-      WEB_BIND_IP: ${NATS_HOST_IP:?NATS_HOST_IP is missing - set it in .env}
+      WEB_BIND_IP: ${NATS_HOST_IP:?NATS_HOST_IP is missing - run sudo ./prtg-nats setup}
       WEB_HTTPS_PORT: ${WEB_HTTPS_PORT:-443}
       PROBE_CHANNEL_PORT: ${PROBE_CHANNEL_PORT:-8443}
       CA_HTTP_PORT: ${CA_HTTP_PORT:-80}
     depends_on:
       web-frontend:
         condition: service_completed_successfully
-      runtime-init:
+      check-runtime-or-run-prtg-nats-setup:
         condition: service_completed_successfully
     restart: unless-stopped
     logging:

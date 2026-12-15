@@ -1,7 +1,7 @@
 ---
 title: Configuration reference
 role: operator
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Configuration reference
@@ -11,13 +11,17 @@ they are read by different things:
 
 | File | Read by | Written by |
 | --- | --- | --- |
-| `.env` | Compose, the shell tooling, the web platform | `./prtg-nats config --edit` |
+| `.env` | Compose, the shell tooling, the web platform | `./prtg-nats setup` or `./prtg-nats config --edit` |
 | `runtime/conf/nats-server.conf` | the NATS container | generated, never edited by hand |
 
-The normal way to change `.env` is the dialog, which validates every entry and
-copies the previous file to `.env.bak-<timestamp>` beside it - `.env` is host
-state that Compose reads from the checkout, and the dialog runs before there is
-necessarily a runtime volume to write into:
+Run `sudo ./prtg-nats setup` on a new host, even if you prepared `.env` by
+hand. Compose checks for `conf/nats-server.conf`, `certs/ca.pem`,
+`certs/server.pem` and `certs/server-key.pem` in the runtime volume. If any
+file is missing or empty, it stops before starting NATS, the management API
+or the proxy. `setup` starts the API separately to create these files.
+
+To change existing settings, use the same dialog. It validates each entry
+and copies the previous file to `.env.bak-<timestamp>` beside it:
 
 ```bash
 sudo ./prtg-nats config --edit
@@ -50,7 +54,7 @@ apply at once to the server configuration, the Docker port binding, the check
 commands, every generated probe configuration and the bootstrap script an
 invitation hands out - changing them is one operation, and it belongs in a
 maintenance window. The details are under
-[Site settings](../getting-started/install-the-server.md#3-site-settings).
+[Changing a setting safely](#changing-a-setting-safely).
 
 An invitation is refused while `NATS_FQDN` is unset. The bootstrap passes the
 endpoint to `install-mpp.sh`, which has no default for it and would otherwise

@@ -1,7 +1,7 @@
 ---
 title: Install the server
 role: operator
-updated: 2026-11-08
+updated: 2026-12-15
 ---
 
 # Install the server
@@ -18,8 +18,10 @@ up with the same stack.
 - at least 10 GB of free local storage
 - DNS resolution of `nats.example.com` to the host address
 - TCP `23561` from the PRTG core and from every probe to the NATS host
-- TCP `80` from the probe and administration networks, for the public CA
-- TCP `443` from the administration network, for the web interface
+- TCP `80` from the PRTG core, probes and administrators for the public CA
+- TCP `443` from administrators and probes during enrolment
+- TCP `8443` (`PROBE_CHANNEL_PORT`) from every probe to the NATS host for the
+  return channel (sensor logs, heartbeats and certificate renewal)
 - TCP `22` from the NATS host to centrally managed probes
 
 The monitoring port `8222` must not be reachable from the network. With
@@ -30,11 +32,14 @@ well, or through a persistent `DOCKER-USER` policy.
 ## 2. Get the repository
 
 ```bash
-sudo git clone --branch dev git@github.com:skiweg1985/prtg-nats.git /opt/prtg-nats
+sudo git clone --branch main git@github.com:skiweg1985/prtg-nats.git /opt/prtg-nats
 cd /opt/prtg-nats
 ```
 
-The production checkout follows `dev`, the repository's default branch.
+Follow `main` in production to receive the latest release on each update.
+Following `dev` makes this a test installation: it also receives changes
+between releases. See [Releases](../releases.md#rolling-out).
+
 Configure an authorized GitHub SSH key on the host before cloning; the updater
 can use a separate read-only deploy key later.
 
@@ -51,35 +56,10 @@ Have these ready before you continue:
 | Port for the CA download | default `80` |
 | Organisation in the CA certificate | appears in the subject of the generated CA |
 
-Setup asks for them - writing `.env` by hand is not necessary:
-
-```bash
-sudo ./prtg-nats config --edit
-```
-
-`./prtg-nats config` without an argument shows the effective values and whether
-each comes from `.env` or is a default. The dialog suggests the FQDN and the
-address from the system, checks every entry, and then writes `.env` with mode
-`600`. It only suggests a name that is actually qualified - a host whose
-`hostname -f` answers the short name is asked instead of being handed a
-suggestion that would end up in the certificate - and it asks back before
-accepting a name without a domain. A second run offers the existing values as
-defaults and copies the previous file to `.env.bak-<timestamp>` beside it
-first. For automation, `.env` can still be written by hand following
-`.env.example`.
-
-`NATS_FQDN` and `NATS_PORT` are the single source for the NATS endpoint. They
-apply at once to the server configuration, the Docker port binding, the check
-commands and every generated probe configuration. Changing them is therefore
-one operation, but it belongs in a maintenance window:
-
-```bash
-sudo ./prtg-nats config --edit
-sudo ./prtg-nats update
-sudo ./prtg-nats probe configure PROBE-USER   # per registered probe
-```
-
-The PRTG core has to be changed in the same operation.
+`setup` asks for these values, validates them and writes `.env` with mode
+`600`. For automation, prepare `.env` from `.env.example` before running
+`setup`. To change an existing endpoint, follow
+[Changing a setting safely](../reference/configuration.md#changing-a-setting-safely).
 
 The generated probe configuration uses `NATS_FQDN` by default because a name
 survives a move to another host. The server certificate also carries
@@ -105,14 +85,8 @@ unaffected.
 sudo ./prtg-nats setup
 ```
 
-If site settings are missing, `setup` asks for them first. It then starts the
-stack and initialises it - in that order, and both are part of the same
-command.
-
-The order matters. The installation lives in the `prtg-nats-runtime` volume
-that the containers own, and the initialisation runs inside the
-`prtg-nats-web-api` container, so a stack has to exist for it to run in.
-Nothing has to be installed on the host for this.
+After collecting any missing settings, `setup` starts the management API
+alone. It uses that container to initialise the `prtg-nats-runtime` volume.
 
 Initialisation creates:
 
@@ -122,17 +96,13 @@ Initialisation creates:
 3. a dedicated Ed25519 key for probe management;
 4. the server configuration under `conf/` in the volume.
 
-Until it has run, NATS and the reverse proxy restart in a loop: neither has a
-configuration or a certificate yet. That is deliberate - it lets the stack come
-up before it is configured - and `setup` restarts both once the files exist,
-rather than leaving them to sit out their backoff.
+`setup` then starts the whole stack and waits for NATS to become healthy.
+After the optional shell integration prompt, **Next steps** shows the web
+address, the first administrator's setup code, the CA fingerprint and the
+firewall ports. Compare the fingerprint before trusting the downloaded CA.
 
-This is also why the initialisation cannot be deferred to the browser: the
-proxy that serves [the web interface](../web/install.md) needs the certificate
-the initialisation issues, so until it has run there is no interface to defer
-to. Both paths run the same code, but this one has to come first.
-
-`setup` is repeatable: a complete runtime state is not overwritten.
+Running `setup` again keeps an existing installation. If the runtime is
+incomplete, restore the missing files before retrying.
 
 ## 5. Generated files
 
@@ -225,8 +195,7 @@ fail remotely.
    its end - see [the web platform](../web/install.md). Lost it, or more than
    24 hours passed: `sudo ./prtg-nats setup-code` prints a new one.
 2. [Connect the PRTG core](connect-prtg-core.md), once.
-3. [Add a probe](add-your-first-probe.md), preferably by cloning the repository
-   and running `sudo ./install-mpp.sh` directly on the new probe.
+3. [Add a probe](add-your-first-probe.md) with a single-use invitation.
 4. [Set up backups and regular operation](../guides/operations.md).
 
 Switching the PRTG core over requires a core restart and belongs in a

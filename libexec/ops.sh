@@ -62,7 +62,8 @@ run_ops() {
   interpreter="$(ops_python)" ||
     {
       printf 'The management API is not running and this machine has no backend.\n' >&2
-      printf 'Start the stack, which is where these commands run:\n' >&2
+      printf 'These commands run in the API container. On a new installation\n' >&2
+      printf 'run sudo ./prtg-nats setup; on an existing one start it with:\n' >&2
       printf '  sudo ./prtg-nats start\n' >&2
       printf 'For a checkout without the stack, install the backend once:\n' >&2
       printf '  python3 -m venv web/backend/.venv\n' >&2
