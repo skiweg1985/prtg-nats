@@ -142,13 +142,46 @@ async def test_unlink_survives_sync_until_an_operator_links_again(
     status = (await client.get(url)).json()["prtg"]
     assert status["object_id"] is None
     assert status["state"] == "not_found"
-    assert await db.scalar(select(ProbeRecord.prtg_declined_object_id)) == "104"
+    declined = select(ProbeRecord.prtg_declined_object_ids)
+    assert await db.scalar(declined) == ["104"]
+
+    # Trying a different object must not silently restore the first one.
+    await link(client, probe_id, "103")
+    assert (await client.delete(f"{url}/prtg-link")).status_code == 204
+    await sync.run_once()
+    assert (await client.get(url)).json()["prtg"]["object_id"] is None
+    assert await db.scalar(declined) == ["104", "103"]
 
     await link(client, probe_id, "104")
-    assert await db.scalar(select(ProbeRecord.prtg_declined_object_id)) is None
+    assert await db.scalar(declined) == ["103"]
     assert (await client.get(url)).json()["prtg"]["object_id"] == "104"
 
 
+async def test_pausing_api_preserves_manual_links_and_declines_on_the_same_core(
+    client: AsyncClient, settings: Settings, sync: PrtgStatusSync
+) -> None:
+    write_probe_inventory(settings.project_dir, "west", probe_name="West")
+    write_probe_inventory(settings.project_dir, "east", probe_name="East")
+    await sign_in(client)
+    await configure(client)
+    await sync.run_once()
+    ids = await probe_ids(client)
+    await link(client, ids["west"], "101")  # The enrollment name no longer matches.
+    removed = await client.delete(f"/api/v1/probes/{ids['east']}/prtg-link")
+    assert removed.status_code == 204
+
+    await configure(client, core_url=None)
+    await sync.run_once()
+    rows = (await client.get("/api/v1/probes")).json()
+    assert all(row["prtg"]["source"] == "manual" for row in rows)
+    await configure(client)
+    await sync.run_once()
+    runtime = RuntimeFileStore(settings)
+    assert runtime.read_probe("west").prtg_object_id == "101"
+    assert runtime.read_probe("east").prtg_object_id is None
+
+
+@pytest.mark.parametrize("pause", [False, True])
 @pytest.mark.parametrize(
     "new_core", ["https://other.example.test:1616", "https://prtg.example.test:8443"]
 )
@@ -159,6 +192,7 @@ async def test_only_switching_cores_forgets_links_and_declines(
     core: FakePrtg,
     db: AsyncSession,
     new_core: str,
+    pause: bool,
 ) -> None:
     for name in ("West", "East", "South"):
         write_probe_inventory(settings.project_dir, name.lower(), probe_name=name)
@@ -173,14 +207,18 @@ async def test_only_switching_cores_forgets_links_and_declines(
     await configure(client, token="replacement", ca_bundle=self_signed_pem())
     assert runtime.read_probe("west").prtg_object_id == "104"
     assert runtime.read_probe("south").prtg_object_id == "103"
-    decline = select(ProbeRecord.prtg_declined_object_id).where(
+    decline = select(ProbeRecord.prtg_declined_object_ids).where(
         ProbeRecord.nats_username == "east"
     )
-    assert await db.scalar(decline) == "102"
+    assert await db.scalar(decline) == ["102"]
 
+    if pause:
+        await configure(client, core_url="")
+        await client.put("/api/v1/prtg/settings", json={"clear_token": True})
+        assert runtime.read_probe("west").prtg_object_id == "104"
     await configure(client, core_url=new_core, clear_ca_bundle=True)
     assert all(entry.prtg_object_id is None for entry in runtime.read_all_probes())
-    assert await db.scalar(decline) is None
+    assert await db.scalar(decline) == []
     rows = (await client.get("/api/v1/probes")).json()
     assert all(row["prtg"]["state"] == "unknown" for row in rows)
     events = await db.scalars(

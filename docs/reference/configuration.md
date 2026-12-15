@@ -172,13 +172,15 @@ object id, the number after `id=` in the PRTG address.
 The link lives in the probe inventory as `PRTG_OBJECT_ID`. It survives a
 rename in PRTG. If the object disappears, the platform keeps the link until
 you change or remove it. When you remove a link, the platform skips that
-object for this probe on subsequent checks. Linking the probe manually clears
-that choice.
+object for this probe on subsequent checks until you select it again.
+Choosing a different object preserves earlier decisions.
 
 Object ids are specific to a core. Changing the host or port of the configured
 core removes all links, records each removal in the audit and clears all
 declined ids. The next sync matches probes by name on the new core. Changing
 only the API token, CA bundle or web URL preserves links and declined ids.
+Clearing the API address pauses the checks. Restoring the same host and port
+keeps the links and declined ids, even after a restart.
 
 If the core stops answering or rejects the token, the last observation stays
 visible with its original timestamp. After three sync intervals it counts as
@@ -188,7 +190,7 @@ stale. A failed read never switches the display to manual registration.
 
 | File | What it is |
 | --- | --- |
-| `settings` | the API address (`CORE_URL`) and optional web address (`WEB_URL`) |
+| `settings` | the API address (`CORE_URL`), optional web address (`WEB_URL`) and previous core (`LINKS_CORE`) while the API address is empty |
 | `api-token` | the API token, mode 0600 |
 | `ca-bundle.pem` | the CA bundle, when one was given |
 

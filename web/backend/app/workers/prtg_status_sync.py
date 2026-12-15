@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 
 import httpx
+from sqlalchemy import text
 
 from app.core.config import Settings
 from app.core.errors import NotFoundError, PrtgRejectedError, PrtgUnreachableError
@@ -100,6 +101,11 @@ class PrtgStatusSync:
         claimed: dict[str, str] = {}
         try:
             async with session_scope() as db:
+                # Reserve the SQLite writer only after the network read. A core
+                # switch must reset the cache after this commit, or be visible
+                # when we recheck the settings below.
+                if db.get_bind().dialect.name == "sqlite":
+                    await db.execute(text("BEGIN IMMEDIATE"))
                 records = await inventory_records(db, usernames) if usernames else {}
                 # Check both the core and the links after the last await. A
                 # manual change during the read must win over the old result.
@@ -152,7 +158,10 @@ class PrtgStatusSync:
                     record.prtg_status = "ambiguous"
                     record.prtg_status_checked_at = checked_at
                     continue
-                if matches and matches[0].object_id != record.prtg_declined_object_id:
+                if (
+                    matches
+                    and matches[0].object_id not in record.prtg_declined_object_ids
+                ):
                     found = matches[0]
                     if not self._claim(record, found, audit):
                         continue

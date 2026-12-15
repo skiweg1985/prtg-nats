@@ -22,7 +22,12 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     with op.batch_alter_table("probe_record") as batch_op:
         batch_op.add_column(
-            sa.Column("prtg_declined_object_id", sa.String(16), nullable=True)
+            sa.Column(
+                "prtg_declined_object_ids",
+                sa.JSON(),
+                nullable=False,
+                server_default="[]",
+            )
         )
         batch_op.add_column(sa.Column("prtg_status", sa.String(32), nullable=True))
         batch_op.add_column(
@@ -36,4 +41,4 @@ def downgrade() -> None:
     with op.batch_alter_table("probe_record") as batch_op:
         batch_op.drop_column("prtg_status_checked_at")
         batch_op.drop_column("prtg_status")
-        batch_op.drop_column("prtg_declined_object_id")
+        batch_op.drop_column("prtg_declined_object_ids")

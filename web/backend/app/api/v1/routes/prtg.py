@@ -118,6 +118,7 @@ async def write_prtg_settings(
     _: Annotated[PrincipalDep, Depends(require_permission(Permission.SYSTEM_SETTINGS))],
 ) -> PrtgSettingsOut:
     before = _settings_out(store)
+    link_core = before.core_url or store.link_core_url()
     store.write(
         core_url=payload.core_url
         if "core_url" in payload.model_fields_set
@@ -137,8 +138,10 @@ async def write_prtg_settings(
         )
         # Object ids belong to one core. Keep inventory links on initial
         # setup, but never carry them over to another host or port.
-        if before.core_url and _core_address(before.core_url) != _core_address(
-            after.core_url
+        if (
+            link_core
+            and after.core_url
+            and _core_address(link_core) != _core_address(after.core_url)
         ):
             links = {
                 entry.nats_username: entry.prtg_object_id
@@ -153,7 +156,7 @@ async def write_prtg_settings(
                     _audit_link(
                         audit, "probe.prtg_unlink", records[username], object_id, None
                     )
-            reset = reset.values(prtg_declined_object_id=None)
+            reset = reset.values(prtg_declined_object_ids=[])
         else:
             reset = reset.where(ProbeRecord.prtg_status.is_not(None))
         await db.execute(reset)
@@ -317,7 +320,9 @@ async def link_prtg_object(
     """Link the probe to its PRTG object, after PRTG confirmed the id."""
     record, inventory = await _probe(probe_id, probes, runtime)
     linked = await names.link(inventory, payload.object_id)
-    record.prtg_declined_object_id = None
+    record.prtg_declined_object_ids = [
+        oid for oid in record.prtg_declined_object_ids if oid != linked.object_id
+    ]
     record.prtg_status = normalise_prtg_status(linked.status_in_prtg)
     record.prtg_status_checked_at = datetime.now(UTC)
     _audit_link(
@@ -339,7 +344,11 @@ async def unlink_prtg_object(
     if not inventory.prtg_object_id:
         return  # A repeated DELETE must not forget a previous unlink.
     names.unlink(inventory)
-    record.prtg_declined_object_id = inventory.prtg_object_id
+    if inventory.prtg_object_id not in record.prtg_declined_object_ids:
+        record.prtg_declined_object_ids = [
+            *record.prtg_declined_object_ids,
+            inventory.prtg_object_id,
+        ]
     record.prtg_status = None
     record.prtg_status_checked_at = None
     _audit_link(audit, "probe.prtg_unlink", record, inventory.prtg_object_id, None)

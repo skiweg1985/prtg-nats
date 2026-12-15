@@ -165,6 +165,11 @@ class PrtgCoreStore:
     def ca_bundle_path(self) -> Path:
         return self.directory / "ca-bundle.pem"
 
+    def link_core_url(self) -> str | None:
+        """Keep the identity of the linked core while API access is disabled."""
+        values = read_env_file(self.settings_path)
+        return values.get("CORE_URL") or values.get("LINKS_CORE") or None
+
     def read(self) -> PrtgCoreSettings:
         values = read_env_file(self.settings_path)
         core_url = values.get("CORE_URL") or None
@@ -205,6 +210,7 @@ class PrtgCoreStore:
             # default that would pin the previous core's host.
             web_url = read_env_file(self.settings_path).get("WEB_URL")
         web = _base_url(web_url, "web_url") if web_url else ""
+        previous = self.link_core_url() if not url else None
         bundle = (
             validate_ca_bundle(ca_bundle) if ca_bundle and not clear_ca_bundle else None
         )
@@ -213,7 +219,8 @@ class PrtgCoreStore:
         _write_private(
             self.settings_path,
             "# Written by prtg-nats. Change it through the interface.\n"
-            f"CORE_URL={url}\nWEB_URL={web}\n",
+            f"CORE_URL={url}\nWEB_URL={web}\n"
+            + (f"LINKS_CORE={previous}\n" if previous else ""),
         )
         if clear_token:
             self.token_path.unlink(missing_ok=True)

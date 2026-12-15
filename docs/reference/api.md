@@ -383,7 +383,8 @@ Changing `core_url` clears cached observations. Changing the host or port of
 an existing core also clears all links and previously declined object ids.
 Each removed link generates a `probe.prtg_unlink` audit event. The next sync
 matches probes by name on the new core. Changing only the token, CA bundle
-or `web_url` preserves links and declined ids.
+or `web_url` preserves links and declined ids. Clearing `core_url` also keeps
+them until you configure a different host or port.
 
 The sync links a probe automatically when its enrollment name identifies one
 unlinked probe here and one available object in PRTG. It records
@@ -392,8 +393,8 @@ unlinked probe here and one available object in PRTG. It records
 gives `not_found` and stays linked.
 
 `DELETE` resets the status to `unknown` until the next sync and prevents
-automatic linking to that object for this probe. A manual `PUT` clears the
-declined id and updates the cached status immediately.
+automatic linking to that object for this probe. A manual `PUT` clears only
+the selected id from the declined list and updates the status immediately.
 
 A name answer carries `state`, `object_id`, `enrollment_name`, `name_in_prtg`,
 `status_in_prtg` (PRTG's own word for the probe's connection, such as

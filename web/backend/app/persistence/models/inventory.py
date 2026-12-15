@@ -54,8 +54,8 @@ class ProbeRecord(Base, IdMixin, TimestampMixin):
     prtg_registered_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # The link lives in the inventory. Remember a manual unlink so a name
     # match cannot silently restore the object the operator just rejected.
-    prtg_declined_object_id: Mapped[str | None] = mapped_column(
-        String(16), nullable=True
+    prtg_declined_object_ids: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]"
     )
     prtg_status: Mapped[PrtgObservation | None] = mapped_column(
         String(32), nullable=True
