@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Update, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -130,6 +130,20 @@ class EnrolmentTarget:
     payload: dict[str, Any]
     expected_host: str | None
     ttl_minutes: int
+
+
+def _update_unspent(record: EnrollmentToken) -> Update:
+    # Revocation and redemption compete for the same row. Only the winner
+    # may start a job or remove the peer reserved for that job.
+    return (
+        update(EnrollmentToken)
+        .where(
+            EnrollmentToken.id == record.id,
+            EnrollmentToken.redeemed_at.is_(None),
+            EnrollmentToken.revoked_at.is_(None),
+        )
+        .execution_options(synchronize_session="fetch")
+    )
 
 
 class EnrollmentService:
@@ -281,10 +295,17 @@ class EnrollmentService:
             raise EnrollmentTokenInvalidError()
         return record
 
-    async def revoke(self, token_id: str) -> EnrollmentToken:
-        record = await self.get(token_id)
-        if record.revoked_at is None and record.redeemed_at is None:
-            record.revoked_at = datetime.now(UTC)
+    async def revoke(
+        self, token_id: str, *, kind: str | None = None
+    ) -> EnrollmentToken | None:
+        record = await self.get(token_id, kind=kind)
+        revoked = await self._db.scalar(
+            _update_unspent(record)
+            .values(revoked_at=datetime.now(UTC))
+            .returning(EnrollmentToken.id)
+        )
+        if revoked is None:
+            return None
         # Revoking has to take the overlay key with it, or the invitation is
         # withdrawn while the tunnel it handed out still works.
         self.drop_overlay_reservation(record)
@@ -328,10 +349,18 @@ class EnrollmentService:
         source_ip: str | None,
         reported: dict[str, Any],
     ) -> None:
-        """Mark the invitation used. Single use is the whole point."""
-        record.redeemed_at = datetime.now(UTC)
-        record.source_ip = source_ip
-        record.reported = reported
+        """Claim the invitation in the transaction that creates its job."""
+        now = datetime.now(UTC)
+        expires_at = await self._db.scalar(
+            _update_unspent(record)
+            .where(EnrollmentToken.expires_at > now)
+            .values(redeemed_at=now, source_ip=source_ip, reported=reported)
+            .returning(EnrollmentToken.expires_at)
+        )
+        # The invitation can expire while the UPDATE waits for another writer.
+        # Raising here rolls the claim back with the rest of the request.
+        if expires_at is None or expires_at <= datetime.now(UTC):
+            raise EnrollmentTokenInvalidError()
 
     # --- What the host fetches ----------------------------------------------
 
