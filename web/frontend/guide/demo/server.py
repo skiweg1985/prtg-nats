@@ -150,6 +150,7 @@ async def main() -> None:
     from app.main import app
 
     app.state.prtg_transport = fakes.prtg_transport()
+    app.state.mpp4_adapter_checker = fakes.mpp4_adapter_check
 
     config = uvicorn.Config(
         from_workstation(app),

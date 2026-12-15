@@ -29,22 +29,29 @@ import { needsPrtgAttention, prtgPresentation } from './prtgStatus'
  * The job names the probe by its NATS account, so the fleet listing has to
  * place it. That listing can still be loading, fail, or be closed to the
  * user; each says so here, because "not in the list yet" would be wrong in
- * all three. Only the detail supplies the key's presence flag.
+ * all three. Only the detail supplies the key's presence flag, and for 4.x
+ * the access token the probe reported.
  */
 export function EnrollmentResult({
   account,
   jobId,
+  major = 3,
 }: {
   account: string | null
   jobId?: string
+  /** The generation the invitation asked for, and the job installed. */
+  major?: number
 }) {
   const { t } = useTranslation()
   const { can } = useAuth()
   const mayRead = can('probe.read')
   const probes = useProbes({ enabled: mayRead })
   const probe = account ? probes.data?.find((row) => row.nats_username === account) : undefined
+  const handoff = probe ? handoffMajor(probe.package_version, true, major) : null
+  // The 3.x key is a secret and needs its own permission; the 4.x token is
+  // the probe id and a public key, which anybody who may see the probe sees.
   const detail = useProbe(
-    probe && handoffMajor(probe.package_version, true) === 3 && can('credential.read')
+    probe && ((handoff === 3 && can('credential.read')) || handoff === 4)
       ? probe.id
       : undefined,
   )
@@ -60,7 +67,9 @@ export function EnrollmentResult({
           key={probe.id}
           probe={probe}
           accessKeyPresent={detail.data?.inventory.access_key_present}
+          accessToken={detail.data?.observed?.prtg_identity}
           enrolled
+          enrolledMajor={major}
         />
       </dl>
     )
@@ -108,6 +117,7 @@ export function PrtgHandoff({
   accessKeyPresent,
   accessToken,
   enrolled = false,
+  enrolledMajor,
 }: {
   probe: ProbeSummary
   accessKeyPresent?: boolean
@@ -119,11 +129,13 @@ export function PrtgHandoff({
   accessToken?: string | null
   /** Set where a finished enrollment job is the context. */
   enrolled?: boolean
+  /** The generation that job installed, for a probe not observed since. */
+  enrolledMajor?: number
 }) {
   const { t } = useTranslation()
   const { can } = useAuth()
   const [open, setOpen] = useState(false)
-  const major = handoffMajor(probe.package_version, enrolled)
+  const major = handoffMajor(probe.package_version, enrolled, enrolledMajor)
   // A migrated probe can still have a 3.x key in the inventory, so a 4.x
   // version hides it. A probe not observed yet has no version to go by; a key
   // in its inventory is then the better guess than hiding it.
@@ -132,7 +144,7 @@ export function PrtgHandoff({
 
   return (
     <>
-      <PrtgStatusRow probe={probe} enrolled={enrolled} />
+      <PrtgStatusRow probe={probe} enrolled={enrolled} enrolledMajor={enrolledMajor} />
       {usesKey && accessKeyPresent !== undefined && (
         <DetailRow
           label={t('probes.accessKey')}

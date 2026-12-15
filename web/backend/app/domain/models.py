@@ -7,6 +7,7 @@ and without a probe.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -276,6 +277,7 @@ def parse_probe_info(
     nats_username: str, response: HelperResponse, observed_at: datetime
 ) -> ObservedProbeState:
     """Turn a ``probe-info`` answer into domain state."""
+    prtg_identity = normalise_optional(response.value("prtg_identity"))
     return ObservedProbeState(
         nats_username=nats_username,
         observed_at=observed_at,
@@ -286,7 +288,8 @@ def parse_probe_info(
         hostname=normalise_optional(response.value("hostname")),
         ca_sha256=normalise_optional(response.value("ca_sha256")),
         config_path=normalise_optional(response.value("config")),
-        probe_id=normalise_optional(response.value("id")),
+        probe_id=normalise_optional(response.value("id"))
+        or probe_id_of_identity(prtg_identity),
         probe_name=normalise_optional(response.value("name")),
         has_access_key=normalise_optional(response.value("access_key")) is not None,
         helper_version=_helper_version(response.value("helper_version")),
@@ -301,8 +304,24 @@ def parse_probe_info(
             if (at := parse_core_session_at(response.value("core_session_at")))
             else None
         ),
-        prtg_identity=normalise_optional(response.value("prtg_identity")),
+        prtg_identity=prtg_identity,
     )
+
+
+_PROBE_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def probe_id_of_identity(identity: str | None) -> str | None:
+    """The probe id at the front of a 4.x access token, "<id>:<key>".
+
+    A probe migrated from 3.x still reports its id from config.yaml. One
+    enrolled on 4.x never had that file, and its token is the only place the
+    id is written down - without it the probe would read as not configured.
+    """
+    if not identity:
+        return None
+    probe_id, separator, _ = identity.partition(":")
+    return probe_id if separator and _PROBE_ID.fullmatch(probe_id) else None
 
 
 def _order(char: str) -> int:

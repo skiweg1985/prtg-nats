@@ -9,6 +9,13 @@ The order matters and is the same order the shell tooling used. Nothing is
 written to the inventory until the management channel has actually answered -
 an inventory entry for a probe that cannot be reached is worse than no entry,
 because everything downstream believes it.
+
+An invitation for prtgmpprobe 4.x takes the same steps with three
+differences: no NATS account, because 4.x never connects to NATS; a host that
+already runs a 3.x probe is turned away before the inventory, because a new
+4.x identity would orphan the probe PRTG knows; and the configuration step
+provisions 4.x through the helper - checked against the PRTG core first,
+exactly as the move from 3.x is - instead of writing config.yaml.
 """
 
 from __future__ import annotations
@@ -16,10 +23,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from app.core.errors import HostAlreadyEnrolledError, RuntimeStateError
+from app.core.errors import (
+    HostAlreadyEnrolledError,
+    ProbePackageMissingError,
+    ProbeRunsMpp3Error,
+    RuntimeStateError,
+)
 from app.domain import probe_config
-from app.domain.enums import LogLevel
-from app.domain.models import parse_probe_info
+from app.domain.enums import LogLevel, ServiceState
+from app.domain.models import ObservedProbeState, parse_probe_info, probe_id_of_identity
 from app.infrastructure import known_hosts
 from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.overlay import (
@@ -27,11 +39,14 @@ from app.infrastructure.overlay import (
     validate_mode,
     validate_public_key,
 )
-from app.infrastructure.probe_helper import ProbeConnection
+from app.infrastructure.probe_helper import HelperResponse, ProbeConnection
 from app.infrastructure.probe_helper.protocol import normalise_optional
+from app.services.mpp4 import require_core_target
+from app.services.probes import ProbeService
 from app.services.provisioning import ProvisioningService
 from app.workers.context import JobContext
 from app.workers.handlers import probe_lifecycle, return_channel
+from app.workers.handlers.deploy_sensor import ensure_current_helper
 
 ENROLL_STEPS: tuple[str, ...] = (
     "pin_host_key",
@@ -117,7 +132,7 @@ async def _record_nats_host_override(context: JobContext, username: str) -> None
     and the server certificate carries that address as a SAN, so the name is
     the only thing given up.
     """
-    if not context.payload.get("overlay_bootstrap"):
+    if not context.payload.get("overlay_bootstrap") or _enrols_mpp4(context):
         return
     host_ip = context.runtime.site_settings().nats_host_ip
     if not host_ip:
@@ -164,6 +179,7 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
     host: str = payload["host"]
     port: int = int(payload.get("ssh_port") or 22)
     reported_keys: list[str] = list(payload.get("host_keys") or [])
+    mpp4 = _enrols_mpp4(context)
 
     # Checked again here, not only when the invitation was created. The
     # address may have come from the callback rather than the operator, and
@@ -207,7 +223,14 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
     await context.step("ensure_account")
     nats = NatsRuntime(context.settings)
     provisioning = ProvisioningService(context.settings, context.docker)
-    if nats.account_exists(username):
+    if mpp4:
+        # 4.x dials the PRTG core and never NATS. An account nobody uses is
+        # a credential to rotate and to leak for nothing; a probe re-enrolled
+        # from 3.x keeps the one it has until it is retired.
+        await context.log(
+            "jobs.probe.account_not_needed", params={"username": username}
+        )
+    elif nats.account_exists(username):
         await context.log("jobs.probe.account_exists", params={"username": username})
     else:
         await provisioning.create_account(username)
@@ -234,9 +257,14 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
     # inventory yet, so an operator who has to start over is not cleaning up
     # after this run first. The bootstrap's own words carry the reason the
     # package never made it, which is otherwise lost by the time it matters.
-    probe_config.require_nats_package(
-        username, observed.package_version, details=payload.get("package_error") or None
-    )
+    if mpp4:
+        _require_mpp4_host(context, username, observed)
+    else:
+        probe_config.require_nats_package(
+            username,
+            observed.package_version,
+            details=payload.get("package_error") or None,
+        )
 
     # --- 4. The inventory ---------------------------------------------------
     if (
@@ -297,9 +325,15 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
 
     # --- 7. The configuration ----------------------------------------------
     await context.step("configure")
-    await probe_lifecycle.run_config_transaction(
-        context, username, probe_name=probe_name
-    )
+    provisioned: dict[str, Any] = {}
+    if mpp4:
+        provisioned = await _provision_mpp4(
+            context, username, connection, response, probe_name=probe_name
+        )
+    else:
+        await probe_lifecycle.run_config_transaction(
+            context, username, probe_name=probe_name
+        )
     await context.log(
         "jobs.probe.enrolled", params={"username": username, "host": host}
     )
@@ -310,6 +344,144 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
         "host": host,
         "probe_name": probe_name,
         "access_key_available": True,
+        "mpp_major": 4 if mpp4 else 3,
+        **provisioned,
+    }
+
+
+def _enrols_mpp4(context: JobContext) -> bool:
+    return int(context.payload.get("mpp_major") or 3) >= 4
+
+
+def _require_mpp4_host(
+    context: JobContext, username: str, observed: ObservedProbeState
+) -> None:
+    """Turn a host away before the inventory when 4.x cannot go on it.
+
+    The helper refuses the same cases, but only in the configuration step,
+    after the inventory, the CA and the return channel - an operator would
+    then clean up an entry for a probe that was never going to work.
+    """
+    error = context.payload.get("package_error")
+    if error:
+        # The bootstrap could not register the Paessler repository, so there
+        # is nothing to install 4.x from. Its own words say why.
+        raise ProbePackageMissingError(params={"probe": username}, details=error)
+    if not probe_config.dials_core(observed.package_version) and (
+        observed.package_version and observed.probe_id
+    ):
+        raise ProbeRunsMpp3Error(
+            params={"probe": username, "version": observed.package_version},
+            details=(
+                f"prtgmpprobe {observed.package_version} already runs here as "
+                "a 3.x probe; enrol it with 3.x and move it to 4.x, which keeps "
+                "its probe id"
+            ),
+        )
+    # Checked here too, not only when the invitation was made: the core may
+    # have been removed from the settings since.
+    require_core_target(context.settings)
+
+
+async def _provision_mpp4(
+    context: JobContext,
+    username: str,
+    connection: ProbeConnection,
+    info: HelperResponse,
+    *,
+    probe_name: str,
+) -> dict[str, Any]:
+    """Install and provision 4.x and hand back the access token for PRTG.
+
+    The same request shape as the move from 3.x (mpp-migrate), with the probe
+    name of the invitation and no probe id to keep. A probe whose package or
+    service does not come up is not a failure here either: until its token
+    is in PRTG it is refused and restarted, which the log says.
+    """
+    target = require_core_target(context.settings)
+    await ensure_current_helper(context, connection, username, info)
+    await context.log(
+        "jobs.probe.mpp_provision_target",
+        params={
+            "probe": username,
+            "address": target.address,
+            "server_name": target.server_name or "-",
+        },
+    )
+    response = await context.helper.mpp_provision(
+        connection,
+        address=target.address,
+        server_name=target.server_name,
+        probe_name=probe_name,
+        ca_pem=target.ca_pem,
+        finish_pending=bool(context.payload.get("finish_pending")),
+    )
+    fields = response.header_fields
+    state = fields.get("state", "")
+    after = fields.get("to", "unknown")
+    protocol = fields.get("protocol", "unknown")
+    via = fields.get("via", "direct")
+    # Not a secret: the probe id and the public half of its key, and the one
+    # thing the operator copies into PRTG. Named so the redaction, which
+    # masks anything called a token, leaves it readable in the log.
+    identity = response.value("access_token") or "none"
+    if state == "current":
+        await context.log(
+            "jobs.probe.mpp_provision_current",
+            params={"probe": username, "version": after},
+            raw=response.raw,
+        )
+    else:
+        await context.log(
+            "jobs.probe.mpp_provisioned",
+            params={
+                "probe": username,
+                "to": after,
+                "protocol": protocol.upper(),
+                "via": via,
+            },
+            raw=response.raw,
+        )
+    await context.log(
+        "jobs.probe.mpp_identity",
+        level=LogLevel.WARNING,
+        params={"probe": username, "identity": identity},
+    )
+
+    # The inventory was written with an id of the platform's choosing before
+    # the probe had one. probe-admin-tool chose its own, and that is the one
+    # PRTG lists, so the inventory follows it.
+    probe_id = probe_id_of_identity(identity)
+    if probe_id:
+        inventory = context.runtime.read_probe(username)
+        context.runtime.confirm_probe_configuration(
+            username,
+            probe_id=probe_id,
+            access_key=context.runtime.read_access_key(username)
+            or probe_config.default_access_key(probe_name),
+            probe_name=inventory.probe_name or probe_name,
+        )
+
+    probes = ProbeService(
+        context.db,
+        context.settings,
+        context.runtime,
+        context.helper,
+        context.catalog,
+    )
+    observed = await probes.refresh_observed_state(username)
+    if observed.service is not ServiceState.ACTIVE:
+        await context.log(
+            "jobs.probe.mpp_waiting_for_token",
+            level=LogLevel.WARNING,
+            params={"probe": username},
+        )
+    return {
+        "package_version": observed.package_version,
+        "protocol": protocol,
+        "via": via,
+        "identity": identity,
+        "service": observed.service.value,
     }
 
 

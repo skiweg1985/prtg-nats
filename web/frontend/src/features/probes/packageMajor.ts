@@ -17,15 +17,23 @@ export function packageMajor(version: string | null | undefined): number | null 
  * The major version the PRTG handoff is written for.
  *
  * Until its first observation a probe reports no package at all. A finished
- * enrollment already settles it: the job refuses a 4.x package, so the probe
- * it hands over is a 3.x probe. A version seen since then still wins, because
- * the probe may have been moved to 4.x in the meantime.
+ * enrollment already settles it: the invitation named the generation, and
+ * the job installed that one or failed. 3 where nothing says otherwise - a
+ * job from before 4.x could be chosen only ever enrolled 3.x. A version seen
+ * since then still wins, because the probe may have been moved in the
+ * meantime.
  */
 export function handoffMajor(
   version: string | null | undefined,
   enrolled: boolean,
+  enrolledMajor: number = 3,
 ): number | null {
-  return packageMajor(version) ?? (enrolled ? 3 : null)
+  return packageMajor(version) ?? (enrolled ? enrolledMajor : null)
+}
+
+/** The generation a finished enrollment job installed, from its result. */
+export function enrolledMajorOf(result: Record<string, unknown> | null | undefined): 3 | 4 {
+  return result?.mpp_major === 4 ? 4 : 3
 }
 
 /** A probe that can still be moved from 3.x to 4.x. */

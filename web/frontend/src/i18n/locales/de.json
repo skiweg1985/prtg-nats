@@ -153,7 +153,15 @@
       "helperOutdated": "Nur Helper veraltet",
       "deviations": "Nur mit Abweichungen",
       "prtgMissing": "PRTG-Status prüfen",
+      "mpp3": "Nur 3.x",
       "empty": "Keine Probe passt zu diesen Filtern."
+    },
+    "mpp3": {
+      "title_one": "{{count}} Probe läuft noch mit Probe-Software 3.x",
+      "title_other": "{{count}} Probes laufen noch mit Probe-Software 3.x",
+      "body": "Ab Version 128 nimmt PRTG keine Probes über NATS mehr an. Wähle die Probes aus und stelle sie über die Aktionen auf 4.x um – einzeln oder mehrere auf einmal. Die Probe-Id bleibt dabei erhalten.",
+      "show": "Nur diese zeigen",
+      "showAll": "Alle zeigen"
     },
     "fleet": {
       "confirmTitle": "„{{action}}“ auf mehrere Probes anwenden",
@@ -308,6 +316,7 @@
       "fields": {
         "account": "Name",
         "accountHint": "Kleinbuchstaben, Ziffern und Bindestriche. Unter diesem Namen erscheint die Probe hier und in PRTG, und so heißt auch ihr NATS-Konto.",
+        "accountHintMpp4": "Kleinbuchstaben, Ziffern und Bindestriche. Unter diesem Namen erscheint die Probe hier und in PRTG.",
         "probeName": "Anderer Name in PRTG",
         "probeNameHint": "Nur ausfüllen, wenn die Probe in PRTG anders heißen soll. Keine Leerzeichen.",
         "installPackage": "Paket prtgmpprobe installieren",
@@ -336,7 +345,32 @@
       },
       "reenroll": {
         "title": "Bekannte Probe erneut einbinden",
-        "body": "Dieses Konto gehört zu einer eingebundenen Probe. Beim erneuten Einbinden bleiben Probe-ID und Access Key erhalten - PRTG sieht dieselbe Probe."
+        "body": "Dieses Konto gehört zu einer eingebundenen Probe. Beim erneuten Einbinden bleiben Probe-ID und Access Key erhalten - PRTG sieht dieselbe Probe.",
+        "mpp4": "Läuft auf dem Host noch eine Probe mit 3.x, bricht die Einbindung mit 4.x ab. Stelle sie stattdessen in der Probenliste um."
+      },
+      "generation": {
+        "legend": "Probe-Software",
+        "options": {
+          "4": {
+            "name": "4.x – direkt zum PRTG-Core",
+            "hint": "Die Probe verbindet sich ohne NATS mit dem PRTG-Core. Für Debian 12, Ubuntu 24.04 und neuer."
+          },
+          "3": {
+            "name": "3.x – über NATS",
+            "hint": "Wie bisher über den NATS-Server dieser Plattform. Später in der Probenliste auf 4.x umstellbar."
+          }
+        },
+        "checking": "Prüfe, ob der PRTG-Core Probes mit 4.x annimmt …",
+        "notConfigured": "Für 4.x fehlt die Adresse des PRTG-Core.",
+        "toSettings": "Zu den Einstellungen",
+        "recommended": "Der PRTG-Core nimmt Probes mit 4.x an, und das Overlay leitet sie zu ihm weiter. Deshalb ist 4.x vorausgewählt.",
+        "readyWithoutOverlay": "Der PRTG-Core nimmt Probes mit 4.x an. Ob die Probe ihn erreicht, prüft die Einbindung, bevor sie etwas installiert: Die Probe braucht UDP 23563 zum PRTG-Core, ersatzweise TCP 23563.",
+        "adapter": {
+          "unreachable": "Die Plattform erreicht den PRTG-Core auf Port 23563 nicht. 4.x braucht PRTG 26.3.125 oder neuer und einen offenen Weg über UDP oder TCP 23563.",
+          "untrusted": "Das Zertifikat des PRTG-Core auf Port 23563 passt nicht zur hinterlegten CA oder zum Namen in der Adresse des PRTG-Core. Eine Probe mit 4.x würde es ebenso ablehnen.",
+          "unconfirmed": "Der PRTG-Core antwortet auf Port 23563, die Prüfung kam aber zu keinem Ergebnis."
+        },
+        "afterwards": "Nach der Einbindung trägst du den Access Token der Probe in PRTG ein und genehmigst sie dort."
       },
       "noPermissionTitle": "Keine Berechtigung",
       "noPermission": "Zum Einbinden einer Probe fehlt die Berechtigung probe.create.",
@@ -831,6 +865,7 @@
         "nats_host_pinned": "{{probe}} nutzt {{host}} als NATS-Adresse - der Standort löst den Namen nicht auf",
         "account_created": "NATS-Konto {{username}} angelegt",
         "account_exists": "NATS-Konto {{username}} existiert bereits",
+        "account_not_needed": "Kein NATS-Konto für {{username}}: Probe-Software 4.x verbindet sich direkt mit dem PRTG-Core",
         "access_verified": "{{host}} hat über den Verwaltungskanal geantwortet, Paket {{package}}, Dienst {{service}}",
         "inventory_written": "{{username}} als {{probe_name}} ins Inventar geschrieben",
         "enrolled": "{{username}} ist auf {{host}} angemeldet",
@@ -848,7 +883,10 @@
         "mpp_migrate_current": "{{probe}}: läuft bereits mit Probe-Software {{version}}",
         "mpp_migrated": "{{probe}}: Probe-Software von {{from}} auf {{to}} umgestellt, verbunden mit dem PRTG-Core über {{protocol}} ({{via}})",
         "mpp_identity": "{{probe}}: Trage diesen Access Token in PRTG ein, unter „Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens“: {{identity}}",
-        "mpp_waiting_for_token": "{{probe}}: Der Probe-Dienst läuft noch nicht. Er verbindet sich, sobald der Access Token in PRTG eingetragen ist."
+        "mpp_waiting_for_token": "{{probe}}: Der Probe-Dienst läuft noch nicht. Er verbindet sich, sobald der Access Token in PRTG eingetragen ist.",
+        "mpp_provision_target": "{{probe}}: Probe-Software 4.x verbindet sich mit dem PRTG-Core {{address}}, Zertifikatsname {{server_name}}",
+        "mpp_provisioned": "{{probe}}: Probe-Software {{to}} installiert, verbunden mit dem PRTG-Core über {{protocol}} ({{via}})",
+        "mpp_provision_current": "{{probe}}: Probe-Software {{version}} ist bereits eingerichtet"
       },
       "sensor": {
         "resolved_one": "{{sensor}} Version {{version}} für {{probes}} Probe",
@@ -1603,7 +1641,10 @@
       "package_operations_pending.action": "Starte „Probe-Software aktualisieren“ auf der Probe-Seite erneut und hake „Abgebrochenes System-Update zuerst abschließen“ an. Oder führe auf der Probe „sudo dpkg --configure -a“ aus.",
       "migration_core_missing": "Die Plattform weiß nicht, wo der PRTG-Core steht.",
       "migration_core_missing.cause": "Eine Probe mit 4.x verbindet sich direkt mit dem PRTG-Core. Weder PRTG_CORE_IP noch eine URL des PRTG-Core ist gesetzt.",
-      "migration_core_missing.action": "Trage die URL des PRTG-Core unter Einstellungen > PRTG-Core ein oder setze PRTG_CORE_IP, dann starte den Job erneut."
+      "migration_core_missing.action": "Trage die URL des PRTG-Core unter Einstellungen > PRTG-Core ein oder setze PRTG_CORE_IP, dann starte den Job erneut.",
+      "runs_mpp3": "Auf „{{probe}}“ läuft schon eine Probe mit Probe-Software {{version}}.",
+      "runs_mpp3.cause": "Eine Einbindung mit 4.x gäbe dem Host eine neue Probe-Id. PRTG verlöre dann die vorhandene Probe mit ihren Sensoren und ihrem Verlauf.",
+      "runs_mpp3.action": "Binde den Host mit Probe-Software 3.x ein und stelle ihn danach in der Probenliste auf 4.x um. Die Umstellung behält die Probe-Id."
     },
     "iperf": {
       "access_unverified": "Der Management-Zugang für diesen Messpunkt ist nicht bestätigt.",

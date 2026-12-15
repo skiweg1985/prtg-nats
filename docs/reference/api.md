@@ -554,6 +554,30 @@ through this API, and nothing outbound happens until the host has answered.
 | `GET /probes/enrollment/tokens` | invitations that could still be used |
 | `GET /probes/enrollment/tokens/{id}` | one invitation, open or spent |
 | `DELETE /probes/enrollment/tokens/{id}` | revoke one |
+| `GET /probes/enrollment/mpp4` | whether a new probe should start on `prtgmpprobe` 4.x |
+
+`mpp_major` (`3` or `4`, default `3`) chooses the generation a new probe is
+enrolled with, and comes back on every invitation. For `4` the bootstrap
+registers only the Paessler repository, whatever `install_package` says; the
+job creates no NATS account, checks the probe's own way to the PRTG core's
+probe adapter with a throwaway copy, installs exactly the 4.x release it
+checked and provisions it with `probe-admin-tool provision`. It needs probe
+helper 28. Without `PRTG_CORE_IP` or a PRTG core URL the invitation is
+refused with `probe.migration_core_missing`. A host that already runs a 3.x
+probe is refused with `probe.runs_mpp3` before anything is written: provisioned
+afresh it would turn up in PRTG as a second probe, so it is enrolled on 3.x
+and moved. The job result carries `mpp_major`, and for 4.x `package_version`,
+`protocol`, `via`, `service` and `identity`, the access token to enter in
+PRTG; the probe id in the inventory is the one in that token.
+
+`GET /probes/enrollment/mpp4` needs `probe.create`. It connects from this
+host to the core's adapter on port 23563 the way a probe would, with the same
+address, server name and CA, and answers `adapter` - `ready`, `unreachable`,
+`untrusted`, `unconfirmed` or `not_configured` - with `adapter_details`,
+`core_address`, `server_name`, `trust` (`ca_bundle` or `system`),
+`overlay_routes_core` and `recommended_major`. That is `4` only when the
+handshake verified and the overlay is on with an endpoint and `PRTG_CORE_IP`,
+so every probe has a way to the adapter through this host; otherwise `3`.
 
 The creation response for both probes and iperf endpoints carries two SHA-256
 values. `ca_fingerprint` identifies the CA certificate (DER). It matches the

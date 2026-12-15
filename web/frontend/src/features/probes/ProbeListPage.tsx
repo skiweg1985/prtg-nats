@@ -11,6 +11,7 @@ import { DataTable, type Column } from '@/components/ui/DataTable'
 import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import {
   Badge,
+  Banner,
   Button,
   ButtonLink,
   FilterChip,
@@ -23,6 +24,7 @@ import { useUrlState } from '@/utils/urlState'
 
 import { DeployDialog } from '../deployments/DeployDialog'
 import { FleetActionBar } from './FleetActions'
+import { canMoveToMpp4 } from './packageMajor'
 import { PackageUpdateBadge } from './PackageUpdateBadge'
 import { probeName } from './probeName'
 import { needsPrtgAttention, prtgPresentation } from './prtgStatus'
@@ -113,6 +115,7 @@ export function ProbeListPage() {
   const onlyHelperOutdated = active.has('helper')
   const onlyDeviations = active.has('deviations')
   const onlyPrtgMissing = active.has('prtg')
+  const onlyMpp3 = active.has('mpp3')
   const statuses = new Set(params.getAll('status').filter(isProbeStatus))
   const [actionError, setActionError] = useState<ApiError | Error | null>(null)
 
@@ -129,7 +132,7 @@ export function ProbeListPage() {
     return next
   }
 
-  function toggleFilter(name: 'helper' | 'deviations' | 'prtg') {
+  function toggleFilter(name: 'helper' | 'deviations' | 'prtg' | 'mpp3') {
     setParamValues('filter', toggleIn(active, name))
   }
 
@@ -144,8 +147,13 @@ export function ProbeListPage() {
       (!onlyHelperOutdated || row.helper_outdated) &&
       (!onlyDeviations || row.deviation_count > 0) &&
       (!onlyPrtgMissing || needsPrtgAttention(row)) &&
+      (!onlyMpp3 || canMoveToMpp4(row.package_version)) &&
       (statuses.size === 0 || statuses.has(row.status)),
   )
+  // 3.x speaks NATS, which PRTG stops accepting with a coming release. Not an
+  // error on any one probe, so not part of its status - a fleet-wide count
+  // with the way to the ones concerned.
+  const mpp3Count = (data ?? []).filter((row) => canMoveToMpp4(row.package_version)).length
   // Counted over the whole fleet, so a chip keeps its number while another
   // filter is on and says what pressing it would add.
   const statusCounts = new Map<ProbeStatus, number>()
@@ -156,7 +164,11 @@ export function ProbeListPage() {
   // before a filter was set is still picked, and the confirmation names it.
   const selectedProbes = (data ?? []).filter((row) => selected.has(row.id))
   const filtered =
-    onlyHelperOutdated || onlyDeviations || onlyPrtgMissing || statuses.size > 0
+    onlyHelperOutdated ||
+    onlyDeviations ||
+    onlyPrtgMissing ||
+    onlyMpp3 ||
+    statuses.size > 0
 
   // The empty state's way out; the toolbar has the table's own reset, which
   // takes the search term along.
@@ -288,6 +300,20 @@ export function ProbeListPage() {
           clears itself when the next one starts. */}
       {actionError && <ErrorDetails error={actionError} />}
 
+      {mpp3Count > 0 && (
+        <Banner
+          tone="neutral"
+          title={t('probes.mpp3.title', { count: mpp3Count })}
+          action={
+            <Button size="sm" onClick={() => toggleFilter('mpp3')}>
+              {onlyMpp3 ? t('probes.mpp3.showAll') : t('probes.mpp3.show')}
+            </Button>
+          }
+        >
+          {t('probes.mpp3.body')}
+        </Banner>
+      )}
+
       {prtgMissing && (
         <p className="text-ink-3 text-sm">
           {t('probes.prtgName.listMissing', {
@@ -387,6 +413,13 @@ export function ProbeListPage() {
               active={onlyPrtgMissing}
               onToggle={() => toggleFilter('prtg')}
             />
+            {(mpp3Count > 0 || onlyMpp3) && (
+              <FilterToggle
+                label={t('probes.filters.mpp3')}
+                active={onlyMpp3}
+                onToggle={() => toggleFilter('mpp3')}
+              />
+            )}
           </div>
         }
         selection={{

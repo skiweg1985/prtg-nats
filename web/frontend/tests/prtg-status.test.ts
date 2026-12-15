@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { PrtgStatus } from '@/api/types'
-import { handoffMajor, packageMajor } from '@/features/probes/packageMajor'
+import { enrolledMajorOf, handoffMajor, packageMajor } from '@/features/probes/packageMajor'
 import { needsPrtgAttention, prtgPresentation } from '@/features/probes/prtgStatus'
 
 const reading: PrtgStatus = {
@@ -65,6 +65,23 @@ describe('the PRTG handoff after enrollment', () => {
     ['none', true, 3],
   ] as const)('reads %s (enrolled: %s) as %s', (version, enrolled, major) => {
     expect(handoffMajor(version, enrolled)).toBe(major)
+  })
+
+  it('takes the generation a 4.x enrollment installed until a version is seen', () => {
+    expect(handoffMajor(null, true, 4)).toBe(4)
+    expect(handoffMajor('none', true, 4)).toBe(4)
+    expect(handoffMajor(null, false, 4)).toBeNull()
+    expect(handoffMajor('3.10.0-1', true, 4)).toBe(3)
+  })
+
+  it.each([
+    [{ mpp_major: 4 }, 4],
+    [{ mpp_major: 3 }, 3],
+    [{ mpp_major: '4' }, 3],
+    [{}, 3],
+    [null, 3],
+  ] as const)('reads the enrolled generation from %j as %s', (result, major) => {
+    expect(enrolledMajorOf(result)).toBe(major)
   })
 
   it('skips a Debian epoch like the backend does', () => {

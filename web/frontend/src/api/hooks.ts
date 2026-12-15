@@ -32,6 +32,7 @@ import type {
   JobEvent,
   JobSummary,
   LiveStatus,
+  Mpp4Readiness,
   NatsAccount,
   ObservedState,
   Overlay,
@@ -1006,6 +1007,20 @@ export function useRevokeIperfInvitation() {
       api.delete<void>(`/iperf-endpoints/enrollment/tokens/${id}`),
     onSuccess: () =>
       void client.invalidateQueries({ queryKey: keys.iperfInvitations }),
+  })
+}
+
+/**
+ * Asked by the enrolment form only. Each call opens one connection to the
+ * PRTG core, so it is not polled; a minute is fresh enough to choose a default.
+ */
+export function useMpp4Readiness(enabled = true) {
+  return useQuery({
+    queryKey: ['probes', 'enrollment', 'mpp4'] as const,
+    queryFn: () => api.get<Mpp4Readiness>('/probes/enrollment/mpp4'),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
   })
 }
 

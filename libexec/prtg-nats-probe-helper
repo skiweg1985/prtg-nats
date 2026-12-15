@@ -30,8 +30,8 @@ MPP_REPOSITORY_FILES=(
 # reads a configuration of its own and refuses to start while one carries a
 # [nats] section. A plain upgrade to it would leave a probe without a working
 # configuration, so the package stays on the major version it has, and a 3.x
-# probe reaches 4.x only through mpp-migrate. 3 is the floor: a probe without
-# the package is installed as 3.x.
+# probe reaches 4.x only through mpp-migrate. 3 is the floor of the pin; a
+# new probe reaches 4.x through mpp-provision, which installs an exact release.
 MPP_SUPPORTED_MAJOR=3
 # The oldest 3.x the 4.x package upgrades from; its preinst refuses older ones.
 MPP_MIGRATE_FROM_MINIMUM="3.9"
@@ -52,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=27
+HELPER_VERSION=28
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -4974,14 +4974,186 @@ restore_mpp3() {
   systemctl restart "${MPP_SERVICE}" >/dev/null 2>&1 || true
 }
 
+# --- Shared by the move and by a new 4.x probe -----------------------------
+#
+# Both end in the same place: prtgmpprobe 4.x, configured by probe-admin-tool
+# and checked against the core before the installed package is touched. They
+# differ in where the probe id comes from - the 3.x configuration for a move,
+# a new one for a probe that never ran 3.x - and in what a failure puts back.
+#
+# The pieces set globals rather than print: each needs more than one value
+# back, and every caller runs them in the helper's own shell.
+
+# MPP4_TRUST: the CA to trust, from what the platform sends - its PEM, or the
+# word "system" for the host's own store when the core's certificate is
+# publicly trusted.
+read_mpp4_trust() {
+  local work="$1"
+
+  read_limited_input "${work}/trust"
+  if [[ "$(head -n 1 "${work}/trust")" == "system" ]]; then
+    MPP4_TRUST=(--system-ca)
+    return 0
+  fi
+  grep -q 'BEGIN CERTIFICATE' "${work}/trust" ||
+    die "The CA input is neither PEM certificates nor the word system"
+  if command -v openssl >/dev/null 2>&1; then
+    openssl x509 -in "${work}/trust" -noout >/dev/null 2>&1 ||
+      die "The CA input is not a valid PEM certificate"
+  fi
+  install -o root -g root -m 0644 "${work}/trust" "${work}/ca.pem"
+  MPP4_TRUST=(--ca-pem-path "${work}/ca.pem")
+}
+
+# MPP4_TARGET and MPP4_TOOL: the newest 4.x release and its probe-admin-tool,
+# taken from the package file rather than from an installed package, so the
+# check runs before anything on the host changes.
+fetch_mpp4_tool() {
+  local work="$1"
+  local output=""
+
+  refresh_paessler_repository
+  MPP4_TARGET="$(newest_mpp4_version)"
+  [[ -n "${MPP4_TARGET}" ]] ||
+    die "The Paessler repository offers no ${MPP_PACKAGE} 4.x for this probe"
+  output="$(
+    cd "${work}" &&
+      LC_ALL=C apt-get download -o DPkg::Lock::Timeout=300 \
+        "${MPP_PACKAGE}=${MPP4_TARGET}" 2>&1
+  )" || die "Could not download ${MPP_PACKAGE} ${MPP4_TARGET}: $(
+    grep -E '^E:' <<<"${output}" | head -n 1 || tail -n 1 <<<"${output}"
+  )"
+  dpkg-deb -x "${work}"/"${MPP_PACKAGE}"_*.deb "${work}/root" ||
+    die "Could not unpack ${MPP_PACKAGE} ${MPP4_TARGET}"
+  MPP4_TOOL="${work}/root${MPP_ADMIN_TOOL}"
+  [[ -x "${MPP4_TOOL}" ]] ||
+    die "${MPP_PACKAGE} ${MPP4_TARGET} carries no probe-admin-tool"
+}
+
+# One throwaway provisioning per transport: QUIC first, the one 4.x
+# prefers; TCP where a firewall drops UDP. Sets MPP4_PROTOCOL.
+try_mpp4_protocols() {
+  local work="$1"
+  local candidate=""
+  shift
+
+  for candidate in quic tcp; do
+    rm -f -- "${work}/check.toml" "${work}/check.key"
+    if "${MPP4_TOOL}" provision --config-path "${work}/check.toml" \
+      --secret-path "${work}/check.key" "$@" \
+      --protocol "${candidate}" --verify-connection \
+      >/dev/null 2>"${work}/error"; then
+      MPP4_PROTOCOL="${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# MPP4_PROTOCOL and MPP4_VIA: how this probe reaches the core, checked by
+# connecting once. A probe that reaches the core only through the tunnel:
+# the overlay routes the core for 4.x only, so it is routed by hand for the
+# check and left in place when the caller goes ahead - the watcher takes it
+# from there. The caller removes it again where it stops.
+check_mpp4_connection() {
+  local work="$1"
+  local address="$2"
+  local wait_for_tunnel="$3"
+  shift 3
+
+  MPP4_VIA="direct"
+  try_mpp4_protocols "${work}" "$@" && return 0
+  [[ "${wait_for_tunnel}" == "true" ]] && wait_for_overlay_handshake 60
+  if add_core_overlay_rules && try_mpp4_protocols "${work}" "$@"; then
+    MPP4_VIA="tunnel"
+    return 0
+  fi
+  remove_core_overlay_rules
+  die "The check against the PRTG core at ${address}:23563 failed over QUIC and TCP: $(
+    tr -s '\n' ' ' < "${work}/error" | cut -c1-300
+  )"
+}
+
+# A probe enrolled with the overlay reports its tunnel key at the end of the
+# bootstrap, and the hub takes that peer only when the enrolment job writes
+# it - seconds before it asks for the probe's configuration. Waiting for the
+# first handshake here keeps a probe whose only way to the core is the tunnel
+# from being refused for the hub's polling interval. Bounded, and only where
+# an overlay is configured at all.
+wait_for_overlay_handshake() {
+  local limit="$1"
+  local waited=0 age=""
+
+  [[ -f "${OVERLAY_CONFIG_ENV}" ]] || return 0
+  [[ -n "$(overlay_config_value CORE_HOST_IP)" ]] || return 0
+  while ((waited < limit)); do
+    age="$(overlay_handshake_age)"
+    [[ "${age}" =~ ^[0-9]+$ ]] && ((age <= 180)) && return 0
+    sleep 3
+    waited=$((waited + 3))
+  done
+}
+
+# The owner and modes the package's postinst names, whatever the tool left:
+# the service reads both as paessler_mpprobe, and "check" warns about a key
+# that is not 0400 or 0440. Then the service: the unit starts only once both
+# files exist, so the package left it stopped. Held for a few seconds in a row
+# like after an upgrade; one that keeps restarting is most likely waiting for
+# its token in PRTG. Sets MPP4_SERVICE_STATE.
+start_mpp4_service() {
+  local attempt=0
+
+  chown root:paessler_mpprobe "${MPP_NEW_CONFIG}" "${MPP_IDENTITY_KEY}" \
+    2>/dev/null || true
+  chmod 0640 "${MPP_NEW_CONFIG}" 2>/dev/null || true
+  chmod 0440 "${MPP_IDENTITY_KEY}" 2>/dev/null || true
+
+  MPP4_SERVICE_STATE="inactive"
+  systemctl enable "${MPP_SERVICE}" >/dev/null 2>&1 || true
+  systemctl restart "${MPP_SERVICE}" >/dev/null 2>&1 || true
+  while ((attempt < 6)); do
+    if systemctl is-active --quiet "${MPP_SERVICE}"; then
+      sleep 5
+      if systemctl is-active --quiet "${MPP_SERVICE}"; then
+        MPP4_SERVICE_STATE="active"
+        break
+      fi
+    fi
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+}
+
+# A probe already on 4.x and configured: nothing to do, and its token as it
+# is. Asked again on purpose - an enrolment or a move that is run a second
+# time must not hand PRTG a new identity.
+report_current_mpp4() {
+  local verb="$1"
+  local before="$2"
+  local token="" service_state="inactive"
+
+  token="$("${MPP_ADMIN_TOOL}" identity show 2>/dev/null)" || token=""
+  systemctl is-active --quiet "${MPP_SERVICE}" && service_state="active"
+  printf 'OK %s from=%s to=%s state=current protocol=%s via=%s service=%s\n' \
+    "${verb}" "${before}" "${before}" "$(configured_protocol)" "none" \
+    "${service_state}"
+  printf 'access_token=%s\n' "$(head -n 1 <<<"${token:-none}")"
+}
+
+# The work directory, removed on every way out, the throwaway identity key
+# included. The helper serves one request per process, so the trap ends with
+# it. A global, not a local: the trap runs after the caller has returned.
+make_mpp4_work() {
+  MPP4_WORK="$(mktemp -d "${STATE_DIR}/$1.XXXXXX")"
+  trap 'rm -rf -- "${MPP4_WORK}"' EXIT
+}
+
 migrate_mpp() {
   local address="$1"
   local server_name="$2"
   local mode="${3:-}"
-  local before="" target="" name="" protocol="" via="direct" token=""
-  local work="" tool="" error_file="" service_state="inactive" attempt=0
-  local output=""
-  local -a trust=() common=()
+  local before="" name="" token="" output=""
+  local -a common=()
 
   valid_core_name "${address}" || die "Invalid PRTG core address"
   [[ "${server_name}" == "-" ]] || valid_core_name "${server_name}" ||
@@ -4991,11 +5163,7 @@ migrate_mpp() {
   [[ "${before}" != "none" ]] ||
     die "${MPP_PACKAGE} is not installed on this probe"
   if (($(pinned_major) >= 4)); then
-    token="$("${MPP_ADMIN_TOOL}" identity show 2>/dev/null)" || token=""
-    systemctl is-active --quiet "${MPP_SERVICE}" && service_state="active"
-    printf 'OK mpp-migrated from=%s to=%s state=current protocol=%s via=%s service=%s\n' \
-      "${before}" "${before}" "$(configured_protocol)" "none" "${service_state}"
-    printf 'access_token=%s\n' "${token:-none}"
+    report_current_mpp4 mpp-migrated "${before}"
     return 0
   fi
   dpkg --compare-versions "${before}" ge "${MPP_MIGRATE_FROM_MINIMUM}~" ||
@@ -5009,88 +5177,23 @@ migrate_mpp() {
   [[ -f "${MPP_REPOSITORY_FILES[0]}" ]] ||
     die "The Paessler repository is not registered on this probe"
 
-  work="$(mktemp -d "${STATE_DIR}/migrate.XXXXXX")"
-  # Removed on every way out, the throwaway identity key included. The helper
-  # serves one request per process, so the trap ends with it. A global, not
-  # the local: the trap runs after this function has returned.
-  MIGRATE_WORK="${work}"
-  trap 'rm -rf -- "${MIGRATE_WORK}"' EXIT
-  error_file="${work}/error"
-
-  # The CA to trust: the PEM the platform sends, or the word "system" for the
-  # host's own store when the core's certificate is publicly trusted.
-  read_limited_input "${work}/trust"
-  if [[ "$(head -n 1 "${work}/trust")" == "system" ]]; then
-    trust=(--system-ca)
-  else
-    grep -q 'BEGIN CERTIFICATE' "${work}/trust" ||
-      die "The CA input is neither PEM certificates nor the word system"
-    if command -v openssl >/dev/null 2>&1; then
-      openssl x509 -in "${work}/trust" -noout >/dev/null 2>&1 ||
-        die "The CA input is not a valid PEM certificate"
-    fi
-    install -o root -g root -m 0644 "${work}/trust" "${work}/ca.pem"
-    trust=(--ca-pem-path "${work}/ca.pem")
-  fi
-
+  make_mpp4_work migrate
+  read_mpp4_trust "${MPP4_WORK}"
   [[ "${mode}" == "check" ]] ||
     refuse_pending_packages "${mode}" "start the move again"
-  refresh_paessler_repository
-  target="$(newest_mpp4_version)"
-  [[ -n "${target}" ]] ||
-    die "The Paessler repository offers no ${MPP_PACKAGE} 4.x for this probe"
 
   # Step 1: the 4.x tool from the package file, against a throwaway copy.
-  output="$(
-    cd "${work}" &&
-      LC_ALL=C apt-get download -o DPkg::Lock::Timeout=300 \
-        "${MPP_PACKAGE}=${target}" 2>&1
-  )" || die "Could not download ${MPP_PACKAGE} ${target}: $(
-    grep -E '^E:' <<<"${output}" | head -n 1 || tail -n 1 <<<"${output}"
-  )"
-  dpkg-deb -x "${work}"/"${MPP_PACKAGE}"_*.deb "${work}/root" ||
-    die "Could not unpack ${MPP_PACKAGE} ${target}"
-  tool="${work}/root${MPP_ADMIN_TOOL}"
-  [[ -x "${tool}" ]] || die "${MPP_PACKAGE} ${target} carries no probe-admin-tool"
-
+  fetch_mpp4_tool "${MPP4_WORK}"
   name="$(read_scalar "${YAML_CONFIG}" name || true)"
-  common=(--migrate-from "${YAML_CONFIG}" --address "${address}" "${trust[@]}")
+  common=(--migrate-from "${YAML_CONFIG}" --address "${address}" "${MPP4_TRUST[@]}")
   [[ "${server_name}" == "-" ]] || common+=(--server-name "${server_name}")
   [[ -z "${name}" ]] || common+=(--name "${name}")
-
-  # QUIC first, the transport 4.x prefers; TCP where a firewall drops UDP.
-  try_protocols() {
-    local candidate=""
-    for candidate in quic tcp; do
-      rm -f -- "${work}/check.toml" "${work}/check.key"
-      if "${tool}" provision --config-path "${work}/check.toml" \
-        --secret-path "${work}/check.key" "${common[@]}" \
-        --protocol "${candidate}" --verify-connection \
-        >/dev/null 2>"${error_file}"; then
-        protocol="${candidate}"
-        return 0
-      fi
-    done
-    return 1
-  }
-  if ! try_protocols; then
-    # A probe that reaches the core only through the tunnel: the overlay
-    # routes the core for 4.x only, so it is routed by hand for the check and
-    # left in place when the move goes ahead - the watcher takes it from there.
-    if add_core_overlay_rules && try_protocols; then
-      via="tunnel"
-    else
-      remove_core_overlay_rules
-      die "The check against the PRTG core at ${address}:23563 failed over QUIC and TCP: $(
-        tr -s '\n' ' ' < "${error_file}" | cut -c1-300
-      )"
-    fi
-  fi
+  check_mpp4_connection "${MPP4_WORK}" "${address}" false "${common[@]}"
 
   if [[ "${mode}" == "check" ]]; then
-    [[ "${via}" == "tunnel" ]] && remove_core_overlay_rules
+    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
     printf 'OK mpp-migrate-checked from=%s to=%s state=checked protocol=%s via=%s\n' \
-      "${before}" "${target}" "${protocol}" "${via}"
+      "${before}" "${MPP4_TARGET}" "${MPP4_PROTOCOL}" "${MPP4_VIA}"
     return 0
   fi
 
@@ -5099,11 +5202,11 @@ migrate_mpp() {
   output="$(
     LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y \
       -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold \
-      "${MPP_PACKAGE}=${target}" </dev/null 2>&1
+      "${MPP_PACKAGE}=${MPP4_TARGET}" </dev/null 2>&1
   )" || {
     restore_mpp3 "${before}" || true
-    [[ "${via}" == "tunnel" ]] && remove_core_overlay_rules
-    die "Could not install ${MPP_PACKAGE} ${target}: $(
+    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
+    die "Could not install ${MPP_PACKAGE} ${MPP4_TARGET}: $(
       grep -E '^E:' <<<"${output}" | head -n 1 || tail -n 1 <<<"${output}"
     )"
   }
@@ -5111,45 +5214,127 @@ migrate_mpp() {
 
   # Step 3: the real configuration, with the probe id of 3.x.
   if ! token="$(
-    "${MPP_ADMIN_TOOL}" provision "${common[@]}" --protocol "${protocol}" \
-      --verify-connection 2>"${error_file}"
+    "${MPP_ADMIN_TOOL}" provision "${common[@]}" --protocol "${MPP4_PROTOCOL}" \
+      --verify-connection 2>"${MPP4_WORK}/error"
   )" || [[ -z "${token}" ]]; then
-    output="$(tr -s '\n' ' ' < "${error_file}" | cut -c1-300)"
+    output="$(tr -s '\n' ' ' < "${MPP4_WORK}/error" | cut -c1-300)"
     if restore_mpp3 "${before}"; then
-      [[ "${via}" == "tunnel" ]] && remove_core_overlay_rules
-      die "Provisioning ${MPP_PACKAGE} ${target} failed, so the probe is back on ${before}: ${output}"
+      [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
+      die "Provisioning ${MPP_PACKAGE} ${MPP4_TARGET} failed, so the probe is back on ${before}: ${output}"
     fi
-    die "Provisioning ${MPP_PACKAGE} ${target} failed and ${before} could not be restored: ${output}"
+    die "Provisioning ${MPP_PACKAGE} ${MPP4_TARGET} failed and ${before} could not be restored: ${output}"
   fi
 
-  # The owner and modes the package's postinst names, whatever the tool left:
-  # the service reads both as paessler_mpprobe, and "check" warns about a key
-  # that is not 0400 or 0440.
-  chown root:paessler_mpprobe "${MPP_NEW_CONFIG}" "${MPP_IDENTITY_KEY}" \
-    2>/dev/null || true
-  chmod 0640 "${MPP_NEW_CONFIG}" 2>/dev/null || true
-  chmod 0440 "${MPP_IDENTITY_KEY}" 2>/dev/null || true
-
-  # Step 4. The unit starts only once both files exist, so the package left
-  # it stopped. Held for a few seconds in a row like after an upgrade; one
-  # that keeps restarting is most likely waiting for its token in PRTG.
-  systemctl enable "${MPP_SERVICE}" >/dev/null 2>&1 || true
-  systemctl restart "${MPP_SERVICE}" >/dev/null 2>&1 || true
-  while ((attempt < 6)); do
-    if systemctl is-active --quiet "${MPP_SERVICE}"; then
-      sleep 5
-      if systemctl is-active --quiet "${MPP_SERVICE}"; then
-        service_state="active"
-        break
-      fi
-    fi
-    attempt=$((attempt + 1))
-    sleep 2
-  done
-
+  # Step 4.
+  start_mpp4_service
   printf 'OK mpp-migrated from=%s to=%s state=migrated protocol=%s via=%s service=%s\n' \
-    "${before}" "$(installed_package_version)" "${protocol}" "${via}" \
-    "${service_state}"
+    "${before}" "$(installed_package_version)" "${MPP4_PROTOCOL}" "${MPP4_VIA}" \
+    "${MPP4_SERVICE_STATE}"
+  printf 'access_token=%s\n' "$(head -n 1 <<<"${token}")"
+}
+
+# ---------------------------------------------------------------------------
+# A new probe on prtgmpprobe 4.x
+#
+# What an enrolment for 4.x ends with, on a host that never ran a 3.x probe.
+# The same steps as the move: check a throwaway copy against the core, install
+# exactly the release that was checked, provision for real, start the service
+# and hand back the access token for PRTG. There is no probe id to keep, so
+# probe-admin-tool makes a new one, and nothing to put back when a step fails:
+# the host had no probe before, and the request can simply be repeated.
+#
+# A host that already runs a 3.x probe is refused. Provisioning it afresh would
+# give PRTG a second probe and orphan the first with its sensors and history;
+# that host moves with mpp-migrate. A host already on 4.x and configured is
+# reported as it is.
+#
+# "check" stops after the throwaway copy and changes nothing.
+# ---------------------------------------------------------------------------
+
+# The probe name PRTG shows, as the platform validates it: no spaces, and
+# nothing else that would reach probe-admin-tool's command line.
+valid_mpp_probe_name() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$ ]]
+}
+
+provision_mpp() {
+  local address="$1"
+  local server_name="$2"
+  local name="$3"
+  local mode="${4:-}"
+  local before="" major="" token="" output=""
+  local -a common=()
+
+  valid_core_name "${address}" || die "Invalid PRTG core address"
+  [[ "${server_name}" == "-" ]] || valid_core_name "${server_name}" ||
+    die "Invalid PRTG core server name"
+  valid_mpp_probe_name "${name}" || die "Invalid probe name"
+
+  before="$(installed_package_version)"
+  major="$(package_major "${before}")" || major=""
+  if [[ -n "${major}" ]] && ((major >= 4)) && [[ -f "${MPP_NEW_CONFIG}" ]]; then
+    report_current_mpp4 mpp-provisioned "${before}"
+    return 0
+  fi
+  if [[ -n "${major}" ]] && ((major < 4)); then
+    [[ ! -f "${YAML_CONFIG}" ]] ||
+      die "This host already runs ${MPP_PACKAGE} ${before} as a 3.x probe; enrol it with 3.x and move it to 4.x from the probe list, which keeps its probe id"
+    dpkg --compare-versions "${before}" ge "${MPP_MIGRATE_FROM_MINIMUM}~" ||
+      die "${MPP_PACKAGE} ${before} is installed and too old for 4.x to replace; remove it or upgrade it to ${MPP_MIGRATE_FROM_MINIMUM} or later first"
+  fi
+  command -v apt-get >/dev/null 2>&1 ||
+    die "${MPP_PACKAGE} 4.x is only installed on probes that use apt; enrol this probe with 3.x"
+  supports_mpp4 ||
+    die "$(operating_system_name) is not supported by ${MPP_PACKAGE} 4.x; enrol this probe with 3.x"
+  [[ -f "${MPP_REPOSITORY_FILES[0]}" ]] ||
+    die "The Paessler repository is not registered on this probe"
+
+  make_mpp4_work provision
+  read_mpp4_trust "${MPP4_WORK}"
+  [[ "${mode}" == "check" ]] ||
+    refuse_pending_packages "${mode}" "start the enrolment again"
+
+  fetch_mpp4_tool "${MPP4_WORK}"
+  common=(--address "${address}" "${MPP4_TRUST[@]}" --name "${name}")
+  [[ "${server_name}" == "-" ]] || common+=(--server-name "${server_name}")
+  check_mpp4_connection "${MPP4_WORK}" "${address}" true "${common[@]}"
+
+  if [[ "${mode}" == "check" ]]; then
+    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
+    printf 'OK mpp-provision-checked from=%s to=%s state=checked protocol=%s via=%s\n' \
+      "${before}" "${MPP4_TARGET}" "${MPP4_PROTOCOL}" "${MPP4_VIA}"
+    return 0
+  fi
+
+  output="$(
+    LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold \
+      "${MPP_PACKAGE}=${MPP4_TARGET}" </dev/null 2>&1
+  )" || {
+    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
+    die "Could not install ${MPP_PACKAGE} ${MPP4_TARGET}: $(
+      grep -E '^E:' <<<"${output}" | head -n 1 || tail -n 1 <<<"${output}"
+    )"
+  }
+  keep_mpp_pin 2>/dev/null || true
+
+  # Left installed when this fails: the next attempt provisions it without
+  # downloading it again, and an unconfigured 4.x does not start.
+  if ! token="$(
+    "${MPP_ADMIN_TOOL}" provision "${common[@]}" --protocol "${MPP4_PROTOCOL}" \
+      --verify-connection 2>"${MPP4_WORK}/error"
+  )" || [[ -z "${token}" ]]; then
+    rm -f -- "${MPP_NEW_CONFIG}"
+    [[ "${MPP4_VIA}" == "tunnel" ]] && remove_core_overlay_rules
+    die "Provisioning ${MPP_PACKAGE} ${MPP4_TARGET} failed: $(
+      tr -s '\n' ' ' < "${MPP4_WORK}/error" | cut -c1-300
+    )"
+  fi
+
+  start_mpp4_service
+  printf 'OK mpp-provisioned from=%s to=%s state=provisioned protocol=%s via=%s service=%s\n' \
+    "${before}" "$(installed_package_version)" "${MPP4_PROTOCOL}" "${MPP4_VIA}" \
+    "${MPP4_SERVICE_STATE}"
   printf 'access_token=%s\n' "$(head -n 1 <<<"${token}")"
 }
 
@@ -6187,8 +6372,13 @@ install -d -o root -g root -m 0700 \
 keep_overlay_watch_current || true
 keep_mpp_pin 2>/dev/null || true
 
-IFS=$'\t' read -r command_name argument_one argument_two argument_three ||
-  die "Missing management request"
+IFS=$'\t' read -r command_name argument_one argument_two argument_three \
+  argument_four || die "Missing management request"
+# Only mpp-provision takes a fourth argument. Every other request is checked
+# for what it expects up to the third, so a fourth would otherwise pass
+# unnoticed.
+[[ -z "${argument_four:-}" || "${command_name}" == "mpp-provision" ]] ||
+  die "${command_name} takes at most three arguments"
 
 case "${command_name}" in
   status)
@@ -6412,6 +6602,17 @@ case "${command_name}" in
     lock_configuration
     lock_overlay
     migrate_mpp "${argument_one}" "${argument_two}" "${argument_three:-}"
+    ;;
+  mpp-provision)
+    [[ -n "${argument_one:-}" && -n "${argument_two:-}" &&
+      -n "${argument_three:-}" ]] &&
+      [[ -z "${argument_four:-}" || "${argument_four}" == "finish-pending" ||
+        "${argument_four}" == "check" ]] ||
+      die "mpp-provision requires the core address, the server name (- for none) and the probe name, and at most the word check or finish-pending"
+    lock_configuration
+    lock_overlay
+    provision_mpp "${argument_one}" "${argument_two}" "${argument_three}" \
+      "${argument_four:-}"
     ;;
   unenroll)
     [[ -z "${argument_one:-}" ]] || die "unenroll takes no arguments"

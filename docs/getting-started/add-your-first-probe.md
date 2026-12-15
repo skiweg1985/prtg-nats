@@ -17,7 +17,8 @@ The target host needs:
 - a user that can run `sudo`;
 - outbound access to the web interface over HTTPS and to the public CA endpoint
   over HTTP;
-- outbound TLS access to the configured NATS endpoint;
+- outbound TLS access to the configured NATS endpoint, or for
+  `prtgmpprobe` 4.x UDP or TCP `23563` to the PRTG core;
 - outbound access to TCP `8443` (`PROBE_CHANNEL_PORT`) on the platform host
   for sensor logs, heartbeats and channel certificate renewal;
 - access to `packages.paessler.com` when the `prtgmpprobe` package is not
@@ -53,6 +54,27 @@ from, and a probe on the overlay keeps it current on its own - see
 
 Creating the invitation does not contact the host and does not create the NATS
 account. An unused invitation therefore leaves no account or inventory behind.
+
+### prtgmpprobe 3.x or 4.x
+
+**Probe software** chooses the generation the probe starts on. 4.x connects
+to the PRTG core's probe adapter directly, over UDP `23563` or TCP `23563` as
+a fallback, and needs no NATS. It runs on Debian 12 or later and Ubuntu 24.04
+or later, and needs PRTG 26.3.125 or later and the PRTG core under
+*Settings > PRTG core*.
+
+The wizard checks the adapter from this platform the way a probe would, and
+preselects 4.x only when that check succeeds and the overlay carries the core,
+so every probe has a way there. Otherwise 3.x stays preselected and the
+wizard says what 4.x is missing; you can still choose it. Without a PRTG core
+4.x cannot be chosen.
+
+For 4.x the command registers the Paessler repository but installs no
+package, and no NATS account is created. The enrollment job checks the way
+from the probe to the core with a throwaway copy, installs exactly the 4.x
+release it checked and provisions it. A host that already runs a 3.x probe is
+refused: enroll it with 3.x and move it, which keeps its probe id. 3.x probes
+keep working unchanged next to 4.x probes.
 
 The next page shows the command, the CA fingerprint, and the remaining
 lifetime. Compare the fingerprint with the CA under **Certificates**, or on
@@ -108,7 +130,10 @@ approval**, go straight to step 4.
 For a new 3.x probe, choose **Reveal** next to **PRTG access key** and
 confirm **Show the access key**. This requires permission to read credentials
 and records the disclosure in the audit trail. A 4.x probe uses a PRTG
-access token instead.
+access token instead: the wizard shows it under **PRTG access token** once
+the probe reports it. Enter it in PRTG under
+*Setup > System Administration > Probes > Multi-Platform Probes > Access
+Tokens*, then continue with step 4.
 
 In PRTG, open:
 

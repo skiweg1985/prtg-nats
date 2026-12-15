@@ -11,7 +11,7 @@
 #   3. installs the restricted management access (libexec/enroll-probe.sh,
 #      fetched and executed, never reimplemented here)
 #   4. hands the tunnel to the helper, which writes the real configuration
-#   5. installs the prtgmpprobe package
+#   5. installs the prtgmpprobe package - for 3.x; for 4.x only its repository
 #   6. reports back: this host's SSH host keys, so the platform can pin them
 #
 # It deliberately does not write the probe configuration. That arrives over the
@@ -29,6 +29,11 @@ CA_SHA256="@@CA_SHA256@@"
 CA_FINGERPRINT="@@CA_FINGERPRINT@@"
 SSH_SOURCE_CIDR="@@SSH_SOURCE_CIDR@@"
 INSTALL_PACKAGE="@@INSTALL_PACKAGE@@"
+# 3 or 4: the prtgmpprobe generation this probe is enrolled with. For 4 the
+# platform installs the package itself, after it has checked a release
+# against the PRTG core from this host - so only the repository is set up
+# here.
+MPP_MAJOR="@@MPP_MAJOR@@"
 # install-mpp.sh has no default for these and asks for them at a prompt. This
 # script arrives through a pipe, so there is no prompt to answer: without them
 # the installer refuses before it touches a package manager.
@@ -261,12 +266,24 @@ fi
 # --- 5. The package --------------------------------------------------------
 # --no-config on purpose: the configuration arrives over the management
 # channel, so the channel is exercised before anything depends on it.
-if [ "${INSTALL_PACKAGE}" = "true" ]; then
+#
+# For 4.x, --repository-only: the release is chosen and checked by the
+# platform over that same channel, and it needs the repository for that - so
+# the repository is set up even where installing the package was switched
+# off. A package that is already there is kept either way; the platform
+# decides what to do with it.
+INSTALL_SCOPE="--no-config"
+[ "${MPP_MAJOR}" != "4" ] || INSTALL_SCOPE="--repository-only"
+if [ "${INSTALL_PACKAGE}" = "true" ] || [ "${MPP_MAJOR}" = "4" ]; then
   if command -v prtgmpprobe >/dev/null 2>&1 || [ -f /opt/paessler/mpprobe/mpprobe ]; then
     say "prtgmpprobe is already installed - keeping it"
     PACKAGE_INSTALLED="true"
   else
-    say "Installing prtgmpprobe (this fetches from packages.paessler.com)"
+    if [ "${MPP_MAJOR}" = "4" ]; then
+      say "Registering the prtgmpprobe repository (packages.paessler.com)"
+    else
+      say "Installing prtgmpprobe (this fetches from packages.paessler.com)"
+    fi
     fetch install-mpp.sh "${STAGE}/install-mpp.sh"
     # Teed rather than swallowed or hidden. The operator keeps watching an
     # installation that takes minutes, and the same words are kept on disk so
@@ -281,13 +298,13 @@ if [ "${INSTALL_PACKAGE}" = "true" ]; then
         --ca-file "${CA_PATH}" \
         --ca-sha256 "${CA_FINGERPRINT}" \
         --accept-ca \
-        --no-config || touch "${STAGE}/install-mpp.failed"
+        "${INSTALL_SCOPE}" || touch "${STAGE}/install-mpp.failed"
     } 2>&1 | tee "${STAGE}/install-mpp.log"
     if [ -e "${STAGE}/install-mpp.failed" ]; then
       PACKAGE_ERROR="$(json_escape_tail "${STAGE}/install-mpp.log")"
       say "Package installation failed - reporting back anyway so the platform"
       say "can show what happened; the management access is already in place."
-    else
+    elif [ "${MPP_MAJOR}" != "4" ]; then
       PACKAGE_INSTALLED="true"
     fi
   fi

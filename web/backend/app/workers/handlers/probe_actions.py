@@ -8,13 +8,10 @@ the audit trail should be able to answer.
 
 from __future__ import annotations
 
-from ipaddress import ip_address
 from typing import Any
-from urllib.parse import urlsplit
 
 from app.core.errors import (
     AppError,
-    ProbeMigrationCoreMissingError,
     ProbePackageMissingError,
     ProbeRejectedError,
     ProbeUnreachableError,
@@ -22,9 +19,8 @@ from app.core.errors import (
 )
 from app.domain.enums import LogLevel, ServiceState
 from app.infrastructure.helper_signing import HelperSigner
-from app.infrastructure.overlay import OverlayRuntime
 from app.infrastructure.probe_helper import ProbeConnection
-from app.infrastructure.prtg_core import PrtgCoreStore
+from app.services.mpp4 import require_core_target
 from app.services.probes import ProbeService
 from app.workers.context import JobContext
 from app.workers.handlers import return_channel
@@ -350,35 +346,10 @@ async def refresh_on(context: JobContext, username: str) -> dict[str, Any]:
 def migration_target(context: JobContext) -> tuple[str, str | None, str | None]:
     """Where a 4.x probe dials, the name to verify, and the CA to trust.
 
-    The address is PRTG_CORE_IP where it is set: the overlay routes exactly
-    that address, so a probe behind the tunnel reaches the core only there.
-    The adapter certificate names hosts, not addresses, so the host of the
-    PRTG core URL becomes the server name in that case. The CA is the bundle
-    stored for the core's API; without one the probe trusts its system store,
-    the way the platform does for the API.
+    See core_target, which the enrolment of a new 4.x probe shares.
     """
-    stored = PrtgCoreStore(context.settings).read()
-    host = urlsplit(stored.core_url).hostname if stored.core_url else None
-    address = OverlayRuntime(context.settings).core_host_ip() or host
-    if not address:
-        raise ProbeMigrationCoreMissingError(
-            details="neither PRTG_CORE_IP nor a PRTG core URL is configured"
-        )
-    server_name = host if host and host != address and not _is_ip(host) else None
-    ca_pem = (
-        stored.ca_bundle_path.read_text(encoding="utf-8")
-        if stored.ca_bundle_path is not None
-        else None
-    )
-    return address, server_name, ca_pem
-
-
-def _is_ip(value: str) -> bool:
-    try:
-        ip_address(value)
-    except ValueError:
-        return False
-    return True
+    target = require_core_target(context.settings)
+    return target.address, target.server_name, target.ca_pem
 
 
 async def mpp_migrate(context: JobContext) -> dict[str, Any]:

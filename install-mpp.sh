@@ -22,6 +22,7 @@ CLIENT_NAME="prtgmpprobe"
 NATS_PASSWORD_FILE=""
 RENDER_ONLY="false"
 CHECK_ONLY="false"
+REPOSITORY_ONLY="false"
 CA_DESTINATION="/etc/paessler/mpprobe/certs/nats-docker-ca.pem"
 MPP_CONFIG="/etc/paessler/mpprobe/config.yaml"
 MPP_SERVICE="prtg.mpprobe.service"
@@ -55,6 +56,9 @@ Probe configuration:
   --wizard                Use the official "prtgmpprobe config wizard"
                           instead of generating config.yaml
   --no-config             Install package and CA only, write no configuration
+  --repository-only       Register the Paessler repository and install the CA,
+                          but no package (Debian and Ubuntu only). For a probe
+                          the platform sets up with prtgmpprobe 4.x itself
   --render-config         Print the rendered configuration and exit without
                           touching the host (no root required)
 
@@ -220,6 +224,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --no-config|--no-wizard)
+      CONFIG_MODE="none"
+      shift
+      ;;
+    --repository-only)
+      REPOSITORY_ONLY="true"
       CONFIG_MODE="none"
       shift
       ;;
@@ -435,6 +444,9 @@ if [[ "${ACCEPT_CA}" == "true" && -z "${EXPECTED_CA_SHA256}" ]]; then
 fi
 if [[ "${CONFIG_MODE}" == "wizard" && "${RENDER_ONLY}" == "true" ]]; then
   die "--render-config and --wizard cannot be used together"
+fi
+if [[ "${REPOSITORY_ONLY}" == "true" && "${RENDER_ONLY}" == "true" ]]; then
+  die "--render-config and --repository-only cannot be used together"
 fi
 
 # Pure diagnosis: checks the endpoint and touches nothing. Usable on a probe
@@ -857,7 +869,11 @@ write_mpp_pin() {
   chmod 0644 "${MPP_APT_PIN}"
 }
 
-install_debian_package() {
+# The Paessler signing key and source list, nothing else. prtgmpprobe 4.x
+# is installed by the probe helper, which checks a release against the PRTG
+# core before it installs exactly that one - so a probe enrolled for 4.x gets
+# the repository here and the package later.
+register_debian_repository() {
   local repository_key="/usr/share/keyrings/paessler-archive-keyring.asc"
   local repository_file="/etc/apt/sources.list.d/paessler.sources"
   local repository_url=""
@@ -873,17 +889,18 @@ install_debian_package() {
     printf '+ install Paessler signing key as %s\n' "${repository_key}"
     printf '+ download and validate %s\n' "${repository_url}"
     printf '+ install repository definition as %s\n' "${repository_file}"
-    write_mpp_pin
-    run apt-get update
-    run env DEBIAN_FRONTEND=noninteractive apt-get install -y prtgmpprobe
     return
   fi
 
   download_dir="$(mktemp -d /tmp/prtg-mpp-repository.XXXXXX)"
+  # Removes itself: a RETURN trap set here would otherwise fire again when
+  # install_debian_package returns, where download_dir no longer exists and
+  # set -u ends the script.
   trap '
-    if [[ "${download_dir}" =~ ^/tmp/prtg-mpp-repository\.[A-Za-z0-9]+$ ]]; then
+    if [[ "${download_dir:-}" =~ ^/tmp/prtg-mpp-repository\.[A-Za-z0-9]+$ ]]; then
       rm -rf -- "${download_dir}"
     fi
+    trap - RETURN
   ' RETURN
 
   curl --fail --silent --show-error --location \
@@ -901,10 +918,13 @@ install_debian_package() {
     die "Downloaded Paessler repository definition is invalid"
   install -o root -g root -m 0644 \
     "${download_dir}/paessler.sources" "${repository_file}"
+}
 
+install_debian_package() {
+  register_debian_repository
   write_mpp_pin
-  apt-get update
-  env DEBIAN_FRONTEND=noninteractive apt-get install -y prtgmpprobe
+  run apt-get update
+  run env DEBIAN_FRONTEND=noninteractive apt-get install -y prtgmpprobe
 }
 
 install_rhel_package() {
@@ -941,7 +961,12 @@ install_rhel_package() {
   dnf install -y 'prtgmpprobe-3.*'
 }
 
-if [[ "${package_installed}" == "true" ]]; then
+if [[ "${REPOSITORY_ONLY}" == "true" ]]; then
+  [[ "${package_family}" == "debian" ]] ||
+    die "prtgmpprobe 4.x is set up through apt only; enrol this probe with 3.x"
+  log "Registering the Paessler package repository"
+  register_debian_repository
+elif [[ "${package_installed}" == "true" ]]; then
   log "prtgmpprobe is already installed; package installation skipped"
 else
   log "Installing the official Paessler package"
@@ -968,6 +993,14 @@ else
 fi
 if [[ "${DRY_RUN}" != "true" ]]; then
   printf 'Installed CA SHA-256: %s\n' "${actual_ca_sha256}"
+fi
+
+if [[ "${REPOSITORY_ONLY}" == "true" ]]; then
+  # A 4.x probe never speaks NATS, so whether this host reaches it says
+  # nothing about the probe. The platform checks the way to the PRTG core
+  # before it installs anything.
+  printf '\nRepository and CA in place; the platform installs prtgmpprobe 4.x.\n'
+  exit 0
 fi
 
 check_nats_endpoint

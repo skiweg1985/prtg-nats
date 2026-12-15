@@ -2040,8 +2040,137 @@ check "probe-status masks the access token in the journal lines" \
   "Access token: 11111111-2222-3333-4444-555555555555:***"
 
 check "install-mpp.sh pins the package before it installs it" \
-  "$(awk '/^install_debian_package\(\)/,/^}/' install-mpp.sh |
-    grep -cE '^  write_mpp_pin$|^    write_mpp_pin$')" "2"
+  "$(grep -m 1 -oE 'write_mpp_pin|apt-get install' \
+    <<<"$(awk '/^install_debian_package\(\)/,/^}/' install-mpp.sh)")" \
+  "write_mpp_pin"
+
+# A probe invited for 4.x gets the repository from install-mpp.sh and the
+# package from the helper, which installs exactly the release it checked
+# against the core. A dry run shows the split: the repository is registered,
+# nothing is installed, and the NATS endpoint is not asked about.
+repository_only_scenario() {
+  local sandbox="" output=""
+  sandbox="$(mktemp -d)"
+  printf 'test-ca\n' > "${sandbox}/ca.pem"
+  output="$(
+    bash ./install-mpp.sh --dry-run --repository-only \
+      --ca-file "${sandbox}/ca.pem" 2>&1
+  )" || printf 'rc=failed '
+  printf 'repository=%s install=%s nats=%s done=%s' \
+    "$(grep -c 'install repository definition' <<<"${output}")" \
+    "$(grep -c 'apt-get install' <<<"${output}")" \
+    "$(grep -c 'Checking the NATS endpoint' <<<"${output}")" \
+    "$(grep -c 'the platform installs prtgmpprobe 4.x' <<<"${output}")"
+  rm -rf -- "${sandbox}"
+}
+
+check "install-mpp.sh --repository-only registers the repository and installs nothing" \
+  "$(repository_only_scenario)" "repository=1 install=0 nats=0 done=1"
+check "install-mpp.sh refuses --repository-only with --render-config" \
+  "$(bash ./install-mpp.sh --repository-only --render-config 2>&1 |
+    grep -c 'cannot be used together')" "1"
+
+# A new probe on 4.x, against stand-ins for everything that would touch the
+# host or the network. What is pinned here is the order and the refusals: a
+# host that runs a 3.x probe is never provisioned afresh, "check" installs
+# nothing, the probe is named and not migrated, and a failed provisioning
+# leaves no configuration behind that would start a half-made probe.
+mpp_provision_scenario() {
+  local sandbox=""
+  sandbox="$(mktemp -d)"
+  # The stand-ins set what the shipped code reads after them.
+  # shellcheck disable=SC2034
+  (
+    MPP_PACKAGE="prtgmpprobe"
+    MPP_MIGRATE_FROM_MINIMUM="3.9"
+    YAML_CONFIG="${sandbox}/config.yaml"
+    MPP_NEW_CONFIG="${sandbox}/prtg-probe.toml"
+    MPP_REPOSITORY_FILES=("${sandbox}/paessler.sources")
+    MPP_ADMIN_TOOL="${sandbox}/probe-admin-tool"
+    calls="${sandbox}/calls"
+    # In a file: apt-get runs in a command substitution.
+    version="${sandbox}/version"
+    supported=true
+    # shellcheck disable=SC1090  # process substitution selects shipped code
+    source <(sed -n '/^provision_mpp()/,/^}/p
+      /^valid_mpp_probe_name()/,/^}/p
+      /^valid_core_name()/,/^}/p
+      /^package_major()/,/^}/p' libexec/prtg-nats-probe-helper)
+    die() { printf 'ERROR: %s' "$*"; exit 1; }
+    installed_package_version() { cat "${version}" 2>/dev/null || printf none; }
+    dpkg() { [[ "$2" != "3.8.0-1" ]]; }
+    supports_mpp4() { "${supported}"; }
+    operating_system_name() { printf 'Example OS'; }
+    report_current_mpp4() { printf 'OK %s current from=%s' "$1" "$2"; }
+    make_mpp4_work() { MPP4_WORK="${sandbox}/work"; mkdir -p "${MPP4_WORK}"; }
+    read_mpp4_trust() { MPP4_TRUST=(--ca-file "$1/ca.pem"); }
+    refuse_pending_packages() { :; }
+    fetch_mpp4_tool() { MPP4_TARGET="4.3.0-1"; }
+    check_mpp4_connection() {
+      printf 'check %s\n' "$*" >> "${calls}"
+      MPP4_PROTOCOL="quic"
+      MPP4_VIA="direct"
+    }
+    remove_core_overlay_rules() { printf 'remove-rules\n' >> "${calls}"; }
+    keep_mpp_pin() { :; }
+    apt-get() { printf 'apt-get %s\n' "${*: -1}" >> "${calls}"; printf 4.3.0-1 > "${version}"; }
+    start_mpp4_service() { MPP4_SERVICE_STATE="active"; }
+    cat > "${MPP_ADMIN_TOOL}" <<STUBEOF
+#!/usr/bin/env bash
+printf 'tool %s\n' "\$*" >> "${calls}"
+[[ ! -e "${sandbox}/tool-fails" ]] || { printf 'refused\n' >&2; exit 1; }
+: > "${MPP_NEW_CONFIG}"
+printf '11111111-2222-3333-4444-555555555555:KEY\n'
+STUBEOF
+    chmod 0700 "${MPP_ADMIN_TOOL}"
+
+    run() { (provision_mpp "$@" 2>&1); }
+    : > "${MPP_REPOSITORY_FILES[0]}"
+
+    printf 'name: %s\n' "$(run 192.0.2.20 - 'Testprobe 1')"
+    printf 3.11.0-1 > "${version}"; : > "${YAML_CONFIG}"
+    printf '3x: %s\n' "$(run 192.0.2.20 - berlin | grep -c 'move it to 4.x')"
+    rm -f -- "${YAML_CONFIG}"; printf 3.8.0-1 > "${version}"
+    printf 'old: %s\n' "$(run 192.0.2.20 - berlin | grep -c 'too old')"
+    rm -f -- "${version}"; supported=false
+    printf 'os: %s\n' "$(run 192.0.2.20 - berlin | grep -c 'enrol this probe with 3.x')"
+    supported=true
+
+    : > "${calls}"
+    printf 'check: %s\n' "$(run 192.0.2.20 prtg.example.test berlin check)"
+    printf 'check-calls=%s\n' "$(paste -sd '|' "${calls}")"
+
+    : > "${calls}"; touch "${sandbox}/tool-fails"
+    printf 'failed: %s\n' "$(run 192.0.2.20 - berlin | grep -c 'failed: refused')"
+    printf 'failed-config=%s\n' "$([[ -e "${MPP_NEW_CONFIG}" ]] && printf left || printf gone)"
+
+    rm -f -- "${sandbox}/tool-fails" "${version}"; : > "${calls}"
+    run 192.0.2.20 prtg.example.test berlin
+    printf 'calls=%s\n' "$(grep -c . "${calls}")"
+    grep '^tool ' "${calls}"
+    printf 'again: %s\n' "$(run 192.0.2.20 prtg.example.test berlin)"
+  ) | sed "s|${sandbox}/work|WORK|g"
+  rm -rf -- "${sandbox}"
+}
+
+check "the probe helper provisions a new 4.x probe and refuses a 3.x host" \
+  "$(mpp_provision_scenario)" \
+  "name: ERROR: Invalid probe name
+3x: 1
+old: 1
+os: 1
+check: OK mpp-provision-checked from=none to=4.3.0-1 state=checked protocol=quic via=direct
+check-calls=check WORK 192.0.2.20 true --address 192.0.2.20 --ca-file WORK/ca.pem --name berlin --server-name prtg.example.test
+failed: 1
+failed-config=gone
+OK mpp-provisioned from=none to=4.3.0-1 state=provisioned protocol=quic via=direct service=active
+access_token=11111111-2222-3333-4444-555555555555:KEY
+calls=3
+tool provision --address 192.0.2.20 --ca-file WORK/ca.pem --name berlin --server-name prtg.example.test --protocol quic --verify-connection
+again: OK mpp-provisioned current from=4.3.0-1"
+check "the probe helper takes a fourth argument for mpp-provision only" \
+  "$(grep -c '"${command_name}" == "mpp-provision" ]] ||' \
+    libexec/prtg-nats-probe-helper)" "1"
 
 commit_response_loss_wait_scenario() {
   local sandbox=""
@@ -3238,14 +3367,16 @@ render_bootstrap() {
     -e 's|@@OVERLAY_CORE_HOST_IP@@|192.0.2.20|' \
     -e 's|@@OVERLAY_CORE_PORT@@|23563|' \
     -e "s|@@OVERLAY_FIRST@@|$1|" \
+    -e "s|@@MPP_MAJOR@@|${2:-3}|" \
     bootstrap/probe-bootstrap.sh.template
 }
 
 render_bootstrap false > "${bootstrap_dir}/bootstrap.sh"
 render_bootstrap true > "${bootstrap_dir}/bootstrap-tunnel.sh"
+render_bootstrap false 4 > "${bootstrap_dir}/bootstrap-mpp4.sh"
 
 for rendered in "${bootstrap_dir}/bootstrap.sh" \
-  "${bootstrap_dir}/bootstrap-tunnel.sh"; do
+  "${bootstrap_dir}/bootstrap-tunnel.sh" "${bootstrap_dir}/bootstrap-mpp4.sh"; do
   if sh -n "${rendered}" 2>/dev/null; then
     printf '  ok    %s is valid POSIX shell\n' "$(basename "${rendered}")"
     passed=$((passed + 1))
@@ -3265,12 +3396,44 @@ done
 # package manager, the bootstrap reported back without the package, and the
 # enrolment died four steps later over a missing systemd unit.
 bootstrap_install_call="$(
-  sed -n '/install-mpp.sh" \\/,/--no-config/p' "${bootstrap_dir}/bootstrap.sh"
+  sed -n '/install-mpp.sh" \\/,/INSTALL_SCOPE}"/p' "${bootstrap_dir}/bootstrap.sh"
 )"
 for option in --nats-host --nats-port --ca-file --ca-sha256 --accept-ca; do
   check "the installer is called with ${option}" \
     "$(printf '%s' "${bootstrap_install_call}" | grep -c -- "${option}")" "1"
 done
+
+# A probe invited for 4.x gets the repository and no package: the helper
+# installs the release it checked against the core. That holds even where
+# installing the package was switched off, because the helper needs the
+# repository. The NATS client, which a 4.x probe does not run, is not
+# reported as installed.
+bootstrap_scope() {
+  sed -e '1,/^# --- 5\. The package/d' -e '/^# --- 6\./,$d' "$1" > "$1.scope"
+  # shellcheck disable=SC2016  # the expansions belong to the bootstrap
+  INSTALL_PACKAGE="$2" STAGE="$(mktemp -d)" sh -c '
+    MPP_MAJOR="$(sed -n "s/^MPP_MAJOR=\"\(.*\)\"$/\1/p" "$1")"
+    PACKAGE_INSTALLED="false"
+    say() { :; }
+    fetch() { :; }
+    tee() { cat > /dev/null; }
+    bash() { shift; printf "%s " "$@" > "${STAGE}/called"; }
+    . "$1.scope"
+    printf "called=%s installed=%s" \
+      "$(grep -c -- "${3}" "${STAGE}/called" 2>/dev/null || printf 0)" \
+      "${PACKAGE_INSTALLED}"
+  ' sh "$1" "$2" "$3"
+}
+
+check "a 3.x bootstrap installs the package without a configuration" \
+  "$(bootstrap_scope "${bootstrap_dir}/bootstrap.sh" true --no-config)" \
+  "called=1 installed=true"
+check "a 4.x bootstrap registers only the repository" \
+  "$(bootstrap_scope "${bootstrap_dir}/bootstrap-mpp4.sh" true --repository-only)" \
+  "called=1 installed=false"
+check "a 4.x bootstrap registers the repository with the package switched off" \
+  "$(bootstrap_scope "${bootstrap_dir}/bootstrap-mpp4.sh" false --repository-only)" \
+  "called=1 installed=false"
 
 # --ca-sha256 means the fingerprint of the certificate, not the hash of the
 # file the certificate sits in. The bootstrap holds both and verifies its own

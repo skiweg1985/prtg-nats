@@ -8,7 +8,9 @@
 # package installation from the Paessler repository, rollout of the
 # generated configuration, service start, NATS connection, a repeat run
 # without bootstrap, the return channel that carries sensor logs back to the
-# platform, and the password rotation.
+# platform, and the password rotation. For prtgmpprobe 4.x it checks what
+# holds without a PRTG core - the refusals - and, where PRTG_E2E_CORE_ADDRESS
+# names a core with a probe adapter, provisions the probe on 4.x.
 #
 # Prerequisites: Docker with the ability to start privileged containers
 # (systemd), plus network access to packages.paessler.com and a wildcard
@@ -875,6 +877,97 @@ for connection in data[\"connections\"]:
   sleep 2
 done
 check "the probe reconnected after the rotation" "${reconnected}" "${NATS_USER}"
+
+log "prtgmpprobe 4.x for a new probe"
+# One request line to the probe helper over the restricted management access,
+# the way the platform sends it. The second argument is the input that
+# follows the line: the CA a 4.x probe trusts, or the word system.
+helper_request() {
+  docker exec -i "${ADMIN_CONTAINER}" \
+    ssh -T -i "${RUNTIME_MOUNT}/private/ssh/prtg-nats-mpp-admin" \
+    -o BatchMode=yes -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile="${RUNTIME_MOUNT}/private/ssh/known_hosts" \
+    "prtg-nats-admin@${PROBE_HOSTNAME}" 2>&1 \
+    < <(printf '%s\n' "$1"; printf '%s\n' "$2") || true
+}
+
+# Without a PRTG core there is nothing a 4.x probe could dial: the wizard
+# says so, and the API refuses the invitation instead of handing out a
+# command that fails on the probe.
+check "the wizard learns that 4.x needs a PRTG core" \
+  "$(platform_curl "https://${ADMIN_CONTAINER}/api/v1/probes/enrollment/mpp4" |
+    docker exec -i "${ADMIN_CONTAINER}" python3 -c '
+import json, sys
+answer = json.load(sys.stdin)
+print(answer["adapter"], answer["recommended_major"])
+' 2>&1)" "not_configured 3"
+check "a 4.x invitation without a PRTG core is refused" \
+  "$(platform_curl --output /dev/null --write-out '%{http_code}' \
+    --header 'Content-Type: application/json' \
+    --data '{"nats_username": "mpp-e2e-four", "mpp_major": 4}' \
+    "https://${ADMIN_CONTAINER}/api/v1/probes/enrollment/tokens" 2>/dev/null || true)" \
+  "409"
+
+# A host that already runs a 3.x probe is never provisioned afresh: PRTG would
+# get a second probe and the first would be orphaned with its history.
+check_contains "the helper refuses to provision 4.x over a 3.x probe" \
+  "$(helper_request "$(printf 'mpp-provision\t192.0.2.20\t-\te2e-four\tcheck')" system)" \
+  "already runs prtgmpprobe"
+check_contains "a fourth argument is refused for every other request" \
+  "$(helper_request "$(printf 'status\ta\tb\tc\td')" "")" \
+  "takes at most three arguments"
+
+# The rest needs a PRTG core with a probe adapter (PRTG 26.3.125 or later)
+# that this probe container reaches on UDP or TCP 23563. None is part of the
+# test environment, so it runs only where one is named:
+#
+#   PRTG_E2E_CORE_ADDRESS      address the probe dials
+#   PRTG_E2E_CORE_SERVER_NAME  name in the adapter certificate (optional)
+#   PRTG_E2E_CORE_CA_FILE      CA of that certificate (optional; else system)
+#
+# It replaces the 3.x package on the probe with a 4.x one, as an enrolment for
+# 4.x would install it; the retirement below then removes that.
+if [[ -n "${PRTG_E2E_CORE_ADDRESS:-}" ]]; then
+  core_trust="system"
+  if [[ -n "${PRTG_E2E_CORE_CA_FILE:-}" ]]; then
+    core_trust="$(cat "${PRTG_E2E_CORE_CA_FILE}")"
+  fi
+  core_request="$(printf 'mpp-provision\t%s\t%s\te2e-four' \
+    "${PRTG_E2E_CORE_ADDRESS}" "${PRTG_E2E_CORE_SERVER_NAME:--}")"
+  docker exec "${PROBE_CONTAINER}" bash -c '
+    systemctl stop prtg.mpprobe.service || true
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y prtgmpprobe >/dev/null
+    rm -rf /etc/paessler/mpprobe
+  ' >/dev/null 2>&1 || die "The 3.x package could not be removed"
+
+  provision_check="$(helper_request "${core_request}"$'\tcheck' "${core_trust}")"
+  check_contains "the throwaway check reaches the core" \
+    "${provision_check}" "OK mpp-provision-checked"
+  check "and installs nothing" \
+    "$(docker exec "${PROBE_CONTAINER}" \
+      dpkg-query -W -f '${db:Status-Status}' prtgmpprobe 2>/dev/null || true)" \
+    ""
+
+  provision_output="$(helper_request "${core_request}" "${core_trust}")"
+  check_contains "the probe is provisioned on 4.x" \
+    "${provision_output}" "OK mpp-provisioned"
+  check "it hands back an access token for PRTG" \
+    "$(grep -cE '^access_token=[0-9a-f-]{36}:' <<<"${provision_output}")" "1"
+  check "the 4.x package is installed" \
+    "$(docker exec "${PROBE_CONTAINER}" \
+      dpkg-query -W -f '${Version}' prtgmpprobe 2>/dev/null | cut -c1)" "4"
+  check "the 4.x configuration is in place" \
+    "$(docker exec "${PROBE_CONTAINER}" \
+      test -s /etc/paessler/mpprobe/prtg-probe.toml && printf 'yes')" "yes"
+  check "the service is active" \
+    "$(docker exec "${PROBE_CONTAINER}" \
+      systemctl is-active prtg.mpprobe.service 2>&1)" "active"
+  check_contains "a repeated request reports the probe as it is" \
+    "$(helper_request "${core_request}" "${core_trust}")" \
+    "state=current"
+else
+  printf '  skipped (no PRTG core: set PRTG_E2E_CORE_ADDRESS to provision 4.x)\n'
+fi
 
 # Deliberately last: this takes the probe apart, so nothing can run after it.
 # It is also the only place the uninstall meets a real package manager - a

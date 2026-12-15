@@ -505,6 +505,10 @@ probes.
 PRTG drops NATS with its release 128, so every probe has to run
 `prtgmpprobe` 4.x by then. "Move to probe software 4.x" sits in a 3.x probe's
 menu and, for a selection, under the further actions above the probe list.
+While any probe still runs 3.x, the probe list says how many and narrows the
+list to them on request, so they can be selected together. Nothing moves on
+its own. A new probe can start on 4.x directly - see
+[Add your first probe](../getting-started/add-your-first-probe.md#prtgmpprobe-3x-or-4x).
 
 The move needs to know where the core is: `PRTG_CORE_IP` where it is set,
 because the overlay routes exactly that address, otherwise the host of the
@@ -734,6 +738,12 @@ installed after `apt-get remove`. It also runs the API and the proxy beside
 NATS and sends a sensor log record through the return channel, so the channel
 service's sandbox is checked under a real systemd and the delivery through the
 client certificate check on the proxy is exercised end to end.
+
+For `prtgmpprobe` 4.x it checks the refusals that hold without a PRTG core.
+With `PRTG_E2E_CORE_ADDRESS` set to a core with a probe adapter that the probe
+container reaches - and `PRTG_E2E_CORE_SERVER_NAME` and
+`PRTG_E2E_CORE_CA_FILE` where its certificate needs them - it also replaces
+the 3.x package with a 4.x probe provisioned against that core.
 
 An image update is its own reviewed change. Do not bump version and digest in
 `compose.yaml` to `latest` unchecked.

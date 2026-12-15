@@ -854,6 +854,28 @@ export interface Invitation {
   revoked_at: string | null
   source_ip: string | null
   job_id: string | null
+  /** The prtgmpprobe generation the probe is enrolled with. */
+  mpp_major?: MppMajor
+}
+
+/** 3.x speaks NATS; 4.x connects to the PRTG core directly. */
+export type MppMajor = 3 | 4
+
+/**
+ * Whether a new probe should start on 4.x. The platform connects to the PRTG
+ * core's probe adapter once, with the address, name and CA a probe would be
+ * given; 4.x is recommended only where that works and the overlay carries
+ * the core, so every new probe has a way there.
+ */
+export interface Mpp4Readiness {
+  core_address: string | null
+  server_name: string | null
+  trust: 'ca_bundle' | 'system'
+  adapter: 'ready' | 'unreachable' | 'untrusted' | 'unconfirmed' | 'not_configured'
+  adapter_details: string | null
+  overlay_routes_core: boolean
+  recommended_major: MppMajor
+  checked_at: string
 }
 
 /**
@@ -927,6 +949,7 @@ export interface InvitationRequest {
    * request, and carries a private key to do it.
    */
   overlay_bootstrap?: boolean
+  mpp_major?: MppMajor
   ttl_minutes?: number
 }
 

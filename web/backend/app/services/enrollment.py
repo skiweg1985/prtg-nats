@@ -568,6 +568,7 @@ class EnrollmentService:
             "@@INSTALL_PACKAGE@@": (
                 "true" if record.payload.get("install_package", True) else "false"
             ),
+            "@@MPP_MAJOR@@": "4" if record.payload.get("mpp_major") == 4 else "3",
         }
         values.update(self._overlay_values(record, site))
 
