@@ -42,6 +42,9 @@ router = APIRouter(tags=["restore"])
 Administrator = Annotated[
     Principal, Depends(require_permission(Permission.SYSTEM_RESTORE))
 ]
+MAX_CONTENT_TYPE_BYTES = 1024
+MAX_BOUNDARY_BYTES = 70  # RFC 2046 section 5.1.1
+MAX_PART_HEADER_BYTES = 4096
 
 
 class StoredExport(ApiModel):
@@ -122,14 +125,32 @@ SetupClaim = Annotated[SetupCodeStore, Depends(claim_setup)]
 
 async def _receive(request: Request, path: Path, limit: int) -> str:
     """One file, straight to the volume. FastAPI File would spool before auth."""
-    content_type, options = parse_options_header(request.headers.get("content-type"))
+    raw_type = request.headers.get("content-type", "")
+    if len(raw_type) > MAX_CONTENT_TYPE_BYTES:
+        raise ValidationFailedError(fields=["file"])
+    content_type, options = parse_options_header(raw_type)
     boundary = options.get(b"boundary")
-    if content_type != b"multipart/form-data" or not boundary:
+    if (
+        content_type != b"multipart/form-data"
+        or not boundary
+        or len(boundary) > MAX_BOUNDARY_BYTES
+    ):
         raise ValidationFailedError(fields=["file"])
     name = ""
+    started = False
     complete = False
+    header_bytes = 0
     field = bytearray()
     value = bytearray()
+
+    def append(buffer: bytearray, data: bytes, left: int, right: int) -> None:
+        # One budget across fragments, names, values and separate headers.
+        # Check before slicing: the chunk itself may be as large as the upload.
+        nonlocal header_bytes
+        header_bytes += right - left
+        if header_bytes > MAX_PART_HEADER_BYTES:
+            raise ValidationFailedError(fields=["file"])
+        buffer.extend(data[left:right])
 
     def header() -> None:
         nonlocal name
@@ -146,8 +167,10 @@ async def _receive(request: Request, path: Path, limit: int) -> str:
         complete = True
 
     def start() -> None:
-        if name:
+        nonlocal started
+        if started:
             raise ValidationFailedError(fields=["file"])
+        started = True
 
     def write(data: bytes, left: int, right: int) -> None:
         if not name:
@@ -161,8 +184,8 @@ async def _receive(request: Request, path: Path, limit: int) -> str:
             boundary,
             {
                 "on_part_begin": start,
-                "on_header_field": lambda data, a, b: field.extend(data[a:b]),
-                "on_header_value": lambda data, a, b: value.extend(data[a:b]),
+                "on_header_field": lambda data, a, b: append(field, data, a, b),
+                "on_header_value": lambda data, a, b: append(value, data, a, b),
                 "on_header_end": header,
                 "on_part_data": write,
                 "on_end": end,

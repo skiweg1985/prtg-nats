@@ -13,6 +13,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select
 
 from app.api.deps.common import get_docker_adapter
+from app.api.v1.routes import restore as restore_routes
 from app.core.config import Settings
 from app.core.permissions import RoleName
 from app.domain.enums import AuditResult, JobStatus
@@ -107,6 +108,58 @@ async def test_upload_size_and_claim_release(
     assert not list((settings.runtime_dir / "restore-staging").iterdir())
     response = await client.post(SETUP, headers=HEADERS, json={})
     assert response.status_code == 422
+    assert SetupCodeStore(settings).matches(SETUP_CODE)
+
+
+@pytest.mark.parametrize("boundary_length", [71, 2048])
+async def test_upload_rejects_long_boundaries_before_parsing(
+    client: AsyncClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    boundary_length: int,
+) -> None:
+    def unexpected(*args, **kwargs):
+        pytest.fail("parsed an oversized multipart header")
+
+    monkeypatch.setattr(restore_routes, "MultipartParser", unexpected)
+    if boundary_length == 2048:
+        monkeypatch.setattr(restore_routes, "parse_options_header", unexpected)
+    response = await client.post(
+        SETUP + "/uploads",
+        headers={
+            **HEADERS,
+            "Content-Type": "multipart/form-data; boundary=" + "a" * boundary_length,
+        },
+        content=b"unused",
+    )
+    assert response.status_code == 422
+    assert SetupCodeStore(settings).matches(SETUP_CODE)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        b"x" * 2048,
+        b"X-Value: " + b"x" * 2048,
+        b"X-First: " + b"y" * 2048 + b"\r\nX-Next: ",
+    ],
+    ids=["name", "value", "combined"],
+)
+async def test_upload_bounds_header_fragments_before_reading_the_file(
+    client: AsyncClient, settings: Settings, prefix: bytes
+) -> None:
+    async def stream():
+        yield b"--abc\r\n" + prefix
+        yield b"x" * 2049
+        pytest.fail("read past the multipart header limit")
+
+    response = await client.post(
+        SETUP + "/uploads",
+        headers={**HEADERS, "Content-Type": "multipart/form-data; boundary=abc"},
+        content=stream(),
+    )
+    assert response.status_code == 422
+    assert not list((settings.runtime_dir / "restore-staging").iterdir())
     assert SetupCodeStore(settings).matches(SETUP_CODE)
 
 
