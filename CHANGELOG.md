@@ -3,6 +3,32 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.4 - test version (2026-12-15)
+
+This test version on `dev` lets you choose which versions an installation
+takes. Until now every installation followed the tip of its branch; now the
+*Updates* page offers an update channel: *Stable* takes releases only,
+*Preview* test versions and releases, *Development* every merged state of
+`dev`.
+
+- An installation that never chose a channel keeps its behaviour: a checkout
+  on `main` becomes *Stable*, any other *Development*. Changing the channel
+  installs nothing by itself. A channel whose newest version is older than
+  the installed one offers no update until it has caught up, so switching
+  never downgrades. `PRTG_NATS_WEB_UPDATE_BRANCH` no longer has an effect;
+  if it is still set, the API logs a warning.
+- The *Updates* page keeps the release notes of the installed version under
+  the version details, so they remain readable after the update.
+- A probe on `prtgmpprobe` 4.x shows its PRTG access token on its page, with
+  a copy button. Before, the token only appeared in the log of the migration
+  job. The probe needs helper 27 for it.
+- A 4.x probe is no longer marked degraded because it has no NATS
+  connection; it does not use NATS. Its session with the PRTG core decides
+  instead, and the NATS connection reads "Not used".
+
+The update adds a database migration for the update channel. To return to
+`v0.2.0-dev.3`, restore the runtime archive taken before the update first.
+
 ## 0.2.0-dev.3 - test version (2026-12-15)
 
 This test version on `dev` shows release notes before an update. The
