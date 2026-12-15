@@ -86,6 +86,7 @@ def _summary_out(summary: ProbeSummary) -> ProbeSummaryOut:
 def _detail_out(detail: ProbeDetail) -> ProbeDetailOut:
     return ProbeDetailOut(
         summary=_summary_out(detail.summary),
+        prtg=detail.summary.prtg,
         inventory=ProbeInventoryOut(
             ssh_host=detail.inventory.ssh_host,
             ssh_port=detail.inventory.ssh_port,
@@ -614,9 +615,7 @@ async def update_probe(
         record.notes = payload.notes
     if payload.labels is not None:
         record.labels = payload.labels
-    # The one manual state the platform cannot observe: the access key entered
-    # in PRTG and the probe approved there. Who ticked it and when is the
-    # whole value of the record.
+    # Keep the fallback even while the PRTG API supplies the status.
     if payload.prtg_registered is True:
         record.prtg_registered_at = datetime.now(UTC)
         record.prtg_registered_by = principal.username

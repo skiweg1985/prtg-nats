@@ -25,6 +25,7 @@ from app.domain.enums import (
     ProbeStatus,
     ServiceState,
 )
+from app.domain.prtg_status import PrtgStatus
 from app.infrastructure.probe_helper import (
     CURRENT_HELPER_VERSION,
     HelperResponse,
@@ -572,6 +573,7 @@ class ProbeSummary:
     deviation_count: int
     observed_at: datetime | None
     stale: bool
+    prtg: PrtgStatus
     running_job_id: str | None = None
     error_code: str | None = None
     helper_version: int | None = None
@@ -581,10 +583,7 @@ class ProbeSummary:
     # A newer probe package than the installed one, as far as the fleet knows,
     # or None when the probe is current.
     package_update: str | None = None
-    # The operator's tick that the access key was entered in PRTG and the
-    # probe approved there. Not part of the status: a probe without it is
-    # healthy here and invisible over there, which is exactly why it needs
-    # its own signal.
+    # Kept for older clients. New ones read the derived status above.
     prtg_registered: bool = False
     # The last management answer came over the overlay, recently enough to
     # count as current. The list marks these so a probe whose tunnel quietly

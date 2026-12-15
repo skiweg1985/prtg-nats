@@ -109,6 +109,7 @@ class Settings(BaseSettings):
     # --- Background work ----------------------------------------------------
     job_worker_count: int = 4
     inventory_sync_interval_seconds: int = 60
+    prtg_status_interval_seconds: int = Field(default=60, ge=1)
     # How often to ask the repository whether the branch has moved. Hourly by
     # default: an update is something an operator decides to do, not something
     # they need to hear about within the minute. 0 turns the check off, for an

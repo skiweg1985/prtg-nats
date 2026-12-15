@@ -2,9 +2,9 @@
 
 PRTG exposes no probe GID anywhere, so the platform cannot find a probe there
 by the identity it knows. Instead each probe is linked once to its PRTG object
-id - suggested by name, confirmed by a person - and the current name is read
-by that id from then on. These tests pin down that bargain: the link lives in
-the runtime inventory, nothing links silently, the token never leaves the
+id and the current name is read by that id from then on. These tests cover
+the manual path: the link lives in the runtime inventory, the pick list
+does not itself link anything, the token never leaves the
 private area, and every way of not knowing the name says why.
 
 PRTG itself is a recorded-shape fake behind an httpx transport; the item
@@ -157,6 +157,7 @@ async def test_the_token_is_kept_private_and_never_returned(
     saved = await configure(client)
     assert saved.json() == {
         "core_url": CORE_URL,
+        "web_url": "https://prtg.example.test",
         "token_configured": True,
         "ca_bundle_configured": False,
     }
@@ -176,6 +177,29 @@ async def test_the_token_is_kept_private_and_never_returned(
     )
     assert len(events.json()) == 1
     assert TOKEN not in events.text
+
+
+async def test_web_url_follows_the_core_unless_overridden(
+    client: AsyncClient, settings: Settings
+) -> None:
+    await sign_in(client)
+    await configure(client, core_url="https://[2001:db8::1]:1616/api/v2")
+    assert (await client.get("/api/v1/prtg/settings")).json()[
+        "web_url"
+    ] == "https://[2001:db8::1]"
+    ui = "https://ui.example.test:8443/prtg"
+    saved = await client.put("/api/v1/prtg/settings", json={"web_url": ui + "/"})
+    assert saved.json()["web_url"] == ui
+    assert f"WEB_URL={ui}\n" in PrtgCoreStore(settings).settings_path.read_text()
+    assert (await configure(client)).json()["web_url"] == ui
+
+    refused = await client.put(
+        "/api/v1/prtg/settings", json={"web_url": "javascript:alert(1)"}
+    )
+    assert refused.status_code == 422
+    assert (await client.get("/api/v1/prtg/settings")).json()["web_url"] == ui
+    reset = await client.put("/api/v1/prtg/settings", json={"web_url": None})
+    assert reset.json()["web_url"] == "https://prtg.example.test"
 
 
 async def test_saving_without_a_token_keeps_the_one_stored(
@@ -338,7 +362,7 @@ async def test_a_confirmed_link_is_kept_in_the_runtime_inventory(
 ) -> None:
     write_probe_inventory(project_dir, PROBE, probe_name="berlin-01")
     await sign_in(client)
-    await configure(client)
+    await configure(client, web_url="https://ui.example.test:8443/prtg/")
     probe_id = (await probe_ids(client))[PROBE]
 
     linked = await client.put(
@@ -350,11 +374,27 @@ async def test_a_confirmed_link_is_kept_in_the_runtime_inventory(
     assert "PRTG_OBJECT_ID=2041\n" in inventory
     detail = await client.get(f"/api/v1/probes/{probe_id}")
     assert detail.json()["inventory"]["prtg_object_id"] == "2041"
+    status = detail.json()["prtg"]
+    assert status == detail.json()["summary"]["prtg"]
+    assert status["state"] == "connected"
+    assert status["checked_at"] is not None
+    assert status["object_url"] == "https://ui.example.test:8443/prtg/probe.htm?id=2041"
+    assert status["last_attempt"] is None
+    assert len(prtg.requests) == 1
+
+    await link(client, probe_id, "2042")
+    listing = (await client.get("/api/v1/probes")).json()
+    assert listing[0]["prtg"]["state"] == "disconnected"
+    assert listing[0]["prtg"]["object_id"] == "2042"
 
     removed = await client.delete(f"/api/v1/probes/{probe_id}/prtg-link")
     assert removed.status_code == 204, removed.text
     detail = await client.get(f"/api/v1/probes/{probe_id}")
     assert detail.json()["inventory"]["prtg_object_id"] is None
+    assert detail.json()["prtg"]["state"] == "unknown"
+    assert detail.json()["prtg"]["checked_at"] is None
+    assert detail.json()["prtg"]["object_url"] is None
+    assert len(prtg.requests) == 2
 
 
 async def test_a_hand_entered_id_is_checked_against_prtg(

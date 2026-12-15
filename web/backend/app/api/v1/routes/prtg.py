@@ -9,14 +9,17 @@ delays one column and not the page.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import Field
+from sqlalchemy import update
 
 from app.api.deps.common import (
     AuditDep,
+    DbSession,
     PrincipalDep,
     ProbeServiceDep,
     RuntimeDep,
@@ -25,6 +28,7 @@ from app.api.deps.common import (
 )
 from app.api.schemas.common import ApiModel
 from app.core.permissions import Permission
+from app.domain.prtg_status import normalise_prtg_status
 from app.infrastructure.prtg_core import PrtgCoreStore
 from app.infrastructure.runtime_files import ProbeInventory, RuntimeFileStore
 from app.persistence.models.inventory import ProbeRecord
@@ -36,9 +40,9 @@ router = APIRouter(prefix="/prtg", tags=["prtg"])
 probe_router = APIRouter(prefix="/probes", tags=["prtg"])
 
 
-def get_prtg_transport() -> httpx.AsyncBaseTransport | None:
-    """None means the real network. Tests replace this with a fake core."""
-    return None
+def get_prtg_transport(request: Request) -> httpx.AsyncBaseTransport | None:
+    """Use the same core as the worker, including in the guide demo."""
+    return getattr(request.app.state, "prtg_transport", None)
 
 
 def get_prtg_store(settings: SettingsDep) -> PrtgCoreStore:
@@ -62,6 +66,7 @@ PrtgNamesDep = Annotated[PrtgNameService, Depends(get_prtg_names)]
 
 class PrtgSettingsOut(ApiModel):
     core_url: str | None
+    web_url: str | None
     # Whether a token is stored - never the token. There is no endpoint that
     # returns it: it is entered in PRTG's own interface and pasted here, and
     # the place to see it again is PRTG.
@@ -71,6 +76,7 @@ class PrtgSettingsOut(ApiModel):
 
 class PrtgSettingsIn(ApiModel):
     core_url: str | None = Field(default=None, max_length=512)
+    web_url: str | None = Field(default=None, max_length=512)
     # Left out or empty keeps the stored token; the form never shows it.
     token: str | None = Field(default=None, max_length=4096)
     clear_token: bool = False
@@ -82,6 +88,7 @@ def _settings_out(store: PrtgCoreStore) -> PrtgSettingsOut:
     current = store.read()
     return PrtgSettingsOut(
         core_url=current.core_url,
+        web_url=current.web_url,
         token_configured=current.token is not None,
         ca_bundle_configured=current.ca_bundle_path is not None,
     )
@@ -99,25 +106,37 @@ async def read_prtg_settings(
 async def write_prtg_settings(
     payload: PrtgSettingsIn,
     store: PrtgStoreDep,
+    db: DbSession,
     audit: AuditDep,
     _: Annotated[PrincipalDep, Depends(require_permission(Permission.SYSTEM_SETTINGS))],
 ) -> PrtgSettingsOut:
-    before = _settings_out(store).model_dump()
+    before = _settings_out(store)
     store.write(
-        core_url=payload.core_url,
+        core_url=payload.core_url
+        if "core_url" in payload.model_fields_set
+        else before.core_url,
+        web_url=(payload.web_url or "")
+        if "web_url" in payload.model_fields_set
+        else None,
         token=payload.token,
         clear_token=payload.clear_token,
         ca_bundle=payload.ca_bundle,
         clear_ca_bundle=payload.clear_ca_bundle,
     )
     after = _settings_out(store)
-    # Flags only. Whether a token is set is worth a record; its value is not
-    # something an immutable audit trail may ever hold.
+    if before.core_url != after.core_url:
+        # An object id on a different core says nothing about this probe.
+        await db.execute(
+            update(ProbeRecord)
+            .where(ProbeRecord.prtg_status.is_not(None))
+            .values(prtg_status=None, prtg_status_checked_at=None)
+        )
+    # Audit URLs and flags only. The token must never enter the audit trail.
     audit.record(
         action="prtg.settings.update",
         object_type="system",
         object_label="prtg",
-        before=before,
+        before=before.model_dump(),
         after=after.model_dump(),
     )
     return after
@@ -272,6 +291,8 @@ async def link_prtg_object(
     """Link the probe to its PRTG object, after PRTG confirmed the id."""
     record, inventory = await _probe(probe_id, probes, runtime)
     linked = await names.link(inventory, payload.object_id)
+    record.prtg_status = normalise_prtg_status(linked.status_in_prtg)
+    record.prtg_status_checked_at = datetime.now(UTC)
     _audit_link(
         audit, "probe.prtg_link", record, inventory.prtg_object_id, linked.object_id
     )
@@ -289,4 +310,6 @@ async def unlink_prtg_object(
 ) -> None:
     record, inventory = await _probe(probe_id, probes, runtime)
     names.unlink(inventory)
+    record.prtg_status = None
+    record.prtg_status_checked_at = None
     _audit_link(audit, "probe.prtg_unlink", record, inventory.prtg_object_id, None)

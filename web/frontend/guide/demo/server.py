@@ -147,10 +147,9 @@ async def heartbeats(base_url: str, fake_world: fakes.FakeWorld) -> None:
 async def main() -> None:
     fake_world, docker = install_fakes()
 
-    from app.api.v1.routes.prtg import get_prtg_transport
     from app.main import app
 
-    app.dependency_overrides[get_prtg_transport] = fakes.prtg_transport
+    app.state.prtg_transport = fakes.prtg_transport()
 
     config = uvicorn.Config(
         from_workstation(app),
@@ -180,6 +179,8 @@ async def main() -> None:
     try:
         if not marker.exists():
             await seed.seed(base_url, STATE, fake_world, docker)
+            # The first scheduled pass ran before the core was configured.
+            await app.state.prtg_status_sync.run_once()
             marker.write_text(uuid.uuid4().hex + "\n", encoding="utf-8")
             logging.getLogger("demo").warning("demo seeded")
         await seed.after_start(base_url, STATE, fake_world, docker)

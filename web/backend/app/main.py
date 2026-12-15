@@ -44,6 +44,7 @@ from app.services.overlay import OverlayService
 from app.services.provisioning import ProvisioningService
 from app.workers.inventory_sync import InventorySync
 from app.workers.job_runner import JobRunner
+from app.workers.prtg_status_sync import PrtgStatusSync
 from app.workers.sensor_log_cleanup import SensorLogCleanup
 from app.workers.stack_recovery import settle_interrupted_update
 from app.workers.update_check import UpdateCheck
@@ -121,11 +122,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         docker=docker,
     )
 
+    prtg_sync = PrtgStatusSync(
+        settings=settings,
+        runtime=runtime,
+        transport=getattr(app.state, "prtg_transport", None),
+    )
     updates = UpdateCheck(settings=settings, docker=docker)
     sensor_log_cleanup = SensorLogCleanup(settings=settings)
 
     app.state.job_runner = runner
     app.state.inventory_sync = sync
+    app.state.prtg_status_sync = prtg_sync
     app.state.update_check = updates
 
     # Before the runner, and that order is load-bearing. An update replaces
@@ -162,6 +169,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     await runner.start()
     await sync.start()
+    await prtg_sync.start()
     await updates.start()
     await sensor_log_cleanup.start()
     logger.info(
@@ -178,6 +186,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         await sensor_log_cleanup.stop()
         await updates.stop()
+        await prtg_sync.stop()
         await sync.stop()
         await runner.stop()
         await dispose_engine()

@@ -1,4 +1,4 @@
-"""Reading probe names from the PRTG core through its API v2.
+"""Reading probe names and status from the PRTG core through its API v2.
 
 Read-only by design. PRTG is where probes are named, and this platform only
 looks: every request here is a GET, and there is no code path that could
@@ -16,7 +16,7 @@ Two facts about PRTG shaped this module, both checked against a real core:
   ``/probes/{id}``, its overview and schema) and not through the classic
   ``getobjectproperty.htm``. A probe cannot be found there by the identity
   this platform knows, which is why each probe is linked to its PRTG object
-  id once, by a person, and looked up by that id.
+  id once and looked up by that id even after a rename.
 - A core's certificate is often issued by an internal CA and names a host,
   not an address. Verification therefore takes an optional CA bundle and is
   never switched off - a token sent to an unverified peer is a token handed
@@ -68,6 +68,7 @@ class PrtgCoreSettings:
     # Excluded from repr so a stray log line of the settings cannot carry it.
     token: str | None = field(default=None, repr=False)
     ca_bundle_path: Path | None = None
+    web_url: str | None = None
 
     @property
     def usable(self) -> bool:
@@ -81,21 +82,39 @@ class PrtgProbe:
     status: str | None
 
 
-def normalise_core_url(value: str) -> str:
-    """``https://host[:port]``, with any ``/api/v2`` an operator pasted removed.
-
-    HTTPS only: the token travels in every request header.
-    """
+def _https_base(value: str, field_name: str) -> str:
     candidate = value.strip().rstrip("/")
-    parts = urlsplit(candidate)
-    if parts.scheme != "https" or not parts.hostname:
-        raise ValidationFailedError(
-            fields=["core_url"], details="the PRTG core URL must start with https://"
-        )
-    path = parts.path.rstrip("/")
-    if path.endswith(API_PREFIX):
-        path = path[: -len(API_PREFIX)]
-    return f"https://{parts.netloc}{path}"
+    try:
+        parts = urlsplit(candidate)
+        if (
+            parts.scheme == "https"
+            and parts.hostname
+            and parts.port != 0
+            and parts.username is None
+            and not parts.query
+            and not parts.fragment
+            and not any(char.isspace() for char in candidate)
+        ):
+            return f"https://{parts.netloc}{parts.path}"
+    except ValueError:
+        # urlsplit and parts.port reject malformed IPv6 addresses and ports.
+        pass
+    raise ValidationFailedError(
+        fields=[field_name], details="expected an HTTPS base URL for PRTG"
+    )
+
+
+def normalise_core_url(value: str) -> str:
+    """Remove any ``/api/v2`` an operator pasted along with the address."""
+    return _https_base(value, "core_url").removesuffix(API_PREFIX)
+
+
+def _default_web_url(core_url: str | None) -> str | None:
+    host = urlsplit(core_url).hostname if core_url else None
+    if not host:
+        return None
+    # The classic UI normally listens on 443, independently of API v2.
+    return f"https://[{host}]" if ":" in host else f"https://{host}"
 
 
 def validate_ca_bundle(value: str) -> str:
@@ -145,11 +164,13 @@ class PrtgCoreStore:
 
     def read(self) -> PrtgCoreSettings:
         values = read_env_file(self.settings_path)
+        core_url = values.get("CORE_URL") or None
         token = None
         if self.token_path.is_file():
             token = self.token_path.read_text(encoding="utf-8").strip() or None
         return PrtgCoreSettings(
-            core_url=values.get("CORE_URL") or None,
+            core_url=core_url,
+            web_url=values.get("WEB_URL") or _default_web_url(core_url),
             token=token,
             ca_bundle_path=(
                 self.ca_bundle_path if self.ca_bundle_path.is_file() else None
@@ -160,6 +181,7 @@ class PrtgCoreStore:
         self,
         *,
         core_url: str | None,
+        web_url: str | None = None,
         token: str | None = None,
         clear_token: bool = False,
         ca_bundle: str | None = None,
@@ -175,6 +197,11 @@ class PrtgCoreStore:
         old bundle, and the next read would send the token to it.
         """
         url = normalise_core_url(core_url) if core_url else ""
+        if web_url is None:
+            # Older clients omit this field. Keep an override, not a computed
+            # default that would pin the previous core's host.
+            web_url = read_env_file(self.settings_path).get("WEB_URL")
+        web = _https_base(web_url, "web_url") if web_url else ""
         bundle = (
             validate_ca_bundle(ca_bundle) if ca_bundle and not clear_ca_bundle else None
         )
@@ -183,7 +210,7 @@ class PrtgCoreStore:
         _write_private(
             self.settings_path,
             "# Written by prtg-nats. Change it through the interface.\n"
-            f"CORE_URL={url}\n",
+            f"CORE_URL={url}\nWEB_URL={web}\n",
         )
         if clear_token:
             self.token_path.unlink(missing_ok=True)
@@ -287,7 +314,8 @@ class PrtgCoreClient:
             # The text of the exception names hosts, addresses and proxies of
             # the network behind this platform. It stays in the server log;
             # clients, jobs and the audit trail get the kind of failure.
-            logger.warning(
+            # The periodic sync warns on transitions, not every failed read.
+            logger.debug(
                 "PRTG core unreachable",
                 extra={
                     "error": type(exc).__name__,
@@ -320,6 +348,9 @@ def _probe_from(item: Any) -> PrtgProbe | None:
     object_id = item.get("id")
     name = item.get("name")
     if not isinstance(object_id, str | int) or not isinstance(name, str):
+        return None
+    # A list item can now become a runtime link without a get_probe() first.
+    if not OBJECT_ID_PATTERN.fullmatch(str(object_id)):
         return None
     # The list endpoint returns probes only; an item that says otherwise is
     # left out. get_probe() is stricter and requires the kind to be named.

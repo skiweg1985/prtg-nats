@@ -87,13 +87,22 @@ def get_auth_service(db: DbSession, settings: SettingsDep) -> AuthService:
 
 
 def get_probe_service(
+    request: Request,
     db: DbSession,
     settings: SettingsDep,
     runtime: RuntimeDep,
     helper: HelperDep,
     catalog: CatalogDep,
 ) -> ProbeService:
-    return ProbeService(db, settings, runtime, helper, catalog)
+    sync = getattr(request.app.state, "prtg_status_sync", None)
+    return ProbeService(
+        db,
+        settings,
+        runtime,
+        helper,
+        catalog,
+        prtg_attempt=sync.last_attempt if sync else None,
+    )
 
 
 def get_job_service(db: DbSession, broadcaster: BroadcasterDep) -> JobService:

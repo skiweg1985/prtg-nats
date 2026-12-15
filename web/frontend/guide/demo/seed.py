@@ -170,11 +170,6 @@ async def seed(
                 },
             )
             await admin.job(await admin.call("POST", "/system/setup"), timeout=180)
-            await admin.call(
-                "PUT",
-                "/prtg/settings",
-                {"core_url": world.PRTG_CORE_URL, "token": world.PRTG_TOKEN},
-            )
 
         with timeline.at(21, 9, 40):
             for account in (olga_account, viktor_account):
@@ -210,11 +205,18 @@ async def seed(
 
         with timeline.at(19, 14, 20):
             for spec in world.PROBES:
-                patch: dict[str, Any] = {}
                 if spec.prtg_registered:
-                    patch["prtg_registered"] = True
-                if patch:
-                    await olga.call("PATCH", f"/probes/{ids[spec.username]}", patch)
+                    await olga.call(
+                        "PATCH",
+                        f"/probes/{ids[spec.username]}",
+                        {"prtg_registered": True},
+                    )
+            await admin.call(
+                "PUT",
+                "/prtg/settings",
+                {"core_url": world.PRTG_CORE_URL, "token": world.PRTG_TOKEN},
+            )
+            for spec in world.PROBES:
                 if spec.prtg_object_id:
                     await olga.call(
                         "PUT",
@@ -910,7 +912,12 @@ _PRESENT_TABLES = {
     "alembic_version",
     "login_attempt",
 }
-_NEVER_SHIFTED = {"locked_until", "last_seen_at", "observed_at"}
+_NEVER_SHIFTED = {
+    "locked_until",
+    "last_seen_at",
+    "observed_at",
+    "prtg_status_checked_at",
+}
 # Columns that move by the phase of their own value rather than the row's: a
 # sign-in this morning on an account created three weeks ago.
 _SELF_ANCHORED = {"last_login_at"}

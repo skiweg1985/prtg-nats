@@ -1,7 +1,7 @@
 ---
 title: REST API
 role: developer
-updated: 2026-12-15
+updated: 2026-12-15T07:50:10Z
 ---
 
 # REST API
@@ -136,10 +136,14 @@ comes back up, so its status passes through `detached` on the way. See
 | --- | --- |
 | `GET /probes` | the table, entirely from cached state |
 | `GET /probes/{id}` | detail with sensors and deviations; `inventory.prtg_object_id` is the PRTG link |
-| `PATCH /probes/{id}` | display name, notes, labels, the PRTG tick |
+| `PATCH /probes/{id}` | display name, notes, labels, fallback registration in PRTG |
 | `POST /probes/{id}/refresh` | ask this probe now, synchronously |
 | `GET /probes/{id}/status` | path, system and MPP service, asked live - see below |
 | `GET`/`PUT /probes/{id}/desired-state` | what should be true - no UI, for automation |
+| `POST /probes/{id}/reconcile?dry_run=true` | the plan, before anything runs |
+| `POST /probes/{id}/sensors/{name}/remove` | remove one sensor → job |
+| `DELETE /probes/{id}` | unenrol the probe → job |
+| `GET /probes/{id}/access-key` | the PRTG access key, audited |
 
 Two deviation kinds cover states a green job hides: `interface_missing` (a
 sensor that needs a wireless interface is installed and the probe holds none
@@ -148,20 +152,33 @@ listening). Neither joins the automatic reconciliation plan - reserving an
 interface is a decision about a specific interface, and an inactive helper
 wants a look rather than a blind redeploy. Every deviation also carries
 `remediation`, a token naming the fix.
-| `POST /probes/{id}/reconcile?dry_run=true` | the plan, before anything runs |
-| `POST /probes/{id}/sensors/{name}/remove` | remove one sensor → job |
-| `DELETE /probes/{id}` | unenrol the probe → job |
-| `GET /probes/{id}/access-key` | the PRTG access key, audited |
 
-`prtg_registered` on the PATCH is the operator's own tick for the two steps
-the platform cannot take or see: the access key entered in PRTG and the probe
-approved there. `true` records who ticked and when, `false` clears it, absent
-leaves it. A prtgmpprobe 4.x probe ticks itself: once it reports a session
-with the PRTG core (`core_session` below), the platform sets
-`prtg_registered_at` and leaves `prtg_registered_by` empty, because nobody
-ticked it. The summary carries `prtg_registered`, the detail `..._at`/`.._by`,
-and the dashboard counts `probe_pending` (stuck mid-enrolment) and
-`probe_prtg_missing` (enrolled here, never registered over there).
+Each row of `GET /probes` carries `prtg`. The detail returns the same object
+as `prtg` and `summary.prtg`. Neither endpoint waits for the PRTG core.
+
+| Field | Meaning |
+| --- | --- |
+| `source` | `api` when a core URL and token are configured, `manual` otherwise |
+| `state` | With `api`: `connected`, `pending_approval`, `disconnected`, `not_found`, `ambiguous` or `unknown` (no observation yet). With `manual`: `registered` or `not_registered` |
+| `object_id` | The linked PRTG object id as a string, or `null` |
+| `object_url` | `{web_url}/probe.htm?id={object_id}`, or `null` without the API or link |
+| `checked_at`, `stale` | UTC time of the last successful observation, or `null`. `stale` becomes true when the observation is older than three sync intervals |
+| `last_attempt`, `last_attempt_at` | Result of the latest periodic read (`ok`, `unreachable` or `rejected`) and its UTC time. Both are `null` before the first attempt since startup and for `manual` |
+| `registered_at`, `registered_by` | Time and account for the fallback registration. Both are `null` for `api` or without a registration. An automatic registration has no account |
+
+A failed read leaves `state` and `checked_at` intact. Only `CONNECTED` and
+`PENDING_APPROVAL` map to `connected` and `pending_approval`; other connection
+states, including `PROBE_DISCONNECTED`, count as `disconnected`. The dashboard
+excludes platform states `pending` and `enrolled` from `probe_prtg_missing`.
+It counts the remaining probes unless they are `connected` or, in manual
+mode, `registered`.
+
+`PATCH /probes/{id}` still accepts `prtg_registered`. `true` records who
+marked the probe and when, `false` clears the registration and omitting it
+keeps it. A prtgmpprobe 4.x probe that reports a session with the PRTG core
+(`core_session` below) sets a missing registration automatically. The summary
+keeps `prtg_registered` and the detail keeps `prtg_registered_at` and
+`prtg_registered_by` for clients that read the fallback directly.
 
 Actions go through `POST /probes/actions/{action}` with a body of
 `{"probe_ids": [...]}` - one job holding one lock per probe, the shape a
@@ -345,24 +362,35 @@ fresh invitation and the one-liner on its console - see
 
 ### Name in PRTG
 
-Read-only towards PRTG: every request to the core is a `GET`. None of these
-endpoints is a job - each is one short request, and none changes anything
-here except the link.
+Every request to PRTG is a `GET`. The name and candidate endpoints read the
+core directly. The periodic status sync reads the list once for all probes.
 
 | | Permission | |
 | --- | --- | --- |
-| `GET /prtg/settings` | `system.read` | core URL, `token_configured`, `ca_bundle_configured` - never the token |
-| `PUT /prtg/settings` | `system.settings` | `core_url`, `token`, `clear_token`, `ca_bundle`, `clear_ca_bundle`; a token or bundle left out stays as it is. Audited as `prtg.settings.update`, flags only |
+| `GET /prtg/settings` | `system.read` | `core_url`, effective `web_url`, `token_configured`, `ca_bundle_configured` - never the token |
+| `PUT /prtg/settings` | `system.settings` | `core_url`, `web_url`, `token`, `clear_token`, `ca_bundle`, `clear_ca_bundle`. Omitted values stay as they are. Audited as `prtg.settings.update` with URLs and flags only |
 | `GET /prtg/probe-names` | `probe.read` | the name in PRTG of every linked probe, from one request to the core |
 | `GET /probes/{id}/prtg-name` | `probe.read` | this probe's name in PRTG, read by its object id |
 | `GET /probes/{id}/prtg-link/candidates` | `probe.update` | PRTG probes not yet linked to another probe here, and `suggested_object_id` where exactly one has the enrollment name |
 | `PUT /probes/{id}/prtg-link` | `probe.update` | `{"object_id": "2041"}` - checked against PRTG and against the other links, then stored in the inventory. Audited as `probe.prtg_link` |
 | `DELETE /probes/{id}/prtg-link` | `probe.update` | remove the link. Audited as `probe.prtg_unlink` |
 
+`web_url` defaults to the HTTPS address of the core host without its API port
+or path. Send `null` or an empty string to reset an override. Changing
+`core_url` clears the cached observations.
+
+The sync links a probe automatically if exactly one available PRTG object
+matches its enrolment name. It records `probe.prtg_link` as `system`. More
+than one match gives `ambiguous`; no match gives `not_found`. A linked id
+missing from PRTG also gives `not_found` and stays linked. A manual link
+updates the cached status immediately. Unlinking clears it to `unknown` until
+the next sync, when the same name matching rules apply again.
+
 A name answer carries `state`, `object_id`, `enrollment_name`, `name_in_prtg`,
 `status_in_prtg` (PRTG's own word for the probe's connection, such as
-`CONNECTED` or `PENDING_APPROVAL`) and `differs`. Not knowing the name is not an error and answers 200 with one
-of these states: `not_configured` (no core URL or no token), `not_linked`,
+`CONNECTED` or `PENDING_APPROVAL`) and `differs`. When the name is unknown,
+the endpoint returns 200 with one of these states: `not_configured` (no core
+URL or no token), `not_linked`,
 `unreachable` (no answer, TLS failed, or an unexpected answer), `rejected`
 (the core refused the token) or `not_found` (PRTG has no probe with that id
 any more). The list carries one `state` for all names, since one request
