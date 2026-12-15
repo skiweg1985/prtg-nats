@@ -186,6 +186,11 @@ Both are recorded in the journal under `prtg-nats-overlay`, like the source
 port moves. They need probe helper version 21: the platform offers the
 update, and a sensor rollout brings a probe up to it first.
 
+The probe runs only one overlay change at a time. If the watcher is running,
+a request to reconfigure or remove the tunnel waits for it. If the timer or
+wg-quick's `PostUp` starts the watcher during a change, that run skips the
+check. The process bringing the interface up applies the routing rules itself.
+
 ## 4. Read what it is doing
 
 **Infrastructure → Overlay** lists every peer with two separate answers: the

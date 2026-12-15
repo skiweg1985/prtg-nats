@@ -63,8 +63,25 @@ That prevents the situations that used to need a written rule:
 - a credential rotation during a probe onboarding;
 - a probe being removed while a job is working on it.
 
-A lock has a lease. If a worker dies, the lease expires and a reaper frees the
-resource - a crashed process cannot lock a probe out for the rest of the day.
+A job lock has a lease. If a worker dies, the lease expires and a reaper frees
+the resource for the next job.
+
+The probe helper also protects the MPP configuration when a request comes
+from outside the job queue. Staging credentials or a complete configuration
+reserves it until commit or rollback. The helper rejects a competing change
+and names the active transaction. A rollback for a different transaction
+cannot overwrite the running configuration.
+
+This reservation survives a lost SSH connection. If the original operation
+has stopped, use the exact id from `Configuration transaction ID is active`
+to roll it back on the probe, then retry the job:
+
+```bash
+printf 'rollback\t%s\n' ID | sudo /usr/local/sbin/prtg-nats-probe-helper
+```
+
+If the service fails to restart during rollback, the helper keeps the snapshot.
+Correct the service failure and repeat the rollback with the same id.
 
 ## Live output
 

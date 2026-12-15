@@ -1486,6 +1486,8 @@ sensor_commit_retry_lock_order() {
 check "a tombstoned commit locks before inspecting its transaction" \
   "$(sensor_commit_retry_lock_order)" "lock-first"
 
+timeout 30 bash tests/check-helper-locks.sh
+
 # The overlay functions of the shipped helper, for the scenarios below. The
 # watcher is a heredoc inside render_overlay_watch, so that one is cut at the
 # heredoc's end rather than at the first closing brace.
@@ -1510,6 +1512,8 @@ overlay_watch_self_heal_scenario() {
   local sandbox=""
   sandbox="$(mktemp -d)"
   (
+    # shellcheck disable=SC2034  # used by the sourced watcher refresh
+    STATE_DIR="${sandbox}"
     OVERLAY_CONFIG_ENV="${sandbox}/overlay.env"
     OVERLAY_WATCH_PATH="${sandbox}/watch"
     # shellcheck disable=SC1090  # process substitution selects shipped code
@@ -1548,6 +1552,8 @@ overlay_watch_failed_write_scenario() {
   local sandbox=""
   sandbox="$(mktemp -d)"
   (
+    # shellcheck disable=SC2034  # used by the sourced watcher refresh
+    STATE_DIR="${sandbox}"
     OVERLAY_CONFIG_ENV="${sandbox}/overlay.env"
     OVERLAY_WATCH_PATH="${sandbox}/watch"
     # shellcheck disable=SC1090
@@ -1705,7 +1711,7 @@ overlay_watcher_calls() {
 # wg-quick resolves the hub's name only when it starts, and nothing restarts
 # it. A probe that booted without DNS has no interface; the watcher starts it
 # again, but not every minute while that keeps failing, never in mode "off",
-# and hands over to the run PostUp starts once it works.
+# and applies the route itself because the nested PostUp skips a busy lock.
 overlay_watcher_restart_scenario() {
   local sandbox=""
   sandbox="$(mktemp -d)"
@@ -1718,10 +1724,12 @@ overlay_watcher_restart_scenario() {
     printf 'failing=%s ' "$(overlay_watcher_calls "${sandbox}" 'restart')"
 
     sed -i 's/^RESTART_ATTEMPT=.*/RESTART_ATTEMPT=1/' "${sandbox}/overlay-state"
+    # wg-quick removes the old rule when it takes the interface down.
+    rm -f -- "${sandbox}/rule"
     touch "${sandbox}/start-works"
     : > "${sandbox}/calls"
     "${sandbox}/watch"
-    printf 'later=%s handed-over=%s ' \
+    printf 'later=%s rules=%s ' \
       "$(overlay_watcher_calls "${sandbox}" 'restart')" \
       "$(overlay_watcher_calls "${sandbox}" 'ip rule add')"
 
@@ -1737,7 +1745,7 @@ overlay_watcher_restart_scenario() {
 
 check "the watcher brings a missing interface back, at most every few minutes" \
   "$(overlay_watcher_restart_scenario)" \
-  "failing=1 later=1 handed-over=0 off=0"
+  "failing=1 later=1 rules=1 off=0"
 
 # A hub reached by name gets its endpoint looked up again once the handshakes
 # stop, alongside the new source port. An address has nothing to look up, and
