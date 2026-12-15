@@ -657,14 +657,15 @@ The previous state is archived for a controlled rollback under
 ## Updating the repository
 
 **From the interface.** *Updates* shows which commit is installed, what the
-branch has, and what lies between the two. The button asks once more, with
-the number of changes and the release notes of every version between the
-installed one and the branch tip, and then does what the commands below do,
-in that order, as a job with a log and an audit trail. The release notes are
-the `CHANGELOG.md` sections of those versions; an update to commits that no
-release names yet shows none. The interface is unavailable
-for a few minutes while the containers are replaced; the page says so and
-comes back on its own.
+branch has, and what lies between the two. The button asks once more, with the
+number of changes and the release notes of every version between the installed
+one and the branch tip, and then does what the commands below do, in that
+order, as a job with a log and an audit trail. The release notes are the
+`CHANGELOG.md` sections of those versions; an update to commits that no release
+names yet shows none. Afterwards the version card keeps the release notes of
+the installed version, collapsed under the version details. The interface is
+unavailable for a few minutes while the containers are replaced; the page says
+so and comes back on its own.
 
 Two things it refuses, both on purpose. A checkout with uncommitted changes -
 an update would have to move over somebody's work. And any other job queued or

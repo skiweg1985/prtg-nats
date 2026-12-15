@@ -36,6 +36,7 @@ const BASE = {
   error: '',
   commits: [],
   release_notes: [],
+  installed_release_note: null,
   checked_at: '2026-08-27T10:00:00Z',
   last_update_at: null,
   last_update_commit: '',
@@ -280,6 +281,29 @@ describe('UpdatesPage', () => {
       'https://example.test/',
     )
     expect(within(dialog).getByText(/1 change will be installed/)).toBeInTheDocument()
+  })
+
+  it('keeps the notes of the installed version on the page', async () => {
+    /**
+     * The dialog that listed them is gone once the update ran. Whoever comes
+     * back afterwards still wants to know what came in.
+     */
+    await changeLanguage('en')
+    version = {
+      ...BASE,
+      running_version: 'v0.3.0-2-gaaaaaaa',
+      installed_release_note: {
+        version: '0.3.0',
+        title: '0.3.0 - minor release (2027-02-01)',
+        body: '- A new page.',
+      },
+    }
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByText('Release notes for 0.3.0'))
+    expect(screen.getByText('0.3.0 - minor release (2027-02-01)')).toBeVisible()
+    expect(screen.getByText('A new page.')).toBeVisible()
   })
 
   it('explains itself instead of offering a button it cannot honour', async () => {

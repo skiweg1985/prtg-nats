@@ -29,6 +29,7 @@ import {
   PageHeader,
   RowActions,
   Skeleton,
+  Summary,
 } from '@/components/ui/primitives'
 import { formatDateTime, formatRelative } from '@/utils/format'
 
@@ -298,6 +299,22 @@ function VersionCard({ data }: { data: StackVersion }) {
           </DetailRow>
         )}
       </dl>
+
+      {/* Collapsed: the card answers "where do I stand" first. Open, it is
+          what the confirmation dialog showed before this version came in. */}
+      {data.installed_release_note && (
+        <details className="border-rule mt-4 border-t pt-3">
+          <Summary className="text-ink text-sm font-medium">
+            {t('updates.installed_notes', { version: data.installed_release_note.version })}
+          </Summary>
+          <div className="border-rule rounded-inset mt-3 max-h-96 overflow-y-auto border p-4">
+            <h4 className="text-ink mb-1 text-sm font-semibold">
+              {data.installed_release_note.title}
+            </h4>
+            <Markdown relativeLinksAsText>{data.installed_release_note.body}</Markdown>
+          </div>
+        </details>
+      )}
 
       {!data.reachable && data.error && (
         <Banner tone="danger" title={t('updates.unreachable')}>

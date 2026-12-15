@@ -215,24 +215,12 @@ def installed_version(running_version: str) -> str:
     return version.removeprefix("v")
 
 
-def release_notes(changelog: str, *, installed: str) -> list[ReleaseNote]:
-    """The changelog sections newer than the installed version, newest first.
-
-    Read from the order of the file rather than by comparing version numbers:
-    the changelog is written newest first, and a test version sorts in ways
-    that are easy to get wrong and pointless to get right here.
-
-    An installed version the changelog does not name - a branch switched to
-    one with a different history - yields nothing rather than everything.
-    Every section of another line's history would read as news that is not.
-    With no installed version known at all, the whole (capped) changelog is
-    the honest answer: nothing here knows which of it is new.
-    """
+def changelog_sections(changelog: str) -> list[ReleaseNote]:
+    """Every `## <version>` section of CHANGELOG.md, in the order of the file."""
     sections: list[ReleaseNote] = []
     version = ""
     title = ""
     body: list[str] = []
-    found = not installed
 
     def close() -> None:
         if version:
@@ -247,18 +235,42 @@ def release_notes(changelog: str, *, installed: str) -> list[ReleaseNote]:
             continue
         close()
         version = match.group(1)
-        if installed and version == installed:
-            found = True
-            version = ""
-            break
         title = (version + match.group(2)).strip()
         body = []
-    else:
-        close()
+    close()
+    return sections
 
-    if not found:
-        return []
-    return sections[:MAX_RELEASE_NOTES]
+
+def release_notes(changelog: str, *, installed: str) -> list[ReleaseNote]:
+    """The changelog sections newer than the installed version, newest first.
+
+    Read from the order of the file rather than by comparing version numbers:
+    the changelog is written newest first, and a test version sorts in ways
+    that are easy to get wrong and pointless to get right here.
+
+    An installed version the changelog does not name - a branch switched to
+    one with a different history - yields nothing rather than everything.
+    Every section of another line's history would read as news that is not.
+    With no installed version known at all, the whole (capped) changelog is
+    the honest answer: nothing here knows which of it is new.
+    """
+    sections = changelog_sections(changelog)
+    if not installed:
+        return sections[:MAX_RELEASE_NOTES]
+    for index, section in enumerate(sections):
+        if section.version == installed:
+            return sections[:index][:MAX_RELEASE_NOTES]
+    return []
+
+
+def installed_release_note(changelog: str, *, installed: str) -> ReleaseNote | None:
+    """The section of the version that runs, for the page to show after an
+    update has brought it - when the dialog that listed it is long gone."""
+    if not installed:
+        return None
+    return next(
+        (s for s in changelog_sections(changelog) if s.version == installed), None
+    )
 
 
 def _decode_changelog(value: object) -> str:

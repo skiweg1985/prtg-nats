@@ -1726,6 +1726,7 @@
     "progress": "Fortschritt",
     "changes": "Was neu ist",
     "release_notes": "Versionshinweise",
+    "installed_notes": "Versionshinweise zu {{version}}",
     "no_changes": "Im Update-Kanal gibt es nichts Neues",
     "install": "Update einspielen",
     "running": "Läuft",

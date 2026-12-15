@@ -16,6 +16,7 @@ from app.core.config import Settings
 from app.services.stack_update import (
     StackUpdateService,
     _parse_probe,
+    installed_release_note,
     installed_version,
     release_notes,
 )
@@ -240,3 +241,21 @@ def test_a_probe_from_an_older_updater_has_no_changelog() -> None:
     result = _parse_probe(output, fallback_branch="HEAD")
     assert result.changelog == ""
     assert result.checkout_version == ""
+
+
+def test_the_installed_version_has_its_own_section_to_show() -> None:
+    note = installed_release_note(CHANGELOG, installed="0.2.0")
+    assert note is not None
+    assert note.title == "0.2.0 - minor release (2027-01-10)"
+    assert note.body == "- The installed one."
+
+
+def test_the_newest_section_is_found_too() -> None:
+    note = installed_release_note(CHANGELOG, installed="0.3.0")
+    assert note is not None
+    assert note.body == "A new page.\n\n- First change."
+
+
+def test_an_unnamed_or_unknown_version_has_no_section() -> None:
+    assert installed_release_note(CHANGELOG, installed="9.9.9") is None
+    assert installed_release_note(CHANGELOG, installed="") is None

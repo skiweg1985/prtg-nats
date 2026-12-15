@@ -126,6 +126,10 @@ Markdown `body`. The installed version is the one `running_version` names, or
 the newest the checkout's changelog lists when the image carries no stamp.
 The list is empty when no release lies in between - an installation that
 follows `dev` usually moves past commits nobody released yet.
+`installed_release_note` is the section of the installed version itself, in
+every state, so the page can still show what an update brought once it is
+done. It is null when the branch tip's changelog does not name that
+version.
 
 `POST /system/update` takes an optional `mode`. The default, `update`, fetches
 and moves the checkout to the branch tip before building. `rebuild` builds and
