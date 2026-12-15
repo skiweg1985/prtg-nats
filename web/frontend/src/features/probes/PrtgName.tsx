@@ -62,13 +62,15 @@ interface HandoffProps {
   probe: ProbeSummary
   /** A finished enrollment job: see needsPrtgAttention and handoffMajor. */
   enrolled?: boolean
+  /** The generation that job installed, for a probe not observed since. */
+  enrolledMajor?: number
 }
 
-function RegistrationHint({ probe, enrolled = false }: HandoffProps) {
+function RegistrationHint({ probe, enrolled = false, enrolledMajor }: HandoffProps) {
   const { t } = useTranslation()
   const { prtg } = probe
   if (prtgPresentation(prtg).dated) return null
-  const major = handoffMajor(probe.package_version, enrolled)
+  const major = handoffMajor(probe.package_version, enrolled, enrolledMajor)
   let hint
   switch (prtg.state) {
     case 'unknown':
@@ -106,7 +108,7 @@ function RegistrationHint({ probe, enrolled = false }: HandoffProps) {
   return <p className="text-ink-3 max-w-prose text-xs">{hint}</p>
 }
 
-function ManualRegistration({ probe, enrolled = false }: HandoffProps) {
+function ManualRegistration({ probe, enrolled = false, enrolledMajor }: HandoffProps) {
   const { t } = useTranslation()
   const { can } = useAuth()
   const update = useUpdateProbe()
@@ -143,7 +145,7 @@ function ManualRegistration({ probe, enrolled = false }: HandoffProps) {
             : t('probes.prtg.markedByProbe', { when: formatRelative(prtg.registered_at) })}
         </p>
       )}
-      <RegistrationHint probe={probe} enrolled={enrolled} />
+      <RegistrationHint probe={probe} enrolled={enrolled} enrolledMajor={enrolledMajor} />
       <p className="text-ink-3 text-xs">
         {t('probes.prtg.automatic')}{' '}
         {can('system.read') && (
@@ -155,7 +157,7 @@ function ManualRegistration({ probe, enrolled = false }: HandoffProps) {
   )
 }
 
-export function PrtgStatusRow({ probe, enrolled = false }: HandoffProps) {
+export function PrtgStatusRow({ probe, enrolled = false, enrolledMajor }: HandoffProps) {
   const { t } = useTranslation()
   const { can } = useAuth()
   const unlink = useUnlinkPrtgObject()
@@ -163,7 +165,11 @@ export function PrtgStatusRow({ probe, enrolled = false }: HandoffProps) {
   // Unlinking drops the name the page is titled by; it asks first.
   const [confirmUnlink, setConfirmUnlink] = useState(false)
   const { id: probeId, prtg } = probe
-  if (prtg.source === 'manual') return <ManualRegistration probe={probe} enrolled={enrolled} />
+  if (prtg.source === 'manual') {
+    return (
+      <ManualRegistration probe={probe} enrolled={enrolled} enrolledMajor={enrolledMajor} />
+    )
+  }
   const linked = Boolean(prtg.object_id)
 
   return (
@@ -207,7 +213,7 @@ export function PrtgStatusRow({ probe, enrolled = false }: HandoffProps) {
       }
     >
       <PrtgStatusValue status={prtg} />
-      <RegistrationHint probe={probe} enrolled={enrolled} />
+      <RegistrationHint probe={probe} enrolled={enrolled} enrolledMajor={enrolledMajor} />
       {linking && <PrtgLinkDialog probeId={probeId} onClose={() => setLinking(false)} />}
       {confirmUnlink && (
         <ConfirmDialog

@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/primitives'
 import { ProbeLink } from '@/components/ui/ProbeLink'
 import { EnrollmentResult } from '@/features/probes/PrtgHandoff'
+import { enrolledMajorOf } from '@/features/probes/packageMajor'
 import { RolloutsView } from '@/features/deployments/RolloutsView'
 import { JobStatusBadge, JobStatusText } from '@/components/ui/status'
 import {
@@ -450,7 +451,9 @@ function NextSteps({ job }: { job: JobDetail }) {
   const { t } = useTranslation()
 
   if (job.type === 'probe.enroll') {
-    return job.status === 'successful' ? <EnrollmentResult account={job.target_id} /> : null
+    return job.status === 'successful' ? (
+      <EnrollmentResult account={job.target_id} major={enrolledMajorOf(job.result)} />
+    ) : null
   }
   if (job.status !== 'successful' && job.status !== 'partially_successful') {
     return null

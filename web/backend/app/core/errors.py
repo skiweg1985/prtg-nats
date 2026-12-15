@@ -428,6 +428,29 @@ class ProbeMigrationCoreMissingError(AppError):
     http_status = status.HTTP_409_CONFLICT
 
 
+class ProbeRunsMpp3Error(AppError):
+    """A host already running a 3.x probe was invited with 4.x.
+
+    Provisioning it afresh would give PRTG a second probe and orphan the first
+    with its sensors and history. The move to 4.x keeps the probe id.
+    """
+
+    code = "probe.runs_mpp3"
+    http_status = status.HTTP_409_CONFLICT
+
+
+class ProbeMpp3ConfigLeftError(AppError):
+    """A 3.x configuration is left on a host that was invited with 4.x.
+
+    4.x is installed but not configured, or no package is there at all, and
+    the 3.x configuration still holds a probe id PRTG may list. A fresh
+    identity would orphan that probe; the move finishes it with the id.
+    """
+
+    code = "probe.mpp3_config_left"
+    http_status = status.HTTP_409_CONFLICT
+
+
 class PrtgNotConfiguredError(AppError):
     """No PRTG core URL or no API token is stored."""
 

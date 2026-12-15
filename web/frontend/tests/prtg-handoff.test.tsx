@@ -25,6 +25,7 @@ let permissions = ALL
 let detailRequests = 0
 let probesResponse: () => Response = () => HttpResponse.json([summary()])
 let keyPresent = true
+let reportedToken: string | null = null
 
 function summary(overrides: Record<string, unknown> = {}) {
   return {
@@ -77,6 +78,7 @@ const server = setupServer(
     return HttpResponse.json({
       summary: summary(),
       inventory: { access_key_present: keyPresent },
+      observed: reportedToken === null ? null : { prtg_identity: reportedToken },
     })
   }),
   http.get('/api/v1/probes/P9/prtg-name', () =>
@@ -90,16 +92,17 @@ afterEach(() => {
   permissions = ALL
   detailRequests = 0
   keyPresent = true
+  reportedToken = null
   probesResponse = () => HttpResponse.json([summary()])
 })
 afterAll(() => server.close())
 
-function wrap() {
+function wrap(major?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <AppProviders client={client}>
       <MemoryRouter>
-        <EnrollmentResult account="mpp-berlin" jobId="JOB1" />
+        <EnrollmentResult account="mpp-berlin" jobId="JOB1" major={major} />
       </MemoryRouter>
     </AppProviders>,
   )
@@ -153,7 +156,8 @@ describe('the handoff right after enrollment', () => {
     wrap()
     expect(await screen.findByText(tokenHint)).toBeVisible()
     expect(screen.queryByText(en.probes.accessKey)).toBeNull()
-    expect(detailRequests).toBe(0)
+    // The detail is read for the token the probe reports, not for the key.
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull()
   })
 
   it.each(['unreachable', 'rejected'] as const)(
@@ -206,6 +210,39 @@ describe('the handoff right after enrollment', () => {
     wrap()
     expect(await screen.findByText('Hidden')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Mark as registered' })).toBeNull()
+  })
+})
+
+describe('the handoff right after a 4.x enrollment', () => {
+  const token = `11111111-2222-3333-4444-555555555555:${'K'.repeat(52)}`
+
+  // The probe has not been observed yet, so it reports no version. The job
+  // installed 4.x, and nothing on the screen may fall back to the 3.x key.
+  it('reads the generation from the job while the probe reports no version', async () => {
+    await changeLanguage('en')
+    wrap(4)
+    expect(await screen.findByText(tokenHint)).toBeVisible()
+    expect(screen.queryByText(en.probes.accessKey)).toBeNull()
+    expect(screen.queryByText(/Probe Connection Settings > Access Keys/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull()
+  })
+
+  it('shows the token the probe reported, without credential.read', async () => {
+    await changeLanguage('en')
+    permissions = ['probe.read', 'probe.update']
+    reportedToken = token
+    wrap(4)
+    expect(await screen.findByText(token)).toBeVisible()
+    expect(screen.getByText(en.probes.accessToken)).toBeVisible()
+    expect(detailRequests).toBeGreaterThan(0)
+  })
+
+  it('still trusts a version observed since then', async () => {
+    await changeLanguage('en')
+    respondWith(prtgStatus({ state: 'not_registered' }), { package_version: '3.10.0-1' })
+    wrap(4)
+    expect(await screen.findByText('Hidden')).toBeVisible()
+    expect(screen.queryByText(tokenHint)).toBeNull()
   })
 })
 

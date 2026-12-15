@@ -23,7 +23,8 @@ Faked, in `fakes.py`:
 
 - the SSH channel to probes and iperf endpoints - answers in the helper
   protocol and keeps what each "host" holds in `STATE/fake-hosts.json`;
-- the PRTG core API (`https://prtg.example.test:1616`);
+- the PRTG core API (`https://prtg.example.test:1616`), and the check of
+  its probe adapter on port 23563, which answers as a core on 26.4 does;
 - the Docker socket - `prtg-nats` maps to the demo container only, the proxy
   and the overlay hub exist as states, nothing else is touched;
 - the updater container - a throwaway git checkout in `STATE/checkout`

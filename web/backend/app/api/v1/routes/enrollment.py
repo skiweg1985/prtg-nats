@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Annotated, Any
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -48,6 +49,12 @@ from app.services.enrollment import (
     EnrolmentTarget,
 )
 from app.services.jobs import JobRequest, ResourceRef
+from app.services.mpp4 import (
+    AdapterChecker,
+    check_adapter,
+    readiness,
+    require_core_target,
+)
 from app.workers.handlers import iperf_enrollment, probe_enrollment
 
 router = APIRouter(tags=["enrollment"])
@@ -74,6 +81,11 @@ class ProbeInvitationIn(ApiModel):
     # here rather than learned from the callback. It also means the script
     # carries a private key, so it is asked for rather than assumed (ADR 0010).
     overlay_bootstrap: bool = False
+    # The prtgmpprobe generation the probe starts on. 3 stays the default
+    # until the operator chooses otherwise: a core without the probe adapter
+    # would leave a 4.x probe with nothing to connect to. See
+    # GET /probes/enrollment/mpp4 for what the wizard bases the choice on.
+    mpp_major: Literal[3, 4] = 3
     ttl_minutes: int = Field(default=DEFAULT_TTL_MINUTES, ge=5, le=1440)
 
     @field_validator("nats_username")
@@ -118,6 +130,7 @@ class InvitationOut(ApiModel):
     revoked_at: Any = None
     source_ip: str | None = None
     job_id: str | None = None
+    mpp_major: int = 3
 
 
 class EnrolmentStepOut(ApiModel):
@@ -305,10 +318,59 @@ def _invitation_out(record: Any) -> InvitationOut:
         revoked_at=record.revoked_at,
         source_ip=record.source_ip,
         job_id=record.job_id,
+        mpp_major=int(record.payload.get("mpp_major") or 3),
     )
 
 
 # --- Operator side ----------------------------------------------------------
+
+
+class Mpp4ReadinessOut(ApiModel):
+    """Whether a new probe should start on prtgmpprobe 4.x, and why."""
+
+    core_address: str | None
+    server_name: str | None
+    trust: Literal["ca_bundle", "system"]
+    adapter: Literal[
+        "ready", "unreachable", "untrusted", "unconfirmed", "not_configured"
+    ]
+    adapter_details: str | None
+    overlay_routes_core: bool
+    recommended_major: Literal[3, 4]
+    checked_at: datetime
+
+
+def get_adapter_checker(request: Request) -> AdapterChecker:
+    """The real TLS check, or the guide demo's stand-in for it."""
+    checker: AdapterChecker = getattr(
+        request.app.state, "mpp4_adapter_checker", check_adapter
+    )
+    return checker
+
+
+@router.get("/probes/enrollment/mpp4", response_model=Mpp4ReadinessOut)
+async def read_mpp4_readiness(
+    settings: SettingsDep,
+    checker: Annotated[AdapterChecker, Depends(get_adapter_checker)],
+    _: Annotated[object, Depends(require_permission(Permission.PROBE_CREATE))],
+) -> Mpp4ReadinessOut:
+    """Connect to the PRTG core's probe adapter once, as a 4.x probe would.
+
+    Asked by the enrolment form, which preselects 4.x only where this says
+    so. Read-only: nothing is stored, and nothing is sent after the TLS
+    handshake.
+    """
+    result = await readiness(settings, checker)
+    return Mpp4ReadinessOut(
+        core_address=result.core_address,
+        server_name=result.server_name,
+        trust="ca_bundle" if result.trust == "ca_bundle" else "system",
+        adapter=result.adapter.value,
+        adapter_details=result.adapter_details,
+        overlay_routes_core=result.overlay_routes_core,
+        recommended_major=4 if result.recommended_major == 4 else 3,
+        checked_at=result.checked_at,
+    )
 
 
 @router.post(
@@ -368,6 +430,10 @@ async def create_probe_invitation(
         raise RuntimeStateError(
             details=("enrolling over the tunnel needs the overlay; turn it on first")
         )
+    # A 4.x probe is provisioned with the core's address. Without one the
+    # invitation could only end in a failed job on the far side.
+    if payload.mpp_major == 4:
+        require_core_target(settings)
 
     issued = await enrollment.issue(
         EnrolmentTarget(
@@ -377,6 +443,7 @@ async def create_probe_invitation(
                 "probe_name": payload.probe_name,
                 "install_package": payload.install_package,
                 "overlay_bootstrap": payload.overlay_bootstrap,
+                "mpp_major": payload.mpp_major,
             },
             expected_host=payload.expected_host,
             ttl_minutes=payload.ttl_minutes,
@@ -389,7 +456,11 @@ async def create_probe_invitation(
         object_type="enrollment_token",
         object_id=issued.record.id,
         object_label=payload.nats_username,
-        after={"nats_username": payload.nats_username, "kind": PROBE},
+        after={
+            "nats_username": payload.nats_username,
+            "kind": PROBE,
+            "mpp_major": payload.mpp_major,
+        },
     )
     out = _invitation_out(issued.record)
     # The one-liner is the same ceremony either way. A tunnel enrolment only
@@ -715,6 +786,7 @@ async def bootstrap_callback(
                 # way to learn about a naming rule.
                 "invitation_id": record.id,
                 "overlay_bootstrap": bool(record.payload.get("overlay_bootstrap")),
+                "mpp_major": 4 if record.payload.get("mpp_major") == 4 else 3,
             },
         ),
         # No principal: the host did this, not a person. The audit record

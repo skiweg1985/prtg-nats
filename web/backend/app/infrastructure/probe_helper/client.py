@@ -856,6 +856,39 @@ class ProbeHelperClient:
             timeout=1800 if finish_pending else 900,
         )
 
+    async def mpp_provision(
+        self,
+        connection: ProbeConnection,
+        *,
+        address: str,
+        server_name: str | None,
+        probe_name: str,
+        ca_pem: str | None,
+        check_only: bool = False,
+        finish_pending: bool = False,
+    ) -> HelperResponse:
+        """Set up a new probe on prtgmpprobe 4.x and return its access token.
+
+        The same check, install and provisioning as ``mpp_migrate``, for a host
+        that never ran a 3.x probe: probe-admin-tool makes a new probe id and
+        PRTG shows the probe under ``probe_name``. ``check_only`` stops after
+        the throwaway copy has connected once.
+        """
+        mode = "check" if check_only else "finish-pending" if finish_pending else ""
+        arguments = (
+            address,
+            server_name or "-",
+            probe_name,
+            *((mode,) if mode else ()),
+        )
+        return await self._call(
+            connection,
+            HelperCommand.MPP_PROVISION,
+            *arguments,
+            payload=ca_pem if ca_pem else "system\n",
+            timeout=1800 if finish_pending else 900,
+        )
+
     async def unenroll(self, connection: ProbeConnection) -> HelperResponse:
         """Remove the management access from the probe side."""
         return await self._call(connection, HelperCommand.UNENROLL)

@@ -155,7 +155,12 @@ FIELD_SEPARATOR = "\t"
 #
 # Version 27 reports the access token of a 4.x probe (prtg_identity in
 # probe-info), so the probe page shows what to enter in PRTG.
-CURRENT_HELPER_VERSION = 27
+#
+# Version 28 adds mpp-provision, which sets up a new probe on prtgmpprobe 4.x
+# the way mpp-migrate moves one: checked against the core first, then exactly
+# that release installed and provisioned. It is the one request with four
+# arguments.
+CURRENT_HELPER_VERSION = 28
 CONFIG_RECOVERY_VERSION = 26
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
@@ -169,6 +174,8 @@ RETURN_CHANNEL_HELPER_VERSION = 13
 STATUS_HELPER_VERSION = 23
 # mpp-migrate, the move to prtgmpprobe 4.x.
 MIGRATE_HELPER_VERSION = 24
+# mpp-provision, a new probe on prtgmpprobe 4.x.
+PROVISION_HELPER_VERSION = 28
 
 # Where a variant's files land on the probe. The helper builds the same path
 # from its own validated tokens - this side only needs to know it, because the
@@ -262,6 +269,9 @@ class HelperCommand(StrEnum):
     MPP_UNINSTALL = "mpp-uninstall"
     MPP_UPGRADE = "mpp-upgrade"
     MPP_MIGRATE = "mpp-migrate"
+    # A new probe on 4.x: core address, server name, probe name and a mode -
+    # the only request with a fourth argument.
+    MPP_PROVISION = "mpp-provision"
     # Spoken by both helpers, and meaning the same thing on both: remove the
     # management access from the host side. It is always the last request a
     # channel carries.
@@ -305,12 +315,23 @@ class HelperRequest:
     payload: str | None = None
 
     def __post_init__(self) -> None:
-        if len(self.arguments) > 3:
+        # The helper refuses a fourth argument to anything but mpp-provision.
+        limit = 4 if self.command is HelperCommand.MPP_PROVISION else 3
+        if len(self.arguments) > limit:
             raise ProbeProtocolError(
                 params={"command": self.command.value},
                 details=(
-                    f"helper accepts at most 3 arguments, got {len(self.arguments)}"
+                    f"helper accepts at most {limit} arguments, "
+                    f"got {len(self.arguments)}"
                 ),
+            )
+        # The helper reads the line with tab as IFS, which drops an empty
+        # field and moves the next one into its place. mpp-provision says "-"
+        # for an absent server name instead.
+        if self.command is HelperCommand.MPP_PROVISION and "" in self.arguments:
+            raise ProbeProtocolError(
+                params={"command": self.command.value},
+                details="argument is empty",
             )
         for argument in self.arguments:
             if FIELD_SEPARATOR in argument or "\n" in argument:

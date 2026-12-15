@@ -220,7 +220,15 @@
       "helperOutdated": "Helper outdated only",
       "deviations": "With deviations only",
       "prtgMissing": "PRTG needs attention",
+      "mpp3": "3.x only",
       "empty": "No probe matches these filters."
+    },
+    "mpp3": {
+      "title_one": "{{count}} probe still runs probe software 3.x",
+      "title_other": "{{count}} probes still run probe software 3.x",
+      "body": "From release 128 on, PRTG no longer accepts probes over NATS. Select the probes and move them to 4.x from the actions; the probe id is kept.",
+      "show": "Show only these",
+      "showAll": "Show all"
     },
     "fleet": {
       "confirmTitle": "Apply “{{action}}” to several probes",
@@ -322,6 +330,7 @@
       "step1": {
         "title": "1. What this probe becomes",
         "intro": "Nothing reaches the probe yet; this only decides its name and its NATS account.",
+        "introMpp4": "Nothing reaches the probe yet; this only decides its name and its probe software.",
         "submit": "Create the command",
         "creating": "Creating…"
       },
@@ -375,6 +384,7 @@
       "fields": {
         "account": "Name",
         "accountHint": "Lower-case letters, digits and hyphens. The probe appears under this name here and in PRTG, and its NATS account is named the same.",
+        "accountHintMpp4": "Lower-case letters, digits and hyphens. The probe appears under this name here and in PRTG.",
         "probeName": "Different name in PRTG",
         "probeNameHint": "Only fill in if the probe should be called something else in PRTG. No spaces.",
         "installPackage": "Install the prtgmpprobe package",
@@ -403,7 +413,32 @@
       },
       "reenroll": {
         "title": "Enrolling a known probe again",
-        "body": "This account belongs to an enrolled probe. Enrolling again keeps the probe id and the access key - PRTG sees the same probe, nothing needs re-entering there."
+        "body": "This account belongs to an enrolled probe. Enrolling again keeps the probe id and the access key - PRTG sees the same probe, nothing needs re-entering there.",
+        "mpp4": "If the host still runs a probe on 3.x, enrollment with 4.x stops. Move it from the probe list instead."
+      },
+      "generation": {
+        "legend": "Probe software",
+        "options": {
+          "4": {
+            "name": "4.x – directly to the PRTG core",
+            "hint": "The probe connects to the PRTG core without NATS. For Debian 12, Ubuntu 24.04 and newer."
+          },
+          "3": {
+            "name": "3.x – over NATS",
+            "hint": "As before, over this platform's NATS server. Can be moved to 4.x from the probe list later."
+          }
+        },
+        "checking": "Checking whether the PRTG core accepts probes on 4.x …",
+        "notConfigured": "4.x needs the PRTG core URL.",
+        "toSettings": "Open settings",
+        "recommended": "The PRTG core accepts probes on 4.x, and the overlay forwards them to it. That is why 4.x is preselected.",
+        "readyWithoutOverlay": "The PRTG core accepts probes on 4.x. Enrollment checks whether the probe reaches it before anything is installed: the probe needs UDP 23563 to the PRTG core, or TCP 23563 as a fallback.",
+        "adapter": {
+          "unreachable": "This platform does not reach the PRTG core on port 23563. 4.x needs PRTG 26.3.125 or later and an open path over UDP or TCP 23563.",
+          "untrusted": "The PRTG core's certificate on port 23563 does not match the stored CA or the name in the PRTG core URL. A probe on 4.x would refuse it as well.",
+          "unconfirmed": "The PRTG core answers on port 23563, but the check did not reach a result."
+        },
+        "afterwards": "After enrollment, enter the probe's access token in PRTG and approve the probe there."
       },
       "noPermissionTitle": "No permission",
       "noPermission": "Enrolling a probe needs the probe.create permission.",
@@ -898,6 +933,7 @@
         "nats_host_pinned": "{{probe}} uses {{host}} as its NATS address - its site cannot resolve the name",
         "account_created": "NATS account {{username}} created",
         "account_exists": "NATS account {{username}} already exists",
+        "account_not_needed": "No NATS account for {{username}}: probe software 4.x connects to the PRTG core directly",
         "access_verified": "{{host}} answered over the management channel, package {{package}}, service {{service}}",
         "inventory_written": "{{username}} written to the inventory as {{probe_name}}",
         "enrolled": "{{username}} is enrolled at {{host}}",
@@ -915,7 +951,10 @@
         "mpp_migrate_current": "{{probe}}: already runs probe software {{version}}",
         "mpp_migrated": "{{probe}}: probe software moved from {{from}} to {{to}}, connected to the PRTG core over {{protocol}} ({{via}})",
         "mpp_identity": "{{probe}}: enter this access token in PRTG under Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens: {{identity}}",
-        "mpp_waiting_for_token": "{{probe}}: the probe service is not running yet. It connects once the access token is entered in PRTG."
+        "mpp_waiting_for_token": "{{probe}}: the probe service is not running yet. It connects once the access token is entered in PRTG.",
+        "mpp_provision_target": "{{probe}}: probe software 4.x connects to the PRTG core {{address}}, certificate name {{server_name}}",
+        "mpp_provisioned": "{{probe}}: probe software {{to}} installed, connected to the PRTG core over {{protocol}} ({{via}})",
+        "mpp_provision_current": "{{probe}}: probe software {{version}} is already set up"
       },
       "sensor": {
         "resolved_one": "{{sensor}} version {{version}} for {{probes}} probe",
@@ -1705,7 +1744,13 @@
       "package_operations_pending.action": "Start \"Upgrade probe software\" on the probe page again and tick \"Finish the interrupted system update first\". Or run \"sudo dpkg --configure -a\" on the probe.",
       "migration_core_missing": "The platform does not know where the PRTG core is.",
       "migration_core_missing.cause": "A probe on 4.x connects to the PRTG core directly. Neither PRTG_CORE_IP nor a PRTG core URL is set.",
-      "migration_core_missing.action": "Enter the PRTG core URL under Settings > PRTG core, or set PRTG_CORE_IP, then run the job again."
+      "migration_core_missing.action": "Enter the PRTG core URL under Settings > PRTG core, or set PRTG_CORE_IP, then run the job again.",
+      "mpp3_config_left": "The configuration of probe software 3.x is still on \"{{probe}}\".",
+      "mpp3_config_left.cause": "It holds the probe id PRTG knows. Enrolling the host with 4.x would give it a new probe id, and PRTG would lose the existing probe with its sensors and history.",
+      "mpp3_config_left.action": "If the probe is in the probe list, move it to 4.x there. The move keeps the probe id. If the host is to become a new probe, delete /etc/paessler/mpprobe/config.yaml on the host first.",
+      "runs_mpp3": "\"{{probe}}\" already runs a probe with probe software {{version}}.",
+      "runs_mpp3.cause": "Enrolling it with 4.x would give the host a new probe id, and PRTG would lose the existing probe with its sensors and history.",
+      "runs_mpp3.action": "Enroll the host with probe software 3.x and move it to 4.x from the probe list afterwards. The move keeps the probe id."
     },
     "iperf": {
       "access_unverified": "Management access to this endpoint is unverified.",

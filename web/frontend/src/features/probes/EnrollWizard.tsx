@@ -9,6 +9,7 @@ import {
   useInvitations,
   useJob,
   useJobLog,
+  useMpp4Readiness,
   useNatsAccounts,
   useOverlay,
   useRetryJob,
@@ -18,6 +19,7 @@ import type {
   Invitation,
   InvitationRequest,
   IssuedInvitation,
+  MppMajor,
   NatsAccount,
 } from '@/api/types'
 import { useAuth } from '@/app/providers'
@@ -43,6 +45,7 @@ import {
   Summary,
 } from '@/components/ui/primitives'
 import { JobStatusBadge } from '@/components/ui/status'
+import { MppGenerationChoice } from './MppGenerationChoice'
 import { EnrollmentResult } from './PrtgHandoff'
 
 /**
@@ -225,6 +228,7 @@ function OpenInvitations({
                         nats_username: entry.nats_username ?? '',
                         probe_name: entry.probe_name,
                         expected_host: entry.expected_host,
+                        mpp_major: entry.mpp_major ?? 3,
                       }),
                   })
                 }
@@ -293,6 +297,15 @@ function InvitationForm({
     initial?.overlay_bootstrap ?? false,
   )
   const [ttl, setTtl] = useState(initial?.ttl_minutes ?? 60)
+  // Null until somebody picks one: until then the platform's recommendation
+  // applies, which arrives a moment after the form.
+  const [chosenMajor, setChosenMajor] = useState<MppMajor | null>(
+    initial?.mpp_major ?? null,
+  )
+  const readiness = useMpp4Readiness()
+  const recommended = readiness.data?.recommended_major ?? 3
+  const unavailable = readiness.data?.adapter === 'not_configured'
+  const mppMajor: MppMajor = unavailable ? 3 : (chosenMajor ?? recommended)
   // Only offered where there is a tunnel to enrol over. Without an overlay the
   // server refuses the request anyway, and a checkbox that cannot be ticked
   // usefully is a question nobody should be asked.
@@ -312,7 +325,10 @@ function InvitationForm({
   const usernameOk = /^[a-z0-9][a-z0-9-]{1,63}$/.test(username)
   const probeNameOk = probeName === '' || /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/.test(probeName)
 
-  const canSubmit = usernameOk && !taken && probeNameOk && !pending
+  // Not before the recommendation is in, unless somebody chose: a click in
+  // the first second would otherwise invite on 3.x where 4.x was meant.
+  const deciding = chosenMajor === null && readiness.isPending
+  const canSubmit = usernameOk && !taken && probeNameOk && !pending && !deciding
 
   return (
     <Card title={t('probes.enroll.step1.title')}>
@@ -328,17 +344,28 @@ function InvitationForm({
             // and the address is kept current on every contact after that -
             // see ADR 0011.
             expected_host: null,
-            install_package: installPackage,
+            // 4.x always needs the repository; the bootstrap sets it up
+            // either way, and the invitation should not say otherwise.
+            install_package: mppMajor === 4 || installPackage,
             overlay_bootstrap: overlayEnabled && overlayBootstrap,
+            mpp_major: mppMajor,
             ttl_minutes: ttl,
           })
         }}
       >
-        <p className="text-ink-2 text-sm">{t('probes.enroll.step1.intro')}</p>
+        <p className="text-ink-2 text-sm">
+          {mppMajor === 4
+            ? t('probes.enroll.step1.introMpp4')
+            : t('probes.enroll.step1.intro')}
+        </p>
 
         <Field
           label={t('probes.enroll.fields.account')}
-          hint={t('probes.enroll.fields.accountHint')}
+          hint={
+            mppMajor === 4
+              ? t('probes.enroll.fields.accountHintMpp4')
+              : t('probes.enroll.fields.accountHint')
+          }
           error={
             taken
               ? t('probes.enroll.errors.accountTaken')
@@ -360,8 +387,16 @@ function InvitationForm({
         {reenrolling && (
           <Banner tone="warn" title={t('probes.enroll.reenroll.title')}>
             {t('probes.enroll.reenroll.body')}
+            {mppMajor === 4 && <> {t('probes.enroll.reenroll.mpp4')}</>}
           </Banner>
         )}
+
+        <MppGenerationChoice
+          value={deciding ? null : mppMajor}
+          onChange={setChosenMajor}
+          readiness={readiness.data}
+          pending={readiness.isPending}
+        />
 
         {overlayEnabled ? (
           <CheckboxField
@@ -416,12 +451,16 @@ function InvitationForm({
           </Select>
         </Field>
 
-        <CheckboxField
+        {/* On 4.x the platform installs the release it checked against the
+            core, so there is nothing for the bootstrap to install or skip. */}
+        {mppMajor === 3 && (
+          <CheckboxField
             label={t('probes.enroll.fields.installPackage')}
             hint={t('probes.enroll.fields.installPackageHint')}
             checked={installPackage}
             onChange={(checked) => setInstallPackage(checked)}
           />
+        )}
 
           </div>
         </details>
@@ -503,8 +542,19 @@ function CommandStep({
           ))}
 
           <div className="border-rule space-y-1 border-t pt-3">
-            <DetailRow label={t('probes.enroll.step2.account')}>
+            <DetailRow
+              label={
+                invitation.mpp_major === 4
+                  ? t('probes.enroll.fields.account')
+                  : t('probes.enroll.step2.account')
+              }
+            >
               <Mono>{invitation.nats_username}</Mono>
+            </DetailRow>
+            <DetailRow label={t('probes.enroll.generation.legend')}>
+              <span className="text-sm">
+                {t(`probes.enroll.generation.options.${invitation.mpp_major ?? 3}.name`)}
+              </span>
             </DetailRow>
             <DetailRow label={t('probes.enroll.step2.caFingerprint')}>
               <Mono truncate>{invitation.ca_fingerprint}</Mono>
@@ -599,7 +649,11 @@ function ProgressStep({
       </Card>
 
       {job.data?.status === 'successful' && (
-        <EnrollmentResult account={invitation.nats_username} jobId={jobId} />
+        <EnrollmentResult
+          account={invitation.nats_username}
+          jobId={jobId}
+          major={invitation.mpp_major ?? 3}
+        />
       )}
 
       {job.data?.status === 'failed' && (

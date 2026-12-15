@@ -648,6 +648,18 @@ async def install_access(*, host: str, **kwargs: Any) -> Any:
 # --- PRTG core --------------------------------------------------------------
 
 
+async def mpp4_adapter_check(target: Any) -> Any:
+    """The PRTG core's probe adapter, as a core on 26.4 answers it.
+
+    The real check opens a TLS connection to port 23563; prtg.example.test
+    does not exist, so the demo answers for it, and the wizard preselects 4.x
+    the way it would on an installation whose overlay carries the core.
+    """
+    from app.services.mpp4 import AdapterCheck, AdapterState
+
+    return AdapterCheck(AdapterState.READY)
+
+
 def prtg_transport() -> httpx.MockTransport:
     """Serve the same objects to the periodic sync and the link dialog."""
 
