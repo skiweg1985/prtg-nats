@@ -182,14 +182,16 @@ async def write_profile(context: JobContext) -> dict[str, Any]:
 
     await context.step("deploy")
     succeeded: list[str] = []
-    failed: list[dict[str, str]] = []
+    failed: list[dict[str, Any]] = []
     for username in probes:
         try:
             connection = _connection(context, username)
             await deploy_variant(context, connection, definition, username, profile)
             succeeded.append(username)
         except AppError as error:
-            failed.append({"probe": username, "code": error.code})
+            failed.append(
+                {"probe": username, "code": error.code, "params": error.params}
+            )
             await context.log(
                 "jobs.sensor.profile_failed",
                 level=LogLevel.ERROR,
@@ -224,7 +226,7 @@ async def remove_profile(context: JobContext) -> dict[str, Any]:
 
     await context.step("remove")
     succeeded: list[str] = []
-    failed: list[dict[str, str]] = []
+    failed: list[dict[str, Any]] = []
     for username in probes:
         try:
             connection = _connection(context, username)
@@ -238,7 +240,9 @@ async def remove_profile(context: JobContext) -> dict[str, Any]:
                 target=username,
             )
         except AppError as error:
-            failed.append({"probe": username, "code": error.code})
+            failed.append(
+                {"probe": username, "code": error.code, "params": error.params}
+            )
             await context.log(
                 "jobs.sensor.profile_failed",
                 level=LogLevel.ERROR,

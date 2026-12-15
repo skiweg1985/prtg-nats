@@ -205,7 +205,12 @@ async def test_one_unreachable_probe_does_not_take_the_others_with_it(
         assert job.status is JobStatus.PARTIALLY_SUCCESSFUL
         assert job.result["succeeded"] == [HAMBURG]
         assert job.result["failed"] == [
-            {"probe": BERLIN, "code": "probe.unreachable", "details": ""}
+            {
+                "probe": BERLIN,
+                "code": "probe.unreachable",
+                "params": {"probe": BERLIN},
+                "details": "",
+            }
         ]
 
 

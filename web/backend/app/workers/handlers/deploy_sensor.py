@@ -80,7 +80,7 @@ async def run(context: JobContext) -> dict[str, Any]:
     )
 
     succeeded: list[str] = []
-    failed: list[dict[str, str]] = []
+    failed: list[dict[str, Any]] = []
     # What each probe ran before this rollout, from the observed cache - the
     # deployment row has carried a previous_version column since the initial
     # schema, and this is the moment that can fill it.
@@ -145,7 +145,7 @@ async def deploy_one(
     username: str,
     *,
     dry_run: bool,
-) -> dict[str, str] | None:
+) -> dict[str, Any] | None:
     """Deploy one sensor to one probe. Returns None on success, or the error
     to report for this probe."""
     transaction = new_id()
@@ -335,6 +335,7 @@ async def deploy_one(
         )
         return {
             "code": error.code,
+            "params": error.params,
             "details": details,
         }
     except Exception as exc:
@@ -480,7 +481,7 @@ async def _record_target(
     context: JobContext,
     deployment_id: str,
     username: str,
-    outcome: dict[str, str] | None,
+    outcome: dict[str, Any] | None,
     previous_version: str | None,
     *,
     status: JobStatus | None = None,
@@ -500,6 +501,7 @@ async def _record_target(
     target.previous_version = previous_version
     if outcome is not None:
         target.error_code = outcome.get("code")
+        target.error_params = outcome.get("params")
         target.error_details = outcome.get("details")
 
 
@@ -507,7 +509,7 @@ async def _finalise_deployment(
     context: JobContext,
     deployment_id: str,
     succeeded: list[str],
-    failed: list[dict[str, str]],
+    failed: list[dict[str, Any]],
     *,
     cancelled: bool = False,
 ) -> None:

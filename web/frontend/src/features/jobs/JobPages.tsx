@@ -35,7 +35,13 @@ import {
 import { ProbeLink } from '@/components/ui/ProbeLink'
 import { RolloutsView } from '@/features/deployments/RolloutsView'
 import { JobStatusBadge, JobStatusText } from '@/components/ui/status'
-import { formatDateTime, formatDuration, formatRelative } from '@/utils/format'
+import {
+  formatDateTime,
+  formatDuration,
+  formatError,
+  formatJobTarget,
+  formatRelative,
+} from '@/utils/format'
 import { useUrlState } from '@/utils/urlState'
 
 /**
@@ -108,14 +114,14 @@ export function JobListPage() {
       key: 'type',
       header: t('jobs.columns.type'),
       sortValue: (row) => row.type,
-      searchValue: (row) => `${row.type} ${row.target_label ?? ''}`,
+      searchValue: (row) => `${row.type} ${formatJobTarget(row.target_label) ?? ''}`,
       // What the job does in words; the machine name of its type is what
       // the search matches, so typing "sensor.deploy" still finds it.
       cell: (row) => (
         <div className="min-w-0">
           <p className="text-ink truncate text-sm">{t(`jobs.types.${row.type}`, row.type)}</p>
           {row.target_label && (
-            <p className="text-ink-3 truncate text-xs">{row.target_label}</p>
+            <p className="text-ink-3 truncate text-xs">{formatJobTarget(row.target_label)}</p>
           )}
         </div>
       ),
@@ -251,6 +257,25 @@ export function JobDetailPage() {
       : null
 
   const running = !isTerminal(job.status)
+  const targetLabel = formatJobTarget(job.target_label)
+  const failed = Array.isArray(job.result?.failed) ? job.result.failed.map(failedProbe) : []
+  const targetError =
+    job.error_code === 'jobs.all_targets_failed' || job.error_code === 'jobs.some_targets_failed'
+  const failedCount = Number(job.error_params?.failed ?? failed.length)
+  const failures = targetError ? failed.filter((entry) => entry.recorded) : []
+  const single = failures.length === 1 ? failures[0] : null
+  const errorCode = single?.code ?? job.error_code
+  const errorParams = single?.code
+    ? single.params
+    : targetError
+      ? { failed: failedCount, count: failedCount }
+      : job.error_params ?? {}
+  // Only deployments with recorded target failures narrow the retry to that set.
+  const retryFailed =
+    job.type === 'sensor.deploy' &&
+    job.status !== 'successful' &&
+    !!job.payload.deployment_id &&
+    failed.some((entry) => entry.recorded)
   const needsForeignPassword = job.type === 'iperf.update_foreign_credentials'
   // A retry needs job.retry and what starting this kind of job needs; the
   // server refuses either way, the button only follows.
@@ -273,20 +298,20 @@ export function JobDetailPage() {
               the interface ends on this page, and until now its only link led
               to the job list - not to the probe somebody was looking at when
               they pressed the button. */}
-          {job.target_label &&
+          {targetLabel &&
             (probeRoute ? (
               <Link
                 to={`/probes/${probeRoute}`}
                 className="text-accent text-sm hover:underline"
               >
-                {job.target_label}
+                {targetLabel}
               </Link>
             ) : job.target_type === 'deployment' ? (
               <Link to="/jobs?view=rollouts" className="text-accent text-sm hover:underline">
-                {job.target_label}
+                {targetLabel}
               </Link>
             ) : (
-              <p className="text-ink-3 text-sm">{job.target_label}</p>
+              <p className="text-ink-3 text-sm">{targetLabel}</p>
             ))}
         </div>
 
@@ -315,7 +340,7 @@ export function JobDetailPage() {
               }
               disabled={retry.isPending}
             >
-              {t('jobs.retry')}
+              {retryFailed ? t('jobs.retryFailed') : t('jobs.retry')}
             </Button>
           )}
           {!running &&
@@ -356,32 +381,25 @@ export function JobDetailPage() {
 
       <NextSteps job={job} probeRoute={probeRoute} />
 
-      {job.error_code && (
+      {errorCode && (
         <ErrorDetails
           error={
             new ApiError(
               {
-                code: job.error_code,
-                message_key: `errors.${job.error_code}`,
-                params: job.error_params ?? {},
+                code: errorCode,
+                message_key: `errors.${errorCode}`,
+                params: errorParams,
                 fields: [],
-                details: job.error_details,
+                details: job.error_details ?? single?.details ?? null,
                 correlation_id: null,
-                retryable: !needsForeignPassword,
+                retryable: mayRetry && !needsForeignPassword,
               },
               500,
             )
           }
           step={job.current_step}
-          target={job.target_label}
-          onRetry={
-            needsForeignPassword
-              ? undefined
-              : () =>
-                  retry.mutate(jobId, {
-                    onSuccess: (accepted) => navigate(`/jobs/${accepted.job_id}`),
-                  })
-          }
+          target={single?.probe ?? targetLabel}
+          guidance={failures.length > 1 && <FailureGuidance failures={failures} />}
         />
       )}
 
@@ -412,7 +430,7 @@ export function JobDetailPage() {
               {job.requested_by_name ?? job.trigger}
             </DetailRow>
           </dl>
-          {job.result && <JobResult job={job} />}
+          {job.result && <JobResult job={job} failed={failed} showErrors={!targetError} />}
         </Card>
       </div>
     </div>
@@ -528,41 +546,82 @@ function DryRunFollowUp({ job, sensor }: { job: JobDetail; sensor: string | null
   )
 }
 
-/**
- * The job's outcome, rendered for the types this page is the finish line of.
- *
- * A deployment answers "on which probes did it land"; the JSON dump answered
- * "what does the worker's dictionary look like". Types without a renderer
- * keep the raw form, folded away rather than removed - it is still the only
- * record there is.
- */
-/**
- * One entry of a rollout's ``failed`` list.
- *
- * The worker records the probe together with the error code and details, not
- * the bare name. A bare name is still accepted, so a result written in that
- * shape does not take the whole page down with it.
- */
-function failedProbe(entry: unknown): { probe: string; code: string | null } {
-  if (entry !== null && typeof entry === 'object') {
-    const record = entry as Record<string, unknown>
-    return {
-      probe: String(record.probe ?? ''),
-      code: typeof record.code === 'string' ? record.code : null,
-    }
-  }
-  return { probe: String(entry), code: null }
+interface FailedProbe {
+  probe: string
+  recorded: boolean
+  code: string | null
+  params: Record<string, unknown>
+  details: string | null
 }
 
-function JobResult({ job }: { job: JobDetail }) {
+// Old rollouts can have bare names. The retry endpoint only recognises records.
+function failedProbe(entry: unknown): FailedProbe {
+  const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : null
+  const probe = record ? String(record.probe ?? '') : String(entry ?? '')
+  const params = record?.params
+  return {
+    probe,
+    recorded: !!record?.probe,
+    code: typeof record?.code === 'string' ? record.code : null,
+    params: { ...(params && typeof params === 'object' ? params : {}), probe },
+    details: typeof record?.details === 'string' ? record.details : null,
+  }
+}
+
+function FailureGuidance({ failures }: { failures: FailedProbe[] }) {
+  const { t } = useTranslation()
+  return (
+    <ul className="divide-danger/20 divide-y text-sm">
+      {failures.map(({ probe, code, params, details }) => {
+        const key = code ? `errors.${code}` : 'errors.jobs.all_targets_failed'
+        const message = code ? formatError(key, params, code) : ''
+        const cause = formatError(`${key}.cause`, params, '')
+        const action = formatError(
+          `${key}.action`,
+          params,
+          t('errors.jobs.all_targets_failed.action'),
+        )
+        return (
+          <li key={probe} className="space-y-2 py-3 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap gap-x-2">
+              <ProbeLink username={probe} />
+              {message && <span>{message}</span>}
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {cause && (
+                <div>
+                  <p className="text-ink-3 text-xs font-medium">{t('errors.likelyCause')}</p>
+                  <p className="text-ink-2">{cause}</p>
+                </div>
+              )}
+              <div>
+                <p className="text-ink-3 text-xs font-medium">{t('errors.recommendedAction')}</p>
+                <p className="text-ink-2">{action}</p>
+              </div>
+            </div>
+            {details && (
+              <details>
+                <Summary className="text-ink-3 text-xs">{t('common.showTechnicalDetails')}</Summary>
+                <pre className="mt-1 max-h-48 overflow-auto text-xs whitespace-pre-wrap">{details}</pre>
+              </details>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function JobResult({ job, failed, showErrors }: {
+  job: JobDetail
+  failed: FailedProbe[]
+  showErrors: boolean
+}) {
   const { t } = useTranslation()
 
   if (job.type === 'sensor.deploy' && job.result) {
     const succeeded = Array.isArray(job.result.succeeded)
       ? (job.result.succeeded as string[])
-      : []
-    const failed = Array.isArray(job.result.failed)
-      ? job.result.failed.map(failedProbe)
       : []
     return (
       <div className="mt-3 space-y-2 text-sm">
@@ -589,14 +648,10 @@ function JobResult({ job }: { job: JobDetail }) {
               {failed.map((entry) => (
                 <li key={entry.probe}>
                   <ProbeLink username={entry.probe} />
-                  {/* The same wording the rollout view uses for its targets, so
-                      one failure does not read two ways on two pages. */}
-                  {entry.code && (
+                  {/* Older jobs may have no failure panel above the result. */}
+                  {showErrors && entry.code && (
                     <span className="text-danger ml-2 text-xs">
-                      {t(`errors.${entry.code}`, {
-                        probe: entry.probe,
-                        defaultValue: entry.code,
-                      })}
+                      {formatError(`errors.${entry.code}`, entry.params, entry.code)}
                     </span>
                   )}
                 </li>

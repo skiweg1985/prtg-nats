@@ -439,6 +439,7 @@ class OverlayService:
             raise ProbeHelperOutdatedError(
                 params={
                     "probe": inventory.nats_username,
+                    "command": "overlay-configure",
                     "version": str(version),
                     "required": str(OVERLAY_HELPER_VERSION),
                 },

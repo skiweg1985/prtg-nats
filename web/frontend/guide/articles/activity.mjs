@@ -76,15 +76,15 @@ export const activity = {
         {
           title: L('Wenn ein Job scheitert', 'When a job fails'),
           text: L(
-            '<p>Ein Fehlerfeld beantwortet der Reihe nach {ui:errors.whatFailed}, {ui:errors.affected}, {ui:errors.atStep}, {ui:errors.likelyCause} und {ui:errors.recommendedAction}. Die ungekürzte Ausgabe der Probe steht hinter {ui:common.showTechnicalDetails}.</p>',
-            '<p>An error panel answers, in order: {ui:errors.whatFailed}, {ui:errors.affected}, {ui:errors.atStep}, {ui:errors.likelyCause} and {ui:errors.recommendedAction}. The probe’s full output is behind {ui:common.showTechnicalDetails}.</p>',
+            '<p>Unter {ui:errors.whatFailed} siehst du, bei welcher Probe und in welchem Schritt der Job gescheitert ist. Sind mehrere Probes betroffen, steht bei jeder die wahrscheinliche Ursache und was du tun kannst. Mit {ui:common.showTechnicalDetails} liest du die Antwort der Probe.</p>',
+            '<p>{ui:errors.whatFailed} shows which probe and step failed. If several probes failed, each row shows the likely cause and what to do for that probe. Choose {ui:common.showTechnicalDetails} to read the probe’s response.</p>',
           ),
         },
         {
           title: L('Wiederholen und abbrechen', 'Retrying and cancelling'),
           text: L(
-            '<p>Als Operator startest du einen beendeten Job mit {ui:jobs.retry} neu. Das wird ein neuer Job mit denselben Angaben; der alte bleibt in der Historie. Einen laufenden Job hältst du mit {ui:jobs.cancel} an: Ein wartender Job endet sofort, ein laufender nach der Probe, an der er gerade arbeitet.</p>',
-            '<p>As an operator you restart a finished job with {ui:jobs.retry}. That becomes a new job with the same inputs; the old one stays in the history. {ui:jobs.cancel} stops a running job: a queued job ends at once, a running one after the probe it is working on.</p>',
+            '<p>Mit {ui:jobs.retryFailed} startest du den Rollout nur auf den Probes neu, auf denen er fehlgeschlagen ist. {ui:jobs.retry} startet einen neuen Job mit denselben Angaben. Der alte Job bleibt in der Historie.</p><p>Mit {ui:jobs.cancel} beendest du einen wartenden Job sofort, einen laufenden nach der aktuellen Probe.</p>',
+            '<p>{ui:jobs.retryFailed} repeats a deployment only on the probes where it failed. {ui:jobs.retry} starts a new job with the original inputs. The old job stays in the history.</p><p>{ui:jobs.cancel} stops a queued job immediately and a running job after the current probe.</p>',
           ),
         },
         {

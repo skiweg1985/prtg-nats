@@ -19,7 +19,7 @@ import { DataTable, type Column } from '@/components/ui/DataTable'
 import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import { Badge, Button, Mono } from '@/components/ui/primitives'
 import { JobStatusText } from '@/components/ui/status'
-import { formatRelative } from '@/utils/format'
+import { formatError, formatRelative } from '@/utils/format'
 
 import { DeployDialog } from './DeployDialog'
 
@@ -184,15 +184,12 @@ function DeploymentTargets({
                 </span>
               )}
               {target.error_code && (
-                // The label fills the {{probe}} the probe-side messages carry -
-                // the target row is the one thing this record knows for certain.
-                // A code with no message of its own falls back to the code, which
-                // is still something to search for.
                 <span className="text-danger text-xs">
-                  {t(`errors.${target.error_code}`, {
-                    probe: target.probe_label,
-                    defaultValue: target.error_code,
-                  })}
+                  {formatError(
+                    `errors.${target.error_code}`,
+                    { ...target.error_params, probe: target.probe_label },
+                    target.error_code,
+                  )}
                 </span>
               )}
               {target.finished_at && (

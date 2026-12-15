@@ -48,7 +48,7 @@ async def over_targets(context: JobContext, action: ProbeAction) -> dict[str, An
     await context.log("jobs.probe.fanout_started", params={"probes": len(names)})
 
     succeeded: list[str] = []
-    failed: list[dict[str, str]] = []
+    failed: list[dict[str, Any]] = []
     for username in names:
         if context.cancelled:
             await context.log("jobs.cancelled", level=LogLevel.WARNING)
@@ -67,6 +67,7 @@ async def over_targets(context: JobContext, action: ProbeAction) -> dict[str, An
                 {
                     "probe": username,
                     "code": error.code,
+                    "params": error.params,
                     "details": error.details or "",
                 }
             )

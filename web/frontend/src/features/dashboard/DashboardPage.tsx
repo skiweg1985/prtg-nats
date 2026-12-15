@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/primitives'
 import { PermissionGate } from '@/app/providers'
 import { JobStatusIcon } from '@/components/ui/status'
-import { formatBytes, formatNumber } from '@/utils/format'
+import { formatBytes, formatJobTarget, formatNumber } from '@/utils/format'
 import { AttentionList, useAttentionItems } from '@/features/dashboard/AttentionList'
 
 /**
@@ -346,7 +346,7 @@ function RecentJobs({ dashboard }: { dashboard: Dashboard }) {
                 <JobStatusIcon status={job.status} />
                 <FeedText
                   primary={t(`jobs.types.${job.type}`, job.type)}
-                  secondary={job.target_label}
+                  secondary={formatJobTarget(job.target_label)}
                 />
                 <RelativeTime value={job.created_at} className="w-28 shrink-0 text-right" />
               </Link>

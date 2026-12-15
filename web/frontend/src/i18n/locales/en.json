@@ -693,6 +693,9 @@
     "result": "Result",
     "cancel": "Cancel job",
     "retry": "Run again",
+    "retryFailed": "Retry failed",
+    "probeCount_one": "{{count}} probe",
+    "probeCount_other": "{{count}} probes",
     "reenterPassword": "Enter password again",
     "live": "Live",
     "reconnecting": "Reconnecting…",
@@ -774,7 +777,8 @@
       "finished": "Job finished",
       "finished_partial": "Job finished with failures",
       "failed": "Job failed: {{reason}}",
-      "failed_targets": "Job failed on all {{failed}} target(s)",
+      "failed_targets_one": "Job failed on one target",
+      "failed_targets_other": "Job failed on all {{failed}} targets",
       "cancelled": "Job cancelled",
       "probe": {
         "reachable": "{{probe}} answered, package {{package}}",
@@ -831,7 +835,8 @@
         "mpp_waiting_for_token": "{{probe}}: the probe service is not running yet. It connects once the access token is entered in PRTG."
       },
       "sensor": {
-        "resolved": "{{sensor}} version {{version}} for {{probes}} probe(s)",
+        "resolved_one": "{{sensor}} version {{version}} for {{probes}} probe",
+        "resolved_other": "{{sensor}} version {{version}} for {{probes}} probes",
         "staged": "{{probe}}: transferred {{slot}} ({{bytes}} bytes)",
         "activated": "{{probe}}: {{sensor}} installed and self-tested",
         "committed": "{{probe}}: {{sensor}} version {{version}} is live",
@@ -848,7 +853,8 @@
         "default_cleared": "{{probe}}: profile default removed from {{sensor}} - it no longer stands for exactly one endpoint",
         "no_endpoints": "No measurement endpoint is registered; the sensor reports credentials-unreadable until one is deployed",
         "profile_file_deployed": "{{probe}}: {{file}} for variant {{profile}} transferred ({{bytes}} bytes)",
-        "profile_resolved": "{{sensor}}: variant {{profile}} for {{probes}} probe(s)",
+        "profile_resolved_one": "{{sensor}}: variant {{profile}} for {{probes}} probe",
+        "profile_resolved_other": "{{sensor}}: variant {{profile}} for {{probes}} probes",
         "profile_missing": "{{probe}}: variant {{profile}} no longer exists on the server and is skipped",
         "profile_removed": "{{probe}}: variant {{profile}} removed from {{sensor}}",
         "profile_failed": "{{probe}}: variant {{profile}} failed ({{reason}})"
@@ -866,7 +872,8 @@
         "probe_skipped": "{{probe}} skipped: no inventory entry; the credentials for {{endpoint}} stay there",
         "profile_kept": "{{probe}}: {{sensor}} did not let go of the credentials for {{endpoint}}",
         "profile_revoked": "{{probe}}: credentials for {{endpoint}} revoked",
-        "targets": "{{endpoint}}: {{probes}} probe(s) selected",
+        "targets_one": "{{endpoint}}: {{probes}} probe selected",
+        "targets_other": "{{endpoint}}: {{probes}} probes selected",
         "probe_not_reached": "{{probe}} did not receive the credentials for {{endpoint}} and cannot measure against it",
         "profile_kept_on_probe": "{{probe}} could not be reached; the credentials for {{endpoint}} stay there, but it is no longer assigned them",
         "endpoint_removed": "{{endpoint}}: iperf3 service on {{host}} taken down",
@@ -876,10 +883,12 @@
         "access_kept": "{{endpoint}}: could not remove the management access on {{host}}; the key remains there",
         "forgotten": "{{endpoint}}: record and host key for {{host}} removed",
         "password_set": "{{endpoint}}: new password set on {{host}}",
-        "foreign_credentials_stored": "{{endpoint}}: replacement password stored; refreshing {{probes}} probe(s)",
+        "foreign_credentials_stored_one": "{{endpoint}}: replacement password stored; refreshing {{probes}} probe",
+        "foreign_credentials_stored_other": "{{endpoint}}: replacement password stored; refreshing {{probes}} probes",
         "profile_deployed": "{{probe}}: credentials for endpoint {{endpoint}} deployed",
         "probe_locked_out": "{{probe}} did not receive the new credentials for {{endpoint}} and cannot measure against it until it does",
-        "rotated": "{{endpoint}}: password rotated and carried to {{probes}} probe(s)"
+        "rotated_one": "{{endpoint}}: password rotated and carried to {{probes}} probe",
+        "rotated_other": "{{endpoint}}: password rotated and carried to {{probes}} probes"
       },
       "system": {
         "certificate_renewed": "Server certificate renewed",
@@ -897,10 +906,12 @@
         "export_created": "Runtime archived to {{archive}} ({{bytes}} bytes)"
       },
       "reconcile": {
-        "planned": "{{probe}}: {{actions}} action(s) planned",
+        "planned_one": "{{probe}}: {{actions}} action planned",
+        "planned_other": "{{probe}}: {{actions}} actions planned",
         "nothing_to_do": "{{probe}} already matches the desired state",
         "action": "Running {{kind}}",
-        "applied": "{{probe}}: {{count}} action(s) applied"
+        "applied_one": "{{probe}}: {{count}} action applied",
+        "applied_other": "{{probe}}: {{count}} actions applied"
       },
       "credential": {
         "rotated_server": "Server-side credentials for {{probe}} rotated",
@@ -1519,9 +1530,11 @@
       "protocol_error.cause": "The probe helper on the target is older or newer than this platform expects.",
       "protocol_error.action": "Update the probe helper on the target system.",
       "request_rejected": "The probe refused the request \"{{command}}\".",
-      "request_rejected.cause": "The probe validated the request and declined it. The technical details carry its own message.",
-      "request_rejected.action": "Read the technical details, correct the cause, then run the job again.",
+      "request_rejected.generic": "The probe refused the request.",
+      "request_rejected.cause": "The probe checked the request and declined it.",
+      "request_rejected.action": "Read the probe’s response in the technical details. Fix the cause and retry the job.",
       "helper_outdated": "The probe does not know the request \"{{command}}\" yet.",
+      "helper_outdated.generic": "The probe helper is out of date.",
       "helper_outdated.cause": "Its management helper is older than this platform. Nothing about the request was wrong - the probe simply predates it.",
       "helper_outdated.action": "Renew the helper on the probe page with \"Update helper\", then run the job again. A probe that was enrolled before signed updates has to be enrolled again first; its page says so.",
       "package_missing": "No prtgmpprobe package is installed on \"{{probe}}\".",
@@ -1562,12 +1575,12 @@
     "jobs": {
       "unknown_type": "This job type is not known to the platform.",
       "orphaned": "The worker did not report back. The job was ended and its locks were released.",
-      "all_targets_failed": "The job failed on every target.",
-      "all_targets_failed.cause": "Each target reported its own reason; the log lists them per target.",
-      "all_targets_failed.action": "Read the log, fix what it reports, then run the job again.",
-      "some_targets_failed": "The job failed on {{failed}} of its targets.",
-      "some_targets_failed.cause": "The remaining targets succeeded. Only the failed ones need attention.",
-      "some_targets_failed.action": "Read the log for the failed targets, then run the job again."
+      "all_targets_failed_one": "The job failed on one target.",
+      "all_targets_failed_other": "The job failed on all {{failed}} targets.",
+      "all_targets_failed.action": "Check the log, fix the cause and retry the job.",
+      "some_targets_failed_one": "The job failed on one of its targets.",
+      "some_targets_failed_other": "The job failed on {{failed}} targets.",
+      "some_targets_failed.action": "Check the log for the failed targets and retry the job."
     },
     "internal": {
       "unexpected": "An unexpected error occurred."
@@ -1606,7 +1619,8 @@
   },
   "alerts": {
     "probe.unreachable": "{{probe}} is not answering",
-    "probe.degraded": "{{probe}} has {{deviations}} deviation(s)",
+    "probe.degraded_one": "{{probe}} has {{deviations}} deviation",
+    "probe.degraded_other": "{{probe}} has {{deviations}} deviations",
     "certificate.expired": "The {{certificate}} certificate has expired",
     "certificate.expiring_soon": "The {{certificate}} certificate expires in {{days_remaining}} days",
     "certificate.mismatched": "The {{certificate}} certificate does not match its key",
