@@ -641,6 +641,9 @@ export interface StackVersion {
   /** Changelog sections between the installed version and the branch tip,
       newest first. Empty when no release lies in between. */
   release_notes: StackReleaseNote[]
+  /** The section of the installed version, whatever the state. Null when the
+      branch tip's changelog does not name it. */
+  installed_release_note: StackReleaseNote | null
   checked_at: string | null
   /** When this installation was last updated from here, and to what. */
   last_update_at: string | null

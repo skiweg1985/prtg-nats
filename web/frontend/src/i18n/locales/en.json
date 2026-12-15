@@ -1726,6 +1726,7 @@
     "progress": "Progress",
     "changes": "What is new",
     "release_notes": "Release notes",
+    "installed_notes": "Release notes for {{version}}",
     "no_changes": "Nothing new on the update channel",
     "install": "Install the update",
     "running": "Running",

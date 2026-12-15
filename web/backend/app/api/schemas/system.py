@@ -595,6 +595,9 @@ class StackVersionOut(ApiModel):
     # The changelog sections between the installed version and the branch
     # tip, newest first. Empty when no release lies in between.
     release_notes: list[StackReleaseNoteOut]
+    # The section of the installed version, whatever the state. Null when the
+    # branch tip's changelog does not name it.
+    installed_release_note: StackReleaseNoteOut | None
     checked_at: datetime | None
     # When this installation was last updated from the interface, and to what.
     # The question "since when" is the one still open once the state reads

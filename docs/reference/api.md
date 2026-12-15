@@ -146,6 +146,12 @@ the newest the checkout's changelog lists when the image carries no stamp.
 The list is empty when no release lies in between - an installation that
 follows `dev` usually moves past commits nobody released yet.
 
+`installed_release_note` is the section of the installed version itself, in
+every state, so the page can still show what an update brought once it is
+done. It comes from the offered commit's changelog too, and is null when that
+changelog does not name the installed version - a stable channel whose
+release merged the test versions, for example.
+
 `POST /system/update` takes an optional `mode`. The default, `update`, fetches
 and fast-forwards the channel's branch to the offered commit before building,
 and is refused with `channel_behind` when that commit does not contain the

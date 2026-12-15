@@ -56,6 +56,7 @@ from app.services.jobs import JobRequest, ResourceRef
 from app.services.provisioning import ProvisioningService
 from app.services.stack_update import (
     StackUpdateService,
+    installed_release_note,
     installed_version,
     release_notes,
 )
@@ -543,17 +544,21 @@ async def stack_version(
         reachable=reachable,
         relation=relation,
     )
+    installed = installed_version(settings.git_version) or (
+        cached.checkout_version if cached else ""
+    )
+    changelog = cached.changelog if cached else ""
     # Only while there is something to install. A rebuild counts: the checkout
     # it builds is the branch tip, so the stored changelog is its changelog.
     notes = (
-        release_notes(
-            cached.changelog,
-            installed=installed_version(settings.git_version)
-            or cached.checkout_version,
-        )
-        if cached and state in ("update_available", "rebuild_pending")
+        release_notes(changelog, installed=installed)
+        if state in ("update_available", "rebuild_pending")
         else []
     )
+    # From the branch tip's changelog too, which still has the section as
+    # long as that history does. A release that merged the test versions away
+    # leaves nothing to show, and the page then shows nothing.
+    installed_note = installed_release_note(changelog, installed=installed)
 
     return StackVersionOut(
         running_commit=running,
@@ -580,6 +585,15 @@ async def stack_version(
             StackReleaseNoteOut(version=note.version, title=note.title, body=note.body)
             for note in notes
         ],
+        installed_release_note=(
+            StackReleaseNoteOut(
+                version=installed_note.version,
+                title=installed_note.title,
+                body=installed_note.body,
+            )
+            if installed_note
+            else None
+        ),
         checked_at=cached.checked_at if cached else None,
         last_update_at=last_update.finished_at if last_update else None,
         last_update_commit=last_commit,
