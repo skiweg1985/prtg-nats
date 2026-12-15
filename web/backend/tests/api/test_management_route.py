@@ -10,26 +10,32 @@ probe list.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.errors import ProbeUnreachableError
 from app.domain.models import ManagementRoute
+from app.infrastructure.nats import NatsMonitoringClient
 from app.infrastructure.probe_helper.client import ProbeConnection, SshHelperTransport
 from app.infrastructure.probe_helper.protocol import HelperCommand, HelperRequest
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.persistence import session as session_module
+from app.persistence.models.identity import Session
+from app.persistence.models.inventory import ProbeManagementRoute
 from app.services.management_routes import (
     flush_pending_routes,
     management_route_observer,
     record_management_route,
 )
+from tests.api.test_jobs import queued_job
 from tests.api.test_probe_access_key import probe_id_of, sign_in
 from tests.conftest import write_probe_inventory
 
@@ -228,6 +234,56 @@ async def test_failed_checks_advance_only_the_attempt_until_the_probe_answers_ag
     latest = recovered["management_route"]
     assert isinstance(latest, dict)
     assert latest["observed_at"] > attempt["observed_at"]
+
+
+async def test_job_status_and_route_can_write_during_a_slow_probe_refresh(
+    client: AsyncClient,
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        NatsMonitoringClient, "connected_users", AsyncMock(return_value=frozenset())
+    )
+    write_probe_inventory(project_dir, PROBE, host=SITE)
+    await sign_in(client)
+    probe_id = await probe_id_of(client)
+    job_id = await queued_job(session_factory)
+    async with session_factory() as db:
+        before = await db.scalar(select(Session.last_seen_at))
+        assert before is not None
+    settings.ssh_key_path.touch()
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def ssh(*args: object) -> str:
+        request = args[-2]
+        assert isinstance(request, HelperRequest)
+        if request.command is HelperCommand.PROBE_INFO:
+            entered.set()
+            await release.wait()
+        return f"OK {request.command.value}\n"
+
+    monkeypatch.setattr(SshHelperTransport, "_run_against", ssh)
+    refresh = asyncio.create_task(client.post(f"/api/v1/probes/{probe_id}/refresh"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        # A separate authenticated request and the transport observer both
+        # need to progress while the first request is still waiting for SSH.
+        status = await client.get(f"/api/v1/jobs/{job_id}")
+        assert status.status_code == 200, status.text
+        await answered_on(settings, session_factory, SITE)
+        async with session_factory() as db:
+            seen = await db.scalar(select(Session.last_seen_at))
+            assert await db.scalar(select(ProbeManagementRoute.host)) == SITE
+        assert seen is not None and seen > before
+    finally:
+        release.set()
+        result = await refresh
+        await flush_pending_routes()
+    assert result.status_code == 200
+    assert result.json()["reachable"]
 
 
 async def test_the_nats_route_follows_the_overlay_peer(

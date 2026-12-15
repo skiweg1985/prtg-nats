@@ -25,7 +25,7 @@ from app.infrastructure.nats import NatsMonitoringClient
 from app.infrastructure.probe_helper import ProbeHelperClient
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
-from app.persistence.session import get_db_session
+from app.persistence.session import get_db_session, session_scope
 from app.services.audit import AuditContext, AuditWriter
 from app.services.auth import AuthService, Principal
 from app.services.events import EventBroadcaster, get_broadcaster
@@ -132,7 +132,6 @@ def client_ip(request: Request) -> str | None:
 
 async def get_optional_principal(
     request: Request,
-    auth: AuthDep,
     settings: SettingsDep,
     session_token: Annotated[str | None, Cookie(alias="prtg_nats_session")] = None,
 ) -> Principal | None:
@@ -140,11 +139,15 @@ async def get_optional_principal(
         return Principal.development()
     if not session_token:
         return None
-    resolved = await auth.resolve_session(session_token)
-    if resolved is None:
-        return None
-    user, session = resolved
-    principal = AuthService.principal_for(user, session.id)
+    # Resolving the cookie advances last_seen_at. In the route's session the
+    # first SELECT would flush it and hold SQLite's writer across SSH or HTTP.
+    # Commit only the session activity, never the route's work or its audit.
+    async with session_scope() as db:
+        resolved = await AuthService(db, settings).resolve_session(session_token)
+        if resolved is None:
+            return None
+        user, session = resolved
+        principal = AuthService.principal_for(user, session.id)
     request.state.principal = principal
     return principal
 
