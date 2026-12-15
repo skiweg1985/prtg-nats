@@ -87,8 +87,7 @@ async def run(context: JobContext) -> dict[str, Any]:
 
     cancelled_after = len(probe_usernames)
     for index, username in enumerate(probe_usernames):
-        if context.cancelled:
-            await context.log("jobs.cancelled", level=LogLevel.WARNING)
+        if await context.cancelled():
             cancelled_after = index
             break
         outcome = await deploy_one(context, definition, username, dry_run=dry_run)

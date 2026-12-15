@@ -24,7 +24,11 @@ from app.api.probe.router import probe_router
 from app.api.v1 import routes as routes_package
 from app.api.v1.router import api_router
 from app.core.permissions import ROLE_PERMISSIONS, Permission, RoleName
+from app.domain.enums import JobStatus
 from app.main import create_app
+from app.persistence.models.jobs import Job
+from app.services.events import get_broadcaster
+from app.services.jobs import JobRequest, JobService
 from app.workers.handlers import REGISTRY
 from tests.conftest import SETUP_CODE
 
@@ -389,6 +393,32 @@ async def test_a_viewer_cannot_edit_a_probe(
         f"/api/v1/probes/{probe_id}", json={"display_name": "Berlin"}
     )
     assert response.status_code == expected
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"), [(RoleName.VIEWER, 403), (RoleName.OPERATOR, 200)]
+)
+async def test_cancelling_a_job_requires_job_cancel(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    role: RoleName,
+    expected: int,
+) -> None:
+    await _sign_in_as(client, session_factory, role)
+    async with session_factory.begin() as db:
+        job = await JobService(db, get_broadcaster()).create(
+            JobRequest(type="probe.validate", steps=("check",))
+        )
+    response = await client.post(f"/api/v1/jobs/{job.id}/cancel")
+    assert response.status_code == expected
+    if expected == 403:
+        assert response.json()["error"]["params"]["permission"] == "job.cancel"
+    async with session_factory() as db:
+        stored = await db.get(Job, job.id)
+        assert stored is not None
+        assert stored.status is (
+            JobStatus.CANCELLED if expected == 200 else JobStatus.QUEUED
+        )
 
 
 async def test_a_denied_request_names_the_missing_permission(

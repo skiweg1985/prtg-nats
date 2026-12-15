@@ -956,6 +956,15 @@ and what the sensor script reads to find the file.
 | `POST /jobs/{id}/retry` | a new job with the same inputs |
 | `POST /jobs/{id}/cancel` | ask it to stop |
 
+Cancellation needs `job.cancel`. If the job is still queued, the response
+shows `cancelled` and no worker can claim it. If a worker claimed it first,
+the response shows `running` and the worker checks the request before starting
+work and between targets. A detached job stays `detached` until its owner
+reports the outcome. A finished job returns `409` with its final status, and
+an unknown job returns `404`. Of two requests for the same queued job, one
+cancels it and the other gets `409`; the stream announces the cancellation
+once, after the request has committed.
+
 A retry needs `job.retry` and, on top of it, what starting that kind of job
 needs - an operator cannot repeat a certificate renewal an administrator ran,
 and a rollout retry also needs `deployment.create`. The job detail lists those

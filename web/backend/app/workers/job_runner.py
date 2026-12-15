@@ -148,14 +148,20 @@ class JobRunner:
                         error_code="jobs.unknown_type",
                         error_details=f"no handler registered for {job.type!r}",
                     )
+                    # Nothing will ever take what the API left for it. After
+                    # the commit, not before: had it failed, the job would
+                    # still be claimable and need them.
+                    job_secrets.discard(claimed_id)
                     return True
 
                 blocking_job_id = await jobs.try_acquire_locks(job)
                 if blocking_job_id is not None:
-                    # Not an error: the job waits its turn and the interface
-                    # says so. Rare now that the claim skips blocked jobs -
-                    # this is the worker that lost the race for the lock.
-                    await jobs.release_to_queue(job, blocking_job_id)
+                    # The claim has not committed. A failed lock insert may
+                    # already have rolled it back, letting a cancel or another
+                    # worker win. Never write queued over that outcome. The
+                    # secrets stay where they are for the next attempt.
+                    await db.rollback()
+                    await jobs.note_blocked(claimed_id, blocking_job_id)
                     return False
 
                 await jobs.mark_running(job)
@@ -173,11 +179,12 @@ class JobRunner:
                 self._active.discard(claimed_id)
 
     async def _run_job(self, job_id: str) -> None:
-        secrets = job_secrets.take(job_id)
         touched: list[str] = []
         async with session_scope() as db:
             jobs = JobService(db, self._broadcaster, autocommit=True)
-            job = await db.get(Job, job_id)
+            job = await db.scalar(
+                select(Job).where(Job.id == job_id, Job.status == JobStatus.RUNNING)
+            )
             if job is None:
                 return
             definition = get_definition(job.type)
@@ -199,7 +206,7 @@ class JobRunner:
                 helper=self._helper,
                 catalog=self._catalog,
                 docker=self._docker,
-                secrets=secrets,
+                secrets=job_secrets.take(job_id),
             )
 
             await jobs.log(
@@ -209,7 +216,13 @@ class JobRunner:
             )
 
             try:
-                result = await definition.handler(context)
+                # The claim can win just before a cancel request arrives.
+                # Even a single-target job can still stop before dispatch.
+                if await context.cancelled():
+                    touched = []
+                    result = {}
+                else:
+                    result = await definition.handler(context)
             except AppError as error:
                 await self._mark_steps_failed(jobs, job)
                 await jobs.log(
@@ -253,7 +266,7 @@ class JobRunner:
                     error_details=f"{type(exc).__name__}: {exc}",
                 )
             else:
-                status = _outcome_status(job, result)
+                status = _outcome_status(result, stopped=context.stopped)
                 if status is JobStatus.SUCCESSFUL:
                     await self._mark_remaining_steps(jobs, job)
                 else:
@@ -466,8 +479,11 @@ def _failure_count(result: dict[str, object]) -> int:
     return len(failed) if isinstance(failed, list) else 0
 
 
-def _outcome_status(job: Job, result: dict[str, object]) -> JobStatus:
-    if job.cancel_requested:
+def _outcome_status(result: dict[str, object], *, stopped: bool) -> JobStatus:
+    # Whether a checkpoint actually stopped the work, not whether somebody
+    # asked: a request that arrives while the last target is in progress has
+    # nothing left to stop, and that target's outcome is the job's.
+    if stopped:
         return JobStatus.CANCELLED
     succeeded = result.get("succeeded")
     if _failure_count(result):

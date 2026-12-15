@@ -489,7 +489,7 @@ async def reconcile_on(context: JobContext, username: str) -> dict[str, Any]:
     await context.step("apply")
     applied: list[str] = []
     for action in plan.actions:
-        if context.cancelled:
+        if await context.cancelled():
             break
         await context.log(
             "jobs.reconcile.action",
@@ -520,6 +520,11 @@ async def reconcile_on(context: JobContext, username: str) -> dict[str, Any]:
                     details=outcome.get("details"),
                 )
         applied.append(action.kind)
+
+    if context.stopped:
+        # Stopped between two actions: what ran is done, the rest is not, and
+        # verifying or reporting it as applied would claim otherwise.
+        return {"probe": username, "actions": applied, "cancelled": True}
 
     await context.step("verify")
     await context.log(

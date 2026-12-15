@@ -42,6 +42,10 @@ class JobContext:
     # would otherwise have to carry a client it never uses. A test that does
     # exercise those two sets this to a fake and the property leaves it alone.
     iperf_helper: IperfHelperClient | None = None
+    # Set by the checkpoint that saw a cancellation request, which is where
+    # the work stops. The runner grades the outcome by this rather than by
+    # the request flag, which may arrive after the last target was done.
+    stopped: bool = False
 
     @property
     def endpoints(self) -> IperfHelperClient:
@@ -53,9 +57,19 @@ class JobContext:
     def payload(self) -> dict[str, Any]:
         return self.job.payload
 
-    @property
-    def cancelled(self) -> bool:
-        return bool(self.job.cancel_requested)
+    async def cancelled(self) -> bool:
+        """A checkpoint: True means the caller stops here, before the next
+        target or action.
+
+        Only ask where stopping is safe. A caller that gets True must not
+        start anything new, and must not report what it skipped as done.
+        """
+        # The API sets the flag in its own session. Worker commits
+        # deliberately keep the rest of the job in memory between targets.
+        await self.db.refresh(self.job, ["cancel_requested"])
+        if self.job.cancel_requested:
+            self.stopped = True
+        return self.stopped
 
     async def log(
         self,
