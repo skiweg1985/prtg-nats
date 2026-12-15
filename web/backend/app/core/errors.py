@@ -273,6 +273,16 @@ class EnrollmentTokenInvalidError(AppError):
     http_status = status.HTTP_404_NOT_FOUND
 
 
+class IperfAccessUnverifiedError(ConflictError):
+    code = "iperf.access_unverified"
+
+
+class NatsRegistryConflictError(ConflictError):
+    """Rebuilding the server configuration could discard a working login."""
+
+    code = "nats.registry_conflict"
+
+
 class NatsReloadRefusedError(AppError):
     """NATS took the signal and kept its old configuration.
 

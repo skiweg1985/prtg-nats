@@ -15,7 +15,9 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import Settings
 from app.core.permissions import RoleName
+from app.infrastructure.nats_runtime import NatsRuntime
 from tests.conftest import SETUP_CODE
 
 PASSWORD = "correct-horse-battery"
@@ -86,6 +88,24 @@ async def test_creating_an_account_writes_the_files_the_server_reads(
     assert f"NATS_PASSWORD={password}\n" in credential.read_text(encoding="utf-8")
     # The hash in the server's auth file is bcrypt, never the cleartext.
     assert password not in auth_entry.read_text(encoding="utf-8")
+
+
+async def test_a_partial_registry_blocks_a_new_account_without_disclosing_hashes(
+    client: AsyncClient, settings: Settings
+) -> None:
+    await _sign_in(client)
+    nats = NatsRuntime(settings)
+    password = nats.create_account("prtg-nats")
+    nats.create_account("probe-1")
+    (settings.auth_user_dir / "prtg-nats.auth").unlink()
+    config = settings.runtime_dir / "conf/nats-server.conf"
+    before = config.read_bytes()
+    response = await client.post("/api/v1/credentials", json={"username": "probe-2"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "nats.registry_conflict"
+    assert password not in response.text and "$2a$" not in response.text
+    assert not nats.account_exists("probe-2")
+    assert config.read_bytes() == before
 
 
 async def test_an_invalid_account_name_is_refused(

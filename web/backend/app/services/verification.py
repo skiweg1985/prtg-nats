@@ -212,7 +212,9 @@ class StackVerification:
         if not site.nats_fqdn:
             return CheckResult("nats_login", False, "NATS_FQDN is not configured")
         try:
-            password = NatsRuntime(self._settings).read_password("prtg-nats")
+            nats = NatsRuntime(self._settings)
+            username = next(a.username for a in nats.list_accounts() if a.is_shared)
+            password = nats.read_password(username)
         except Exception as exc:
             return CheckResult("nats_login", False, f"no shared credentials: {exc}")
 
@@ -221,7 +223,7 @@ class StackVerification:
                 _nats_login(
                     host=site.nats_fqdn,
                     port=site.nats_port,
-                    username="prtg-nats",
+                    username=username,
                     password=password,
                     ca_path=str(self._settings.cert_dir / "ca.pem"),
                 ),

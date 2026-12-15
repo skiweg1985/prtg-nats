@@ -258,9 +258,9 @@ async def test_without_an_overlay_the_script_says_so_rather_than_half_configurin
     client: AsyncClient, project_dir: Path
 ) -> None:
     write_site(project_dir)
-    write_probe_inventory(project_dir, PROBE)
     await sign_in(client)
     await initialise_runtime()
+    write_probe_inventory(project_dir, PROBE)
 
     issued = await client.post(
         "/api/v1/probes/enrollment/tokens",

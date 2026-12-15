@@ -42,6 +42,7 @@ from app.infrastructure.overlay import (
     PendingPeer,
     generate_keypair,
 )
+from app.infrastructure.pki import Pki
 from app.infrastructure.runtime_files import RuntimeFileStore, SiteSettings
 from app.persistence.models.inventory import EnrollmentToken
 from app.services.auth import Principal
@@ -706,12 +707,9 @@ class EnrollmentService:
         ]
 
     def management_public_key(self) -> str:
-        # Same spelling as pki.py: the key has no extension, so with_suffix()
-        # would be wrong the moment someone renames it to contain a dot.
-        path = Path(f"{self._settings.ssh_key_path}.pub")
-        if not path.is_file():
-            raise RuntimeStateError(
-                params={"path": str(path)},
-                details="management key is missing; initialise the runtime first",
-            )
-        return path.read_text(encoding="utf-8").strip()
+        pki = Pki(self._settings)
+        fqdn = self._runtime.site_settings().nats_fqdn
+        if not fqdn:
+            raise RuntimeStateError(details="NATS_FQDN is not configured")
+        pki.ensure_management_key(fqdn=fqdn)
+        return pki.management_public_key().strip()

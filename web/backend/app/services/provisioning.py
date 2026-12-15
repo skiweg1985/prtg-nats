@@ -83,8 +83,9 @@ class ProvisioningService:
             self._settings.cert_dir / "ca.pem",
             self._settings.cert_dir / "server-key.pem",
             self._settings.cert_dir / "server.pem",
-            self._settings.credential_dir / "prtg-nats.env",
-            self._settings.auth_user_dir / "prtg-nats.auth",
+            *self._settings.credential_dir.glob("*.env"),
+            *self._settings.auth_user_dir.glob("*.auth"),
+            self._settings.runtime_dir / "nats-server.conf",
             self._settings.runtime_dir / "conf" / "nats-server.conf",
         ]
         existing = [str(path) for path in protected if path.exists()]

@@ -9,6 +9,7 @@ stays valid.
 
 from __future__ import annotations
 
+import fcntl
 import ipaddress
 import shutil
 from collections.abc import Sequence
@@ -318,6 +319,19 @@ class Pki:
 
     def ensure_management_key(self, *, fqdn: str) -> None:
         """Create the Ed25519 management key pair if it does not exist."""
+        directory = self._settings.ssh_key_path.parent
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.chmod(0o700)
+        known_hosts = self._settings.ssh_known_hosts_path
+        if not known_hosts.exists():
+            known_hosts.touch(mode=0o600, exist_ok=True)
+        known_hosts.chmod(0o600)
+        # Setup, startup and the first invitation can run in different processes.
+        with known_hosts.open("r") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self._ensure_management_pair(fqdn)
+
+    def _ensure_management_pair(self, fqdn: str) -> None:
         key_path = self._settings.ssh_key_path
         public_path = Path(f"{key_path}.pub")
 
@@ -345,10 +359,6 @@ class Pki:
             )
         key_path.chmod(0o600)
         public_path.chmod(0o644)
-
-        known_hosts = self._settings.ssh_known_hosts_path
-        if not known_hosts.exists():
-            _write_private(known_hosts, b"")
 
     def management_public_key(self) -> str:
         return Path(f"{self._settings.ssh_key_path}.pub").read_text(encoding="utf-8")

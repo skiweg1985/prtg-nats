@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import Field, field_validator
@@ -41,7 +41,12 @@ from app.api.deps.common import (
 from app.api.schemas.common import ApiModel
 from app.api.schemas.system import IperfEndpointOut, IperfHolderOut
 from app.api.v1.routes.enrollment import valid_source_cidr
-from app.core.errors import ConflictError, NotFoundError, ValidationFailedError
+from app.core.errors import (
+    ConflictError,
+    IperfAccessUnverifiedError,
+    NotFoundError,
+    ValidationFailedError,
+)
 from app.core.permissions import Permission
 from app.infrastructure.runtime_files import NAME_PATTERN
 from app.infrastructure.sensor_catalog import profile_parameter_line
@@ -107,6 +112,7 @@ class AdminSignIn(ApiModel):
 
 
 class ProvisionIn(ApiModel):
+    takeover: bool = False
     name: str = Field(min_length=1, max_length=64)
     host: str = Field(min_length=1, max_length=255)
     ssh_port: int = Field(default=22, ge=1, le=65535)
@@ -142,6 +148,11 @@ class ProvisionIn(ApiModel):
     @classmethod
     def _valid_cidr(cls, value: str | None) -> str | None:
         return None if value is None else valid_source_cidr(value)
+
+
+class AdoptIn(ApiModel):
+    mode: Literal["external", "verify"]
+    ssh_port: int | None = Field(default=None, ge=1, le=65535)
 
 
 class ProbeSelection(ApiModel):
@@ -212,6 +223,8 @@ def _endpoint_out(endpoint: Any, holders: list[IperfHolderOut]) -> IperfEndpoint
         updated_at=endpoint.updated_at,
         has_public_key=endpoint.has_public_key,
         managed=endpoint.managed,
+        takeover_required=endpoint.takeover_required,
+        ssh_port=endpoint.ssh_port,
         holders=sorted(holders, key=lambda holder: holder.probe),
     )
 
@@ -305,7 +318,7 @@ async def get_endpoint(
     removed has to answer 404, and a page picking one out of a listing would
     render itself empty instead.
     """
-    endpoint = _require_endpoint(runtime, name)
+    endpoint = runtime.read_iperf_endpoint(name)
     return _endpoint_out(endpoint, _holder_map(runtime, catalog).get(name, []))
 
 
@@ -363,7 +376,11 @@ async def provision_endpoint(
     in the database. They are handed over out of band and taken by the worker
     when it starts - see app/services/job_secrets.py.
     """
-    if runtime.iperf_endpoint_exists(payload.name):
+    if payload.takeover:
+        iperf_provisioning.require_takeover(
+            runtime, payload.name, payload.host, payload.iperf_port, payload.username
+        )
+    elif runtime.iperf_endpoint_exists(payload.name):
         raise ConflictError(
             params={"resource": "iperf_endpoint", "name": payload.name},
             details=f"an endpoint named {payload.name} is already registered",
@@ -387,7 +404,11 @@ async def provision_endpoint(
     job = await jobs.create(
         JobRequest(
             type=iperf_provisioning.PROVISION_JOB_TYPE,
-            steps=iperf_provisioning.PROVISION_STEPS,
+            steps=(
+                iperf_provisioning.REINSTALL_STEPS
+                if payload.takeover
+                else iperf_provisioning.PROVISION_STEPS
+            ),
             resources=(
                 ResourceRef("iperf", payload.name),
                 ResourceRef("ssh", "known_hosts"),
@@ -396,6 +417,7 @@ async def provision_endpoint(
             target_id=payload.name,
             target_label=payload.name,
             payload={
+                "takeover": payload.takeover,
                 "name": payload.name,
                 "host": payload.host,
                 "ssh_port": payload.ssh_port,
@@ -429,6 +451,7 @@ async def provision_endpoint(
         job_id=job.id,
         # The administrator name, never what authenticated it.
         after={
+            "takeover": payload.takeover,
             "host": payload.host,
             "admin": payload.admin.username,
             "ssh_source_cidr": source_cidr,
@@ -501,17 +524,59 @@ async def register_endpoint(
         object_label=payload.name,
         after={"host": payload.host, "port": payload.port, "managed": False},
     )
-    written = next(
-        (
-            endpoint
-            for endpoint in runtime.list_iperf_endpoints()
-            if endpoint.name == payload.name
+    return _endpoint_out(runtime.read_iperf_endpoint(payload.name), [])
+
+
+@router.post(
+    "/{name}/adopt", response_model=JobAccepted, status_code=status.HTTP_202_ACCEPTED
+)
+async def adopt_endpoint(
+    name: str,
+    payload: AdoptIn,
+    runtime: RuntimeDep,
+    jobs: JobServiceDep,
+    audit: AuditDep,
+    principal: Annotated[
+        PrincipalDep, Depends(require_permission(Permission.IPERF_MANAGE))
+    ],
+) -> JobAccepted:
+    """Classify a shell endpoint without setting up the measurement service."""
+    endpoint = runtime.read_iperf_endpoint(name)
+    if not endpoint.takeover_required:
+        raise ConflictError(details="the endpoint already has a management mode")
+    verify = payload.mode == "verify"
+    job = await jobs.create(
+        JobRequest(
+            type=iperf_provisioning.ADOPT_JOB_TYPE,
+            steps=iperf_provisioning.ADOPT_STEPS if verify else ("write_record",),
+            resources=(ResourceRef("iperf", name),),
+            target_type="iperf_endpoint",
+            target_id=name,
+            target_label=name,
+            payload={
+                "name": name,
+                "host": endpoint.host,
+                "ssh_port": payload.ssh_port or endpoint.ssh_port,
+                "iperf_port": endpoint.port,
+                "username": endpoint.username,
+                "mode": payload.mode,
+            },
         ),
-        None,
+        principal,
     )
-    if written is None:
-        raise NotFoundError.of("iperf_endpoint", payload.name)
-    return _endpoint_out(written, [])
+    audit.record(
+        action="iperf.adopt",
+        object_type="iperf_endpoint",
+        object_id=name,
+        object_label=name,
+        job_id=job.id,
+        after={"mode": payload.mode, "host": endpoint.host},
+    )
+    return JobAccepted(
+        job_id=job.id,
+        status=job.status.value,
+        events_url=f"/api/v1/jobs/{job.id}/events",
+    )
 
 
 @router.put(
@@ -538,7 +603,9 @@ async def update_foreign_credentials(
     hold it. The password is handed to the worker in memory: the job row,
     response and audit record describe the rollout without retaining it.
     """
-    endpoint = _require_endpoint(runtime, name)
+    endpoint = runtime.read_iperf_endpoint(name)
+    if endpoint.takeover_required:
+        raise IperfAccessUnverifiedError()
     if endpoint.managed:
         raise ConflictError(
             params={"resource": "iperf_endpoint", "name": name},
@@ -615,7 +682,9 @@ async def rotate_password(
     refreshing them is not a follow-up someone might forget - it is the repair
     of the state this job just created.
     """
-    endpoint = _require_endpoint(runtime, name)
+    endpoint = runtime.read_iperf_endpoint(name)
+    if endpoint.takeover_required:
+        raise IperfAccessUnverifiedError()
     if not endpoint.managed:
         raise ConflictError(
             params={"resource": "iperf_endpoint", "name": name},
@@ -683,7 +752,7 @@ async def deploy_to_probes(
     roll the whole sensor out again - and the interface could not narrow it at
     all, which left "revoke" as the one operation that needed a terminal.
     """
-    _require_endpoint(runtime, name)
+    runtime.read_iperf_endpoint(name)
     probes = _known_probes(runtime, payload.probes)
     records = [await probe_service.ensure_record(probe) for probe in probes]
 
@@ -742,7 +811,7 @@ async def revoke_from_probes(
     and the record here stays. Only these probes stop measuring against it -
     and stay stopped, because the rollout reads the same assignment.
     """
-    _require_endpoint(runtime, name)
+    runtime.read_iperf_endpoint(name)
     probes = _known_probes(runtime, payload.probes)
     records = [await probe_service.ensure_record(probe) for probe in probes]
 
@@ -807,7 +876,7 @@ async def remove_endpoint(
     this platform put there, and the access that did the work removes itself
     last.
     """
-    endpoint = _require_endpoint(runtime, name)
+    endpoint = runtime.read_iperf_endpoint(name)
     deployed = [
         probe.nats_username
         for probe in runtime.read_all_probes()
@@ -851,13 +920,6 @@ async def remove_endpoint(
         status=job.status.value,
         events_url=f"/api/v1/jobs/{job.id}/events",
     )
-
-
-def _require_endpoint(runtime: Any, name: str) -> Any:
-    for endpoint in runtime.list_iperf_endpoints():
-        if endpoint.name == name:
-            return endpoint
-    raise NotFoundError.of("iperf_endpoint", name)
 
 
 def _known_probes(runtime: Any, requested: list[str]) -> list[str]:

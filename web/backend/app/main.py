@@ -28,6 +28,8 @@ from app.core.errors import (
 from app.core.logging import configure_logging, get_logger, set_correlation_id
 from app.infrastructure.docker import DockerAdapter
 from app.infrastructure.nats import NatsMonitoringClient
+from app.infrastructure.nats_runtime import NatsRuntime
+from app.infrastructure.pki import Pki
 from app.infrastructure.probe_helper import ProbeHelperClient
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
@@ -98,6 +100,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.info("created the probe client CA")
     except Exception:
         logger.exception("could not create the probe client CA")
+    # The shell created these only when the first account or probe was added.
+    # Keep the API available for recovery if either set of files is incomplete.
+    try:
+        await asyncio.to_thread(NatsRuntime(settings).ensure_auth_registry)
+    except Exception:
+        logger.exception("could not reconcile the NATS auth registry")
+    try:
+        fqdn = runtime.site_settings().nats_fqdn
+        if fqdn:
+            await asyncio.to_thread(Pki(settings).ensure_management_key, fqdn=fqdn)
+    except Exception:
+        logger.exception("could not prepare the management SSH key")
     helper = ProbeHelperClient(
         management_transport(settings),
         default_timeout=settings.ssh_command_timeout_seconds,

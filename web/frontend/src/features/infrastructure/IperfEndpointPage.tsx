@@ -29,6 +29,7 @@ import {
   RotateDialog,
 } from './IperfEndpointDialogs'
 import { IperfProbesDialog } from './IperfProbesDialog'
+import { ProvisionDialog } from './IperfPage'
 
 /**
  * One measurement endpoint, and what it takes to actually measure against it.
@@ -45,7 +46,7 @@ export function IperfEndpointPage() {
   const { name } = useParams<{ name: string }>()
   const { data, isLoading, error, refetch } = useIperfEndpoint(name)
   const [dialog, setDialog] = useState<
-    'assign' | 'rotate' | 'foreignCredentials' | 'remove' | 'deploy' | null
+    'assign' | 'adopt' | 'rotate' | 'foreignCredentials' | 'remove' | 'deploy' | null
   >(null)
 
   if (isLoading) return <Skeleton className="h-64" />
@@ -63,7 +64,9 @@ export function IperfEndpointPage() {
           />
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <h1 className="text-lg">{data.name}</h1>
-            {!data.managed && (
+            {data.takeover_required ? (
+              <Badge tone="warn">{t('infrastructure.iperf.unknown')}</Badge>
+            ) : !data.managed && (
               <Badge tone="neutral">{t('infrastructure.iperf.foreign')}</Badge>
             )}
             {data.holders.length === 0 && (
@@ -91,6 +94,10 @@ export function IperfEndpointPage() {
             {data.managed ? (
               <Button size="sm" icon={KeyRound} onClick={() => setDialog('rotate')}>
                 {t('infrastructure.iperf.rotate')}
+              </Button>
+            ) : data.takeover_required ? (
+              <Button size="sm" icon={KeyRound} onClick={() => setDialog('adopt')}>
+                {t('infrastructure.iperf.adopt')}
               </Button>
             ) : data.username && data.has_public_key ? (
               <Button size="sm" icon={KeyRound} onClick={() => setDialog('foreignCredentials')}>
@@ -153,7 +160,9 @@ export function IperfEndpointPage() {
             <DetailRow label={t('infrastructure.iperf.operator')}>
               {data.managed
                 ? t('infrastructure.iperf.operatorOwn')
-                : t('infrastructure.iperf.foreign')}
+                : data.takeover_required
+                  ? t('infrastructure.iperf.unknown')
+                  : t('infrastructure.iperf.foreign')}
             </DetailRow>
             <DetailRow label={t('infrastructure.iperf.publicKey')}>
               {data.has_public_key
@@ -192,6 +201,9 @@ export function IperfEndpointPage() {
           heldByProbe={held}
           onClose={() => setDialog(null)}
         />
+      )}
+      {dialog === 'adopt' && (
+        <ProvisionDialog endpoint={data} onClose={() => setDialog(null)} />
       )}
       {dialog === 'rotate' && (
         <RotateDialog endpoint={data} onClose={() => setDialog(null)} />

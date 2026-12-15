@@ -23,6 +23,28 @@ administration: deploying sensors, rotating accounts, renewing certificates
 and following jobs. See the [command reference](../reference/cli.md) for
 the shell commands.
 
+### Taking over a shell installation
+
+Start the web API with the existing runtime volume. If the shell never
+created the management SSH key, the API creates an OpenSSH Ed25519 pair
+under `private/ssh/`. It keeps existing keys and host pins. If only half
+the pair exists, restore the other half from backup before enrollment.
+
+With a single NATS account and no `auth-users/` entries, the API recovers
+the bcrypt hash from `conf/nats-server.conf` at startup or before the first
+account change. The PRTG core keeps its password. If you see
+`nats.registry_conflict`, compare the accounts in that file with
+`credentials/` and `auth-users/`. Restore inconsistent files from the same
+backup. A custom permissions block cannot be converted automatically.
+
+For an iperf endpoint marked **Management unknown**, open **Adopt endpoint**.
+Choose **Mark as external** to manage the host yourself. If the host already
+has management access, check the SSH port and choose **Verify and adopt**.
+Otherwise choose **Set up management access**, confirm
+the SSH host keys and sign in once. The platform checks the measurement
+user, port and public key before it enables password changes. All three
+options keep the measurement password, public key and assigned probes.
+
 ## Set up the command line
 
 `setup` offers this at the end on its own; it can be added or repeated at any
