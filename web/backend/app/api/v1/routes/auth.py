@@ -71,6 +71,7 @@ async def auth_state(
         authenticated=principal is not None,
         setup_required=not await auth.has_any_user(),
         dev_auth=settings.dev_auth_enabled,
+        restore_max_upload_bytes=settings.restore_max_upload_bytes,
         principal=None if principal is None else _principal_out(principal),
     )
 
@@ -130,6 +131,7 @@ async def initial_setup(
         authenticated=True,
         setup_required=False,
         dev_auth=settings.dev_auth_enabled,
+        restore_max_upload_bytes=settings.restore_max_upload_bytes,
         principal=_principal_out(principal),
     )
 
@@ -192,6 +194,7 @@ async def login(
         authenticated=True,
         setup_required=False,
         dev_auth=settings.dev_auth_enabled,
+        restore_max_upload_bytes=settings.restore_max_upload_bytes,
         principal=_principal_out(principal),
     )
 

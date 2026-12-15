@@ -6,6 +6,7 @@ import { RotateCcw } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import { applyRestore, previewBackup, uploadExport, type RestorePreview } from '@/api/restore'
 import type { BackupFile } from '@/api/types'
+import { useAuth } from '@/app/providers'
 import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import {
   Banner,
@@ -63,6 +64,7 @@ type RestoreSource =
 
 export function RestoreForm({ backups, setupCode }: RestoreSource) {
   const { t } = useTranslation()
+  const maxBytes = useAuth().state?.restore_max_upload_bytes
   const accepted = useContext(RestoreAccepted)
   const [backup, setBackup] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -150,7 +152,7 @@ export function RestoreForm({ backups, setupCode }: RestoreSource) {
   }
 
   // The server also checks the multipart overhead and the extracted files.
-  const tooLarge = !!file && file.size > 1024 ** 3
+  const tooLarge = !!file && maxBytes !== undefined && file.size > maxBytes
   const canPreview = !!(backup || file) && !tooLarge && code !== ''
   return (
     <form

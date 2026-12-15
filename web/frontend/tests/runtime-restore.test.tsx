@@ -153,6 +153,23 @@ describe('runtime restore', () => {
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeVisible()
   })
 
+  it('uses the installation upload limit before sending an archive', async () => {
+    server.use(
+      http.get('/api/v1/auth/state', () =>
+        HttpResponse.json({ ...fresh, restore_max_upload_bytes: 10 }),
+      ),
+    )
+    const user = show()
+    await user.click(await screen.findByText('Restore from backup'))
+    await user.type(screen.getByLabelText('Setup code'), 'TEST-CODE')
+    const input = screen.getByLabelText(/Runtime export/)
+    await user.upload(input, new File(['larger than ten bytes'], archive))
+    expect(screen.getByText(/archive is too large/)).toBeVisible()
+    expect(screen.getByText('Preview archive')).toBeDisabled()
+    await user.upload(input, new File(['small'], archive))
+    expect(screen.getByText('Preview archive')).toBeEnabled()
+  })
+
   it.each([
     ['restore.jetstream', /This is a JetStream backup/],
     ['restore.invalid_archive', /does not contain a valid runtime export/],

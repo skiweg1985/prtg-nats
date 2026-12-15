@@ -162,6 +162,8 @@ send `{"backup":"prtg-nats-runtime-20261215T120000Z.tar.gz"}` as JSON to
 }
 ```
 
+`GET /auth/state` reports `restore_max_upload_bytes` even during first setup.
+The limit applies to the whole upload, including the multipart headers.
 `sha256` covers the compressed file. Both upload routes accept the optional
 `X-Archive-SHA256` header with the expected hex digest. Stored exports are
 checked against their `.sha256` file when present. `ca_sha256` covers the DER
