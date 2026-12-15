@@ -202,6 +202,10 @@ class SensorRecoveryConflictError(ConflictError):
     code = "probe.recovery_conflict"
 
 
+class SensorRecoveryRemovedError(ConflictError):
+    code = "probe.recovery_removed"
+
+
 class SensorRecoveryUnknownError(AppError):
     code = "probe.recovery_unknown"
     http_status = status.HTTP_502_BAD_GATEWAY

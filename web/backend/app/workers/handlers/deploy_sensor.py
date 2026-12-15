@@ -332,12 +332,17 @@ async def deploy_one(
                 "details": f"{type(error).__name__}: {error}",
             }
         if transaction is not None:
-            await _try_rollback(context, username, transaction)
+            restored = await _try_rollback(
+                context, username, transaction, definition.name
+            )
             # Only roll back our own attempt automatically. A blocking
             # transaction from a previous attempt needs an explicit action.
             active = failure.get("params", {}).get("active_transaction")
             if isinstance(active, str) and NAME_PATTERN.fullmatch(active):
                 transaction = active
+            elif restored:
+                transaction = None
+        if transaction is not None:
             failure["recovery"] = {
                 "sensor": definition.name,
                 "username": username,
@@ -417,20 +422,28 @@ async def _commit_sensor(
         await context.helper.sensor_commit(connection, transaction)
 
 
-async def _try_rollback(context: JobContext, username: str, transaction: str) -> None:
+async def _try_rollback(
+    context: JobContext, username: str, transaction: str, sensor: str
+) -> bool:
     """Best effort. The probe rolls back on its own when activation fails; this
     covers the case where we failed before or after that point."""
     try:
         inventory = context.runtime.read_probe(username)
         connection = ProbeConnection.for_probe(inventory)
-        await context.helper.sensor_rollback(connection, transaction)
+        reply = await context.helper.sensor_rollback(connection, transaction)
+        if reply.raw.rstrip("\r\n") not in {
+            f"OK sensor-rolled-back {sensor}",
+            f"OK sensor-rolled-back {sensor} nothing-to-restore",
+        }:
+            return False
         await context.log(
             "jobs.sensor.rolled_back", params={"probe": username}, target=username
         )
+        return True
     except Exception:
         # An unreachable probe cannot be rolled back from here, and saying so
         # twice adds nothing - the failure above already explains it.
-        return
+        return False
 
 
 def _slots_for(definition: SensorDefinition) -> tuple[str, ...]:

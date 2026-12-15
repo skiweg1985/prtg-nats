@@ -267,6 +267,9 @@ export function JobDetailPage() {
   const failedCount = Number(job.error_params?.failed ?? failed.length)
   const failures = targetError ? failed.filter((entry) => entry.recorded) : []
   const single = failures.length === 1 ? failures[0] : null
+  const recovery = single?.recovery ?? (job.type === 'probe.reconcile' && !targetError
+    ? recoveryFor(job, job.error_params?.recovery, job.error_params?.probe)
+    : null)
   const errorCode = single?.code ?? job.error_code
   const errorParams = single?.code
     ? single.params
@@ -403,7 +406,7 @@ export function JobDetailPage() {
           step={job.current_step}
           target={single?.probe ?? targetLabel}
           guidance={failures.length > 1 && <FailureGuidance failures={failures} />}
-          extraAction={single?.recovery && <RecoverSensor recovery={single.recovery} />}
+          extraAction={recovery && <RecoverSensor recovery={recovery} />}
         />
       )}
 
@@ -564,22 +567,29 @@ function failedProbe(entry: unknown, job: JobDetail): FailedProbe {
   const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : null
   const probe = record ? String(record.probe ?? '') : String(entry ?? '')
   const params = record?.params
-  const recovery = record?.recovery as Partial<SensorRecovery> | undefined
+  const recovery = job.type === 'probe.reconcile' && params && typeof params === 'object'
+    ? (params as Record<string, unknown>).recovery
+    : record?.recovery
   return {
     probe,
     recorded: !!record?.probe,
     code: typeof record?.code === 'string' ? record.code : null,
     params: { ...(params && typeof params === 'object' ? params : {}), probe },
     details: typeof record?.details === 'string' ? record.details : null,
-    recovery:
-      job.type === 'sensor.deploy' &&
-      !job.payload.dry_run &&
-      recovery?.username === probe &&
-      typeof recovery.sensor === 'string' && recovery.sensor === job.payload.sensor &&
-      typeof recovery.transaction === 'string' && recovery.transaction
-        ? { username: probe, sensor: recovery.sensor, transaction: recovery.transaction }
-        : null,
+    recovery: recoveryFor(job, recovery, probe),
   }
+}
+
+function recoveryFor(job: JobDetail, value: unknown, probe: unknown): SensorRecovery | null {
+  if (!value || typeof value !== 'object' || job.payload.dry_run) return null
+  const { username, sensor, transaction } = value as Partial<SensorRecovery>
+  if (typeof username !== 'string' || username !== probe ||
+      typeof sensor !== 'string' || !sensor || typeof transaction !== 'string' || !transaction) return null
+  const matches = job.type === 'sensor.deploy'
+    ? sensor === job.payload.sensor
+    : job.type === 'probe.reconcile' && (job.payload.probe === username ||
+        (Array.isArray(job.payload.probes) && job.payload.probes.includes(username)))
+  return matches ? { username, sensor, transaction } : null
 }
 
 function RecoverSensor({ recovery }: { recovery: SensorRecovery }) {
@@ -601,7 +611,13 @@ function RecoverSensor({ recovery }: { recovery: SensorRecovery }) {
       >
         {t('jobs.recover')}
       </Button>
-      {recover.error && <ErrorDetails error={recover.error} />}
+      {recover.error && (
+        <p role="alert" className="text-danger text-sm">
+          {recover.error instanceof ApiError
+            ? formatError(recover.error.body.message_key, recover.error.body.params, t('errors.internal.unexpected'))
+            : t('errors.internal.unexpected')}
+        </p>
+      )}
     </PermissionGate>
   )
 }

@@ -9,9 +9,11 @@ from app.core.errors import (
     NotFoundError,
     ProbeProtocolError,
     ProbeUnreachableError,
+    SensorRecoveryRemovedError,
     SensorRecoveryUnknownError,
 )
 from app.domain.enums import LogLevel
+from app.domain.models import parse_sensor_list
 from app.infrastructure.probe_helper import ProbeConnection, SensorRecovery
 from app.workers.context import JobContext
 from app.workers.handlers.deploy_sensor import (
@@ -116,6 +118,11 @@ async def recover(context: JobContext) -> dict[str, Any]:
 
     await context.step("bookkeeping")
     if outcome is SensorRecovery.ALREADY_COMMITTED:
+        # Commit markers outlive sensor-remove. An old job must never undo a
+        # later removal by recreating the desired-state fallback.
+        installed = parse_sensor_list(await context.helper.sensor_list(connection))
+        if not any(item.name == sensor for item in installed):
+            raise SensorRecoveryRemovedError(params=params)
         context.runtime.remember_sensor(username, sensor)
     await context.log(_RECOVERY_MESSAGES[outcome], params=params, target=username)
     return {**params, "outcome": outcome.value}

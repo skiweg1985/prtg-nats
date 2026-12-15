@@ -163,6 +163,19 @@ describe('failed rollouts', () => {
     expect(submitted).toEqual({ transaction: 'tx-old' })
   })
 
+  it('offers the failed sensor transaction from a reconciliation job', async () => {
+    await changeLanguage('en')
+    wrap(job({
+      type: 'probe.reconcile', status: 'failed', payload: { probe: 'mpp-berlin' },
+      error_code: 'probe.request_rejected',
+      error_params: {
+        probe: 'mpp-berlin', command: 'sensor-deploy',
+        recovery: { username: 'mpp-berlin', sensor: 'aruba-uplink', transaction: 'tx-old' },
+      },
+    }))
+    expect(await screen.findByRole('button', { name: 'Recover deployment' })).toBeEnabled()
+  })
+
   it('keeps the cause and action together for each target', async () => {
     changeLanguage('en')
     rollout([rejected, { probe: 'probe-b', code: 'probe.unreachable' }])

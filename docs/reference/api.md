@@ -624,7 +624,9 @@ may lack the parameters needed to interpolate a command name.
 
 When a transaction may need recovery, the failed entry in the deployment
 job's `result.failed` includes a `recovery` object with `sensor`, `username`
-and `transaction`. Use the probe id for that NATS account and the sensor name
+and `transaction`. A failed `probe.reconcile` job carries the same object in
+`error_params.recovery` for a single probe or `result.failed[].params.recovery`
+for a selection. Use the probe id for that NATS account and the sensor name
 in the path. Send the exact transaction id in the body:
 
 ```json
@@ -633,8 +635,10 @@ in the path. Send the exact transaction id in the body:
 
 The action requires `sensor.deploy` and returns `202` with a `sensor.recover`
 job. Its `result.outcome` is `already-committed`, `rolled-back` or `no-active`.
-Only `already-committed` records the assignment. A different active transaction
-fails the job with `probe.recovery_conflict` and stays untouched. If the probe
+Only `already-committed` records the assignment, and only if the probe still
+lists the sensor. A later removal leaves the assignment untouched and fails
+the job with `probe.recovery_removed`. A different active transaction fails
+the job with `probe.recovery_conflict` and stays untouched. If the probe
 does not confirm the result after a second request, the job fails with
 `probe.recovery_unknown`. Retry that job to check the same transaction again.
 
