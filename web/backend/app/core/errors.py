@@ -198,6 +198,16 @@ class ProbeRejectedError(AppError):
     http_status = status.HTTP_502_BAD_GATEWAY
 
 
+class SensorRecoveryConflictError(ConflictError):
+    code = "probe.recovery_conflict"
+
+
+class SensorRecoveryUnknownError(AppError):
+    code = "probe.recovery_unknown"
+    http_status = status.HTTP_502_BAD_GATEWAY
+    retryable = True
+
+
 class ProbeHelperOutdatedError(AppError):
     """The probe carries a helper that predates the request it was asked.
 

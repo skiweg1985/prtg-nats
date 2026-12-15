@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { CircleStop, Pause, RotateCw } from 'lucide-react'
+import { CircleStop, History, Pause, RotateCw } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
 import {
@@ -10,9 +10,10 @@ import {
   useJobLog,
   useJobs,
   useProbes,
+  useRecoverSensor,
   useRetryJob,
 } from '@/api/hooks'
-import type { JobDetail, JobSummary } from '@/api/types'
+import type { JobDetail, JobSummary, SensorRecovery } from '@/api/types'
 import { PermissionGate, useAuth } from '@/app/providers'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Breadcrumb } from '@/components/ui/Breadcrumb'
@@ -258,7 +259,9 @@ export function JobDetailPage() {
 
   const running = !isTerminal(job.status)
   const targetLabel = formatJobTarget(job.target_label)
-  const failed = Array.isArray(job.result?.failed) ? job.result.failed.map(failedProbe) : []
+  const failed = Array.isArray(job.result?.failed)
+    ? job.result.failed.map((entry) => failedProbe(entry, job))
+    : []
   const targetError =
     job.error_code === 'jobs.all_targets_failed' || job.error_code === 'jobs.some_targets_failed'
   const failedCount = Number(job.error_params?.failed ?? failed.length)
@@ -400,6 +403,7 @@ export function JobDetailPage() {
           step={job.current_step}
           target={single?.probe ?? targetLabel}
           guidance={failures.length > 1 && <FailureGuidance failures={failures} />}
+          extraAction={single?.recovery && <RecoverSensor recovery={single.recovery} />}
         />
       )}
 
@@ -552,27 +556,61 @@ interface FailedProbe {
   code: string | null
   params: Record<string, unknown>
   details: string | null
+  recovery: SensorRecovery | null
 }
 
 // Old rollouts can have bare names. The retry endpoint only recognises records.
-function failedProbe(entry: unknown): FailedProbe {
+function failedProbe(entry: unknown, job: JobDetail): FailedProbe {
   const record = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : null
   const probe = record ? String(record.probe ?? '') : String(entry ?? '')
   const params = record?.params
+  const recovery = record?.recovery as Partial<SensorRecovery> | undefined
   return {
     probe,
     recorded: !!record?.probe,
     code: typeof record?.code === 'string' ? record.code : null,
     params: { ...(params && typeof params === 'object' ? params : {}), probe },
     details: typeof record?.details === 'string' ? record.details : null,
+    recovery:
+      job.type === 'sensor.deploy' &&
+      !job.payload.dry_run &&
+      recovery?.username === probe &&
+      typeof recovery.sensor === 'string' && recovery.sensor === job.payload.sensor &&
+      typeof recovery.transaction === 'string' && recovery.transaction
+        ? { username: probe, sensor: recovery.sensor, transaction: recovery.transaction }
+        : null,
   }
+}
+
+function RecoverSensor({ recovery }: { recovery: SensorRecovery }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const { data: probes } = useProbes()
+  const recover = useRecoverSensor()
+  const probe = probes?.find((entry) => entry.nats_username === recovery.username)
+  if (!probe) return null
+  return (
+    <PermissionGate permission="sensor.deploy">
+      <Button
+        icon={History}
+        size="sm"
+        disabled={recover.isPending}
+        onClick={() => recover.mutate({ ...recovery, probeId: probe.id }, {
+          onSuccess: (accepted) => navigate(`/jobs/${accepted.job_id}`),
+        })}
+      >
+        {t('jobs.recover')}
+      </Button>
+      {recover.error && <ErrorDetails error={recover.error} />}
+    </PermissionGate>
+  )
 }
 
 function FailureGuidance({ failures }: { failures: FailedProbe[] }) {
   const { t } = useTranslation()
   return (
     <ul className="divide-danger/20 divide-y text-sm">
-      {failures.map(({ probe, code, params, details }) => {
+      {failures.map(({ probe, code, params, details, recovery }) => {
         const key = code ? `errors.${code}` : 'errors.jobs.all_targets_failed'
         const message = code ? formatError(key, params, code) : ''
         const cause = formatError(`${key}.cause`, params, '')
@@ -599,6 +637,7 @@ function FailureGuidance({ failures }: { failures: FailedProbe[] }) {
                 <p className="text-ink-2">{action}</p>
               </div>
             </div>
+            {recovery && <RecoverSensor recovery={recovery} />}
             {details && (
               <details>
                 <Summary className="text-ink-3 text-xs">{t('common.showTechnicalDetails')}</Summary>

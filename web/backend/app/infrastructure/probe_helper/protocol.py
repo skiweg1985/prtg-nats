@@ -182,6 +182,12 @@ UNSUPPORTED_REQUEST_MESSAGE = "Unsupported management request"
 PENDING_PACKAGES_MESSAGE = "An earlier system update on this probe did not finish"
 
 
+class SensorRecovery(StrEnum):
+    ALREADY_COMMITTED = "already-committed"
+    NO_ACTIVE = "no-active"
+    ROLLED_BACK = "rolled-back"
+
+
 class HelperCommand(StrEnum):
     """Every request either helper accepts.
 

@@ -41,12 +41,14 @@ from app.api.schemas.probes import (
     ProbeUpdateIn,
     ReconciliationPlanOut,
     ReturnChannelOut,
+    SensorRecoveryIn,
     SensorStateOut,
 )
 from app.api.schemas.system import SensorJobOut, WirelessInterfaceOut
 from app.core.errors import NotFoundError, PermissionDeniedError
 from app.core.permissions import Permission
 from app.domain.models import DesiredProbeState, DesiredSensor, ProbeSummary
+from app.infrastructure.runtime_files import NAME_PATTERN
 from app.persistence.models.inventory import ProbeDesiredState, ProbeRecord
 from app.services.audit import AuditWriter
 from app.services.auth import Principal
@@ -1086,6 +1088,51 @@ async def _interface_job(
         object_id=record.id,
         object_label=record.nats_username,
         after={"sensor": sensor_name, "interface": interface},
+        job_id=job.id,
+    )
+    return JobAccepted(
+        job_id=job.id,
+        status=job.status.value,
+        events_url=f"/api/v1/jobs/{job.id}/events",
+    )
+
+
+@router.post(
+    "/{probe_id}/sensors/{sensor_name}/recover",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def recover_sensor_on_probe(
+    probe_id: str,
+    sensor_name: Annotated[str, Path(pattern=NAME_PATTERN.pattern)],
+    payload: SensorRecoveryIn,
+    probes: ProbeServiceDep,
+    jobs: JobServiceDep,
+    audit: AuditDep,
+    principal: Annotated[
+        PrincipalDep, Depends(require_permission(Permission.SENSOR_DEPLOY))
+    ],
+) -> JobAccepted:
+    record = await probes.get_record(probe_id)
+    recovery = {"sensor": sensor_name, "transaction": payload.transaction}
+    job = await jobs.create(
+        JobRequest(
+            type=sensor_actions.RECOVER_JOB_TYPE,
+            steps=sensor_actions.RECOVER_STEPS,
+            resources=(ResourceRef("probe", record.id),),
+            target_type="probe",
+            target_id=record.id,
+            target_label=f"{sensor_name} @ {record.nats_username}",
+            payload={"probe": record.nats_username, **recovery},
+        ),
+        principal,
+    )
+    audit.record(
+        action="sensor.recover",
+        object_type="probe",
+        object_id=record.id,
+        object_label=record.nats_username,
+        after=recovery,
         job_id=job.id,
     )
     return JobAccepted(

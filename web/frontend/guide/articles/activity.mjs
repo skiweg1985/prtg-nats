@@ -81,6 +81,13 @@ export const activity = {
           ),
         },
         {
+          title: L('Unterbrochener Rollout', 'Interrupted deployment'),
+          text: L(
+            '<p>Blockiert ein unterbrochener Rollout den nächsten Versuch, wähle bei der betroffenen Probe {ui:jobs.recover}. Die Probe stellt den vorherigen Stand wieder her. Hat sie den Rollout bereits abgeschlossen, bleibt der Sensor installiert und die Plattform speichert die Zuordnung. Läuft kein Rollout mehr, ändert sich nichts.</p><p>Bleibt das Ergebnis unklar, wiederhole den Job zur Wiederherstellung. Läuft inzwischen ein anderer Rollout, prüfe dessen Job.</p>',
+            '<p>If an interrupted deployment blocks another attempt, choose {ui:jobs.recover} on the affected probe. The probe restores the previous version. If it already committed the deployment, the sensor stays installed and the platform records the assignment. If no deployment is active, nothing changes.</p><p>If the outcome is unknown, repeat the recovery job. If another deployment is active, check that job instead.</p>',
+          ),
+        },
+        {
           title: L('Wiederholen und abbrechen', 'Retrying and cancelling'),
           text: L(
             '<p>Mit {ui:jobs.retryFailed} startest du den Rollout nur auf den Probes neu, auf denen er fehlgeschlagen ist. {ui:jobs.retry} startet einen neuen Job mit denselben Angaben. Der alte Job bleibt in der Historie.</p><p>Mit {ui:jobs.cancel} beendest du einen wartenden Job sofort, einen laufenden nach der aktuellen Probe.</p>',

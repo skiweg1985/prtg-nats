@@ -29,6 +29,7 @@ from app.core.errors import (
     ProbeRejectedError,
     ProbeUnreachableError,
     RuntimeStateError,
+    SensorRecoveryConflictError,
 )
 from app.core.logging import get_logger
 from app.infrastructure import known_hosts
@@ -39,6 +40,7 @@ from app.infrastructure.probe_helper.protocol import (
     HelperCommand,
     HelperRequest,
     HelperResponse,
+    SensorRecovery,
     parse_response,
 )
 from app.infrastructure.runtime_files import ProbeInventory
@@ -668,6 +670,38 @@ class ProbeHelperClient:
     ) -> HelperResponse:
         return await self._call(
             connection, HelperCommand.SENSOR_ROLLBACK, transaction, timeout=180
+        )
+
+    async def sensor_recover(
+        self, connection: ProbeConnection, sensor: str, transaction: str
+    ) -> SensorRecovery:
+        command = HelperCommand.SENSOR_RECOVER
+        try:
+            response = await self._call(
+                connection, command, sensor, transaction, timeout=180
+            )
+        except ProbeRejectedError as error:
+            active = error.params.get("active_transaction")
+            if active and active != transaction:
+                raise SensorRecoveryConflictError(
+                    params={
+                        **error.params,
+                        "sensor": sensor,
+                        "transaction": transaction,
+                    },
+                    details=error.details,
+                ) from error
+            raise
+
+        # Only an exact acknowledgement may create a local assignment.
+        for outcome in SensorRecovery:
+            if response.raw.rstrip("\r\n") == (
+                f"OK sensor-recovered {sensor} transaction={transaction} {outcome}"
+            ):
+                return outcome
+        raise ProbeProtocolError(
+            params={"command": command.value},
+            details="unexpected sensor recovery acknowledgement",
         )
 
     async def sensor_remove(

@@ -17,7 +17,6 @@ the self-test on the probe, not our side.
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -34,7 +33,7 @@ from app.infrastructure.probe_helper import (
     HelperResponse,
     ProbeConnection,
 )
-from app.infrastructure.runtime_files import RuntimeFileStore
+from app.infrastructure.runtime_files import NAME_PATTERN, RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorDefinition
 from app.infrastructure.tool_catalog import (
     ToolArtifact,
@@ -60,7 +59,6 @@ STEPS: tuple[str, ...] = (
 )
 
 JOB_TYPE = "sensor.deploy"
-_TRANSACTION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 async def run(context: JobContext) -> dict[str, Any]:
@@ -149,7 +147,7 @@ async def deploy_one(
 ) -> dict[str, Any] | None:
     """Deploy one sensor to one probe. Returns None on success, or the error
     to report for this probe."""
-    transaction = new_id()
+    transaction: str | None = None
 
     try:
         inventory = context.runtime.read_probe(username)
@@ -246,6 +244,7 @@ async def deploy_one(
         )
 
         await context.step("stage_files")
+        transaction = new_id()
         if artifact is not None:
             envelope = build_tool_envelope(artifact)
             signature = HelperSigner(context.settings).sign(envelope.encode("utf-8"))
@@ -293,6 +292,8 @@ async def deploy_one(
         # The same bookkeeping the retired CLI kept: the assignment feeds the
         # desired-state fallback and the "which probes run it" views.
         context.runtime.remember_sensor(username, definition.name)
+        # A later profile failure has no transaction left to recover.
+        transaction = None
         await context.log(
             "jobs.sensor.committed",
             params={
@@ -317,69 +318,43 @@ async def deploy_one(
         await deploy_assigned_variants(context, connection, definition, username)
         return None
 
-    except AppError as error:
-        await _try_rollback(context, username, transaction)
-        recovery_transaction = _reported_active_transaction(error) or transaction
-        details = _sensor_recovery_details(
-            error.details, definition.name, username, recovery_transaction
-        )
+    except Exception as error:
+        failure: dict[str, Any]
+        if isinstance(error, AppError):
+            failure = {
+                "code": error.code,
+                "params": error.params,
+                "details": error.details,
+            }
+        else:
+            failure = {
+                "code": "internal.unexpected",
+                "details": f"{type(error).__name__}: {error}",
+            }
+        if transaction is not None:
+            await _try_rollback(context, username, transaction)
+            # Only roll back our own attempt automatically. A blocking
+            # transaction from a previous attempt needs an explicit action.
+            active = failure.get("params", {}).get("active_transaction")
+            if isinstance(active, str) and NAME_PATTERN.fullmatch(active):
+                transaction = active
+            failure["recovery"] = {
+                "sensor": definition.name,
+                "username": username,
+                "transaction": transaction,
+            }
         await context.log(
             "jobs.sensor.failed",
             level=LogLevel.ERROR,
             params={
                 "probe": username,
                 "sensor": definition.name,
-                "reason": error.code,
+                "reason": failure["code"],
             },
             target=username,
-            raw=details,
+            raw=failure["details"],
         )
-        return {
-            "code": error.code,
-            "params": error.params,
-            "details": details,
-        }
-    except Exception as exc:
-        await _try_rollback(context, username, transaction)
-        details = _sensor_recovery_details(
-            f"{type(exc).__name__}: {exc}", definition.name, username, transaction
-        )
-        await context.log(
-            "jobs.sensor.failed",
-            level=LogLevel.ERROR,
-            params={
-                "probe": username,
-                "sensor": definition.name,
-                "reason": "internal.unexpected",
-            },
-            target=username,
-            raw=details,
-        )
-        return {"code": "internal.unexpected", "details": details}
-
-
-def _sensor_recovery_details(
-    details: str | None, sensor: str, username: str, transaction: str
-) -> str:
-    """Attach the exact fail-closed recovery action to a rollout failure."""
-    recovery = (
-        f"Sensor: {sensor}\n"
-        f"Transaction: {transaction}\n"
-        "If this transaction remains active, run:\n"
-        f"sudo ./prtg-nats sensor recover {sensor} {username} "
-        f"--transaction {transaction}"
-    )
-    return f"{details.rstrip()}\n\n{recovery}" if details else recovery
-
-
-def _reported_active_transaction(error: AppError) -> str | None:
-    """Return only the helper's validated, structured blocking transaction."""
-    active_transaction = error.params.get("active_transaction")
-    if not isinstance(active_transaction, str):
-        return None
-    if _TRANSACTION_PATTERN.fullmatch(active_transaction) is None:
-        return None
-    return active_transaction
+        return failure
 
 
 async def ensure_current_helper(

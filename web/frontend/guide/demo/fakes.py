@@ -353,7 +353,8 @@ class FakeWorld:
         return f"OK sensor-rolled-back {args[0]}\n"
 
     def _p_sensor_recover(self, username, spec, probe, args, payload):  # type: ignore[no-untyped-def]
-        return f"OK sensor-recovered {args[0] if args else ''}\n"
+        # The seeded failures already restored the previous installation.
+        return f"OK sensor-recovered {args[0]} transaction={args[1]} no-active\n"
 
     def _p_sensor_remove(self, username, spec, probe, args, payload):  # type: ignore[no-untyped-def]
         sensor = args[0]

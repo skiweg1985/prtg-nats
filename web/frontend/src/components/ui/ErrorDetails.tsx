@@ -21,12 +21,14 @@ export function ErrorDetails({
   step,
   target,
   guidance,
+  extraAction,
   onRetry,
 }: {
   error: ApiError | Error
   step?: string | null
   target?: string | null
   guidance?: ReactNode
+  extraAction?: ReactNode
   onRetry?: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -82,6 +84,7 @@ export function ErrorDetails({
         )}
 
         <div className="flex flex-wrap items-center gap-2 pt-1">
+          {extraAction}
           {onRetry && api?.retryable !== false && (
             <Button size="sm" variant="secondary" onClick={onRetry}>
               {t('common.retry')}
