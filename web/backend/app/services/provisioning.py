@@ -29,6 +29,7 @@ from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.overlay import OverlayRuntime
 from app.infrastructure.pki import Pki
 from app.infrastructure.runtime_files import RuntimeFileStore
+from app.services.runtime_export import write_export
 
 # How long a configuration reload has to show up in the monitoring endpoint
 # before it counts as refused. NATS applies it synchronously, but the signal
@@ -304,12 +305,6 @@ class ProvisioningService:
 
     # --- Runtime export -----------------------------------------------------
 
-    # Excluded from the archive: previous archives (an export of an export
-    # grows without bound) and the certificate snapshots, which are history
-    # rather than state. Everything else goes in, keys included - this is the
-    # copy that makes an installation restorable at all.
-    EXPORT_EXCLUDES = ("backups", "archive")
-
     def export_runtime(self) -> BackupResult:
         """Archive runtime/ - the part of the installation nothing can rebuild.
 
@@ -331,15 +326,13 @@ class ProvisioningService:
         backups.mkdir(parents=True, exist_ok=True)
         backups.chmod(0o700)
 
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        # A safety export can immediately follow the export being restored.
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         archive = backups / f"prtg-nats-runtime-{stamp}.tar.gz"
 
         try:
             with tarfile.open(archive, "w:gz", compresslevel=6) as bundle:
-                for entry in sorted(runtime.iterdir()):
-                    if entry.name in self.EXPORT_EXCLUDES:
-                        continue
-                    bundle.add(entry, arcname=f"runtime/{entry.name}")
+                write_export(self._settings, bundle)
             archive.chmod(0o600)
 
             digest = hashlib.sha256()
@@ -389,7 +382,7 @@ class ProvisioningService:
         if name != Path(name).name or name.startswith("."):
             raise NotFoundError.of("backup", name)
         path = self._settings.backup_dir / name
-        if not path.is_file() or path.suffix != ".gz":
+        if path.is_symlink() or not path.is_file() or path.suffix != ".gz":
             raise NotFoundError.of("backup", name)
         return path
 

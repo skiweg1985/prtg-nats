@@ -8,6 +8,8 @@ the archive. A CA key that is not in there is a fleet of probes to re-enrol.
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import tarfile
 from pathlib import Path
 
@@ -15,6 +17,7 @@ import pytest
 
 from app.core.config import Settings
 from app.core.errors import NotFoundError
+from app.infrastructure.certificates import fingerprint_of_pem
 from app.infrastructure.docker import DockerAdapter
 from app.infrastructure.pki import Pki
 from app.services.provisioning import ProvisioningService
@@ -80,6 +83,37 @@ def test_the_export_does_not_contain_itself(
 
     assert not [name for name in names if name.startswith("runtime/backups")]
     assert not [name for name in names if name.startswith("runtime/archive")]
+
+
+def test_manifest_and_snapshot_include_committed_wal_pages(
+    settings: Settings, provisioning: ProvisioningService
+) -> None:
+    _initialised(settings, provisioning)
+    settings.git_commit = "abcdef0"
+    settings.git_version = "v0.1.0"
+    (settings.runtime_dir / "restore-staging").mkdir()
+    live = sqlite3.connect(settings.runtime_dir / "web.db")
+    try:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("CREATE TABLE web_user (id INTEGER)")
+        live.execute("INSERT INTO web_user VALUES (1)")
+        live.commit()
+        with tarfile.open(provisioning.export_runtime().archive, "r:gz") as bundle:
+            assert "runtime/web.db-wal" not in bundle.getnames()
+            assert "runtime/web.db-shm" not in bundle.getnames()
+            assert "runtime/restore-staging" not in bundle.getnames()
+            manifest = json.load(bundle.extractfile("prtg-nats-export.json"))
+            assert manifest["format_version"] == 1
+            assert manifest["git_commit"] == settings.git_commit
+            assert manifest["app_version"] == settings.git_version
+            assert manifest["created_at"].endswith("Z")
+            assert manifest["probe_count"] == manifest["account_count"] == 1
+            assert manifest["web_user_count"] == 1
+            assert manifest["ca_sha256"] == fingerprint_of_pem(
+                (settings.cert_dir / "ca.pem").read_text()
+            )
+    finally:
+        live.close()
 
 
 def test_the_checksum_beside_the_archive_matches_it(

@@ -194,6 +194,11 @@ The maintenance page offers the same as a job. Both write
 each. **Download it.** An export that only exists inside the volume it is
 protecting protects nothing.
 
+New exports include a consistent SQLite snapshot and a `prtg-nats-export.json`
+manifest beside `runtime/`. It records the format, build, database revision,
+UTC time, probe and account counts, web user count and CA fingerprint. The
+archive excludes `backups/`, `archive/` and temporary restore files.
+
 The download needs `system.restart`, not `system.read`: the archive contains
 the CA key and every NATS password, so fetching one is disclosure and is
 audited as such.
