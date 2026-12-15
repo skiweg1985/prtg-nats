@@ -16,6 +16,7 @@ from app.domain.enums import (
     JobStatus,
     JobStepStatus,
     LogLevel,
+    UpdateChannel,
 )
 
 # --- System -----------------------------------------------------------------
@@ -537,6 +538,12 @@ class StackUpdateRequest(ApiModel):
     mode: Literal["update", "rebuild"] = "update"
 
 
+class StackChannelRequest(ApiModel):
+    """Which versions this installation takes from now on."""
+
+    channel: UpdateChannel
+
+
 class StackCommitOut(ApiModel):
     """One commit between what is installed and what the branch has."""
 
@@ -572,11 +579,14 @@ class StackVersionOut(ApiModel):
     # What the working tree on the host is at.
     checkout_commit: str
     checkout_dirty: bool
-    # What the branch has at its tip.
+    # The channel this installation follows, and what it offers: the commit,
+    # the tag on it (empty for development) and the branch it moves.
+    channel: str
     remote_commit: str
+    remote_version: str
     branch: str
     # One word for the situation: current, update_available, rebuild_pending,
-    # unreachable, unknown.
+    # channel_behind, unreachable, unknown.
     state: str
     # False means the repository did not answer. Never folded into "current".
     reachable: bool

@@ -374,8 +374,7 @@ worse than an inflexible one.
 | `PRTG_NATS_WEB_SENSOR_LOG_RETENTION_DAYS` | How many days of [sensor logs](#sensor-logs) are kept. At least `1` | int | `14` | no |
 | `PRTG_NATS_WEB_PROBE_CHANNEL_SILENCE_MINUTES` | How long a probe's return channel may stay quiet before it counts as silent, raises a warning and gets a repair job. Keep it well above the probe's 5-minute heartbeat. See [sensor logs](#sensor-logs). At least `1` | int | `15` | no |
 | `PRTG_NATS_WEB_PROBE_CHANNEL_BUFFER_MB` | How much the return channel on each probe buffers while the platform is out of reach; beyond it the oldest records are dropped and reported as a gap. Reaches a probe with its next channel install, helper update or repair. `1` to `1024` | int | `20` | no |
-| `PRTG_NATS_WEB_UPDATE_BRANCH` | The branch an update follows. Empty means the one the checkout is on, which is what an operator who ran `git checkout dev` expects; set it to pin an installation to a branch on purpose | string | – | no |
-| `PRTG_NATS_WEB_UPDATE_CHECK_INTERVAL_SECONDS` | How often to ask the repository whether the branch has moved. `0` turns the check off | int | `3600` | no |
+| `PRTG_NATS_WEB_UPDATE_CHECK_INTERVAL_SECONDS` | How often to ask the repository whether the update channel has something new. `0` turns the check off. The channel itself is chosen on the *Updates* page; `PRTG_NATS_WEB_UPDATE_BRANCH`, which pinned a branch before, is no longer read and logs a warning when set | int | `3600` | no |
 | `PRTG_NATS_WEB_GIT_COMMIT` | Which commit this image was built from. Set by the build, not by hand - an image with an empty value reports its version as unknown | string | – | no |
 | `PRTG_NATS_WEB_GIT_REF` | The branch that build came from, same source | string | – | no |
 | `PRTG_NATS_WEB_GIT_VERSION` | What `git describe --tags` called that build, e.g. `v0.2.0` or `v0.2.0-3-gabc123`. Empty until the repository has tags, and the commit is shown instead | string | – | no |

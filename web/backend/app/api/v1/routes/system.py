@@ -33,6 +33,7 @@ from app.api.schemas.system import (
     JobSummaryOut,
     NatsStateOut,
     SiteSettingsOut,
+    StackChannelRequest,
     StackCommitOut,
     StackReleaseNoteOut,
     StackUpdateRequest,
@@ -44,11 +45,13 @@ from app.core.errors import (
     StackUpdateBlockedError,
     StackUpdateUnavailableError,
 )
+from app.core.logging import get_logger
 from app.core.permissions import Permission
 from app.domain.enums import JobStatus
 from app.infrastructure.certificates import CertificateInfo
 from app.infrastructure.nats import NatsServerState
 from app.persistence.models.jobs import Job
+from app.services.auth import Principal
 from app.services.jobs import JobRequest, ResourceRef
 from app.services.provisioning import ProvisioningService
 from app.services.stack_update import (
@@ -60,6 +63,8 @@ from app.services.stack_update import (
 from app.services.system import SystemService, SystemStatus
 from app.workers.handlers import stack_update as stack_update_handler
 from app.workers.handlers import system_actions
+
+logger = get_logger(__name__)
 
 router = APIRouter(tags=["system"])
 
@@ -489,7 +494,7 @@ async def stack_version(
     settings: SettingsDep,
     _: Annotated[object, Depends(require_permission(Permission.SYSTEM_READ))],
 ) -> StackVersionOut:
-    """Which version is installed, and whether the branch has moved on.
+    """Which version is installed, and whether the channel has moved on.
 
     Reads the cached answer rather than asking the repository. Asking means
     starting a container, which is fine on a timer and far too slow on a page
@@ -523,8 +528,21 @@ async def stack_version(
     checkout = cached.checkout_commit if cached else ""
     remote = cached.remote_commit if cached else ""
     reachable = cached.reachable if cached else False
+    # A reading taken before the channel last changed says nothing about the
+    # new one. Shown as nothing to install rather than as an update from the
+    # old channel until the next check - which a change triggers right away
+    # whenever it can.
+    channel = await service.channel(db)
+    stale = bool(cached and channel and cached.channel != channel.value)
+    relation = cached.remote_relation if cached else ""
+    if stale:
+        remote, relation = "", ""
     state = service.state(
-        running=running, checkout=checkout, remote=remote, reachable=reachable
+        running=running,
+        checkout=checkout,
+        remote=remote,
+        reachable=reachable,
+        relation=relation,
     )
     installed = installed_version(settings.git_version) or (
         cached.checkout_version if cached else ""
@@ -548,9 +566,10 @@ async def stack_version(
         checkout_commit=checkout,
         checkout_dirty=cached.checkout_dirty if cached else False,
         remote_commit=remote,
-        # What was actually found beats what was configured: an installation
-        # with no branch pinned still has one, and it is the checkout's.
-        branch=(cached.branch if cached else "") or settings.update_branch,
+        channel=(channel.value if channel else "")
+        or (cached.channel if cached else ""),
+        branch="" if stale or not cached else cached.branch,
+        remote_version="" if stale or not cached else cached.remote_version,
         state=state,
         reachable=reachable,
         error=cached.error if cached else "",
@@ -560,7 +579,7 @@ async def stack_version(
                 subject=str(entry.get("subject", "")),
                 date=str(entry.get("date", "")),
             )
-            for entry in (cached.commits if cached else [])
+            for entry in (cached.commits if cached and not stale else [])
         ],
         release_notes=[
             StackReleaseNoteOut(version=note.version, title=note.title, body=note.body)
@@ -603,8 +622,53 @@ async def check_for_update(
     if not readiness.available:
         raise StackUpdateUnavailableError(params={"reason": readiness.reason or ""})
 
-    result = await service.probe()
+    result = await service.probe(channel=await service.channel(db))
     await service.record(db, result)
+    return await stack_version(db, docker, settings, None)
+
+
+@router.put("/system/update/channel", response_model=StackVersionOut)
+async def set_update_channel(
+    body: StackChannelRequest,
+    db: DbSession,
+    docker: DockerDep,
+    settings: SettingsDep,
+    audit: AuditDep,
+    principal: Annotated[
+        Principal, Depends(require_permission(Permission.SYSTEM_UPDATE))
+    ],
+) -> StackVersionOut:
+    """Choose which versions this installation takes.
+
+    Behind the update permission rather than the settings one: the channel
+    decides which code the next update runs as root on this host, which is
+    the same decision as pressing the button.
+
+    Nothing is installed here. The channel is saved and, when the updater can
+    run, checked at once, so the page shows what the new channel offers
+    instead of a reading taken for the old one.
+    """
+    service = StackUpdateService(settings, docker)
+    before = await service.channel(db)
+    await service.set_channel(db, body.channel, user_id=principal.user_id)
+    audit.record(
+        action="system.update_channel",
+        object_type="system",
+        before={"channel": before.value if before else None},
+        after={"channel": body.channel.value},
+    )
+
+    readiness = await service.readiness()
+    if readiness.available:
+        try:
+            result = await service.probe(channel=body.channel)
+        except Exception:
+            # The choice is saved either way. A check that fails now is
+            # repeated by the timer, and failing the request would read as
+            # the channel not having been changed.
+            logger.exception("update check after a channel change failed")
+        else:
+            await service.record(db, result)
     return await stack_version(db, docker, settings, None)
 
 
@@ -644,7 +708,9 @@ async def start_update(
     # The branch this installation actually follows, for the job's label. The
     # setting can be empty, and "update to " reads like a bug.
     cached = await service.cached(db)
-    branch_label = (cached.branch if cached else "") or settings.update_branch or "HEAD"
+    branch_label = (
+        (cached.remote_version or cached.branch) if cached else ""
+    ) or "HEAD"
 
     busy = await db.scalar(
         select(func.count())

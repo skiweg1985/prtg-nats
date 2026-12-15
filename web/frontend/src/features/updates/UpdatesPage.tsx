@@ -1,17 +1,18 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Download, Hammer, RefreshCw, ScrollText } from 'lucide-react'
+import { Download, Hammer, RefreshCw, ScrollText, Settings2 } from 'lucide-react'
 
 import {
   keys,
   useCheckForUpdate,
   useJob,
   useJobLog,
+  useSetUpdateChannel,
   useStackVersion,
   useStartUpdate,
 } from '@/api/hooks'
-import type { StackReleaseNote, StackVersion } from '@/api/types'
+import type { StackReleaseNote, StackVersion, UpdateChannel } from '@/api/types'
 import { PermissionGate } from '@/app/providers'
 import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import { JobSteps, LiveLog } from '@/components/ui/JobProgress'
@@ -24,6 +25,7 @@ import {
   Card,
   ConfirmDialog,
   DetailRow,
+  Dialog,
   EmptyState,
   Mono,
   PageHeader,
@@ -195,7 +197,7 @@ export function UpdatesPage() {
         </Banner>
       )}
 
-      <VersionCard data={data} />
+      <VersionCard data={data} canChangeChannel={data.available && !running} />
 
       {data.available && !running && (
         <PermissionGate permission="system.update">
@@ -221,8 +223,17 @@ export function UpdatesPage() {
   )
 }
 
-function VersionCard({ data }: { data: StackVersion }) {
+const CHANNELS: UpdateChannel[] = ['stable', 'preview', 'development']
+
+function VersionCard({
+  data,
+  canChangeChannel,
+}: {
+  data: StackVersion
+  canChangeChannel: boolean
+}) {
   const { t } = useTranslation()
+  const [choosing, setChoosing] = useState(false)
   return (
     <Card title={t('updates.state.title')} action={<StateBadge state={data.state} />}>
       <dl className="space-y-1">
@@ -252,12 +263,34 @@ function VersionCard({ data }: { data: StackVersion }) {
             </Badge>
           )}
         </DetailRow>
-        <DetailRow label={t('updates.branch')}>
-          <Mono>{data.branch || '—'}</Mono>
-          {data.remote_commit && (
-            <Mono className="text-ink-3 ml-2">{short(data.remote_commit)}</Mono>
-          )}
+        <DetailRow
+          label={t('updates.channel')}
+          actions={
+            canChangeChannel && (
+              <PermissionGate permission="system.update">
+                <RowActions>
+                  <Button icon={Settings2} onClick={() => setChoosing(true)}>
+                    {t('updates.channel_change')}
+                  </Button>
+                </RowActions>
+              </PermissionGate>
+            )
+          }
+        >
+          {data.channel ? t(`updates.channels.${data.channel}.name`) : '—'}
         </DetailRow>
+        {data.remote_commit && (
+          <DetailRow label={t('updates.offered')}>
+            {/* The tag when the channel has one, and always the commit and
+                the branch it sits on - the same pairing as the running
+                version above, so the two can be compared at a glance. */}
+            {data.remote_version && (
+              <span className="mr-2 font-medium">{data.remote_version}</span>
+            )}
+            <Mono className="text-ink-3">{short(data.remote_commit)}</Mono>
+            {data.branch && <Mono className="text-ink-3 ml-2">({data.branch})</Mono>}
+          </DetailRow>
+        )}
         {data.checkout_dir && (
           <DetailRow label={t('updates.checkout_dir')}>
             <Mono className="text-ink-3">{data.checkout_dir}</Mono>
@@ -321,7 +354,83 @@ function VersionCard({ data }: { data: StackVersion }) {
           <Mono className="text-xs">{data.error}</Mono>
         </Banner>
       )}
+      {choosing && (
+        <ChannelDialog
+          initial={data.channel || 'stable'}
+          onClose={() => setChoosing(false)}
+        />
+      )}
     </Card>
+  )
+}
+
+/**
+ * The three channels, each with who it is for beside it.
+ *
+ * Spelled out rather than a select, like the overlay mode: what separates
+ * preview from development is the whole decision, and three short words in a
+ * dropdown do not carry it.
+ */
+function ChannelDialog({
+  initial,
+  onClose,
+}: {
+  initial: UpdateChannel
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const save = useSetUpdateChannel()
+  const [channel, setChannel] = useState<UpdateChannel>(initial)
+
+  const apply = async () => {
+    await save.mutateAsync(channel)
+    onClose()
+  }
+
+  return (
+    <Dialog onClose={onClose} title={t('updates.channel_dialog.title')}>
+      <fieldset className="space-y-2">
+        <legend className="mb-1 text-sm font-medium">
+          {t('updates.channel_dialog.legend')}
+        </legend>
+        {CHANNELS.map((option) => (
+          <label key={option} className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="update-channel"
+              className="mt-1"
+              checked={channel === option}
+              onChange={() => setChannel(option)}
+            />
+            <span>
+              <span className="font-medium">
+                {t(`updates.channels.${option}.name`)}
+              </span>
+              <span className="text-ink-3 block">
+                {t(`updates.channels.${option}.hint`)}
+              </span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <p className="text-ink-3 mt-3 text-xs">{t('updates.channel_dialog.note')}</p>
+      {save.error && (
+        <div className="mt-3">
+          <ErrorDetails error={save.error} />
+        </div>
+      )}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose} disabled={save.isPending}>
+          {t('common.cancel')}
+        </Button>
+        <Button
+          onClick={() => void apply().catch(() => undefined)}
+          disabled={save.isPending || channel === initial}
+        >
+          {t('common.apply')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 
@@ -376,6 +485,17 @@ function ActionCard({
     return (
       <Card title={t('updates.changes')}>
         <EmptyState title={t('updates.no_changes')} />
+      </Card>
+    )
+
+  if (data.state === 'channel_behind')
+    return (
+      <Card title={t('updates.changes')}>
+        <Banner tone="neutral" title={t('updates.channel_behind.title')}>
+          {t('updates.channel_behind.body', {
+            channel: data.channel ? t(`updates.channels.${data.channel}.name`) : '',
+          })}
+        </Banner>
       </Card>
     )
 
@@ -471,7 +591,9 @@ function StateBadge({ state }: { state: StackVersion['state'] }) {
       ? 'ok'
       : state === 'update_available'
         ? 'accent'
-        : state === 'unknown'
+        : // Catching up is the expected result of choosing a slower
+          // channel, not something to fix.
+          state === 'unknown' || state === 'channel_behind'
           ? 'neutral'
           : 'warn'
   return <Badge tone={tone}>{t(`updates.states.${state}`)}</Badge>

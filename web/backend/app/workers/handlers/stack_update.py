@@ -81,7 +81,7 @@ async def run(context: JobContext) -> dict[str, Any]:
         "jobs.stack.checkout_found", params={"path": str(project.working_dir)}
     )
 
-    probe = await service.probe()
+    probe = await service.probe(channel=await service.channel(context.db))
     if not probe.reachable:
         raise StackUpdateBlockedError(
             params={"reason": "unreachable"}, details=probe.error
@@ -104,6 +104,11 @@ async def run(context: JobContext) -> dict[str, Any]:
             raise StackUpdateBlockedError(params={"reason": "branch_missing"})
         if probe.remote_head == probe.head:
             raise StackUpdateBlockedError(params={"reason": "already_current"})
+        # The page does not offer this, but the channel can have been switched
+        # between the page loading and the button being pressed. The updater
+        # refuses it too; saying so here stops before the backup is taken.
+        if probe.relation == "behind":
+            raise StackUpdateBlockedError(params={"reason": "channel_behind"})
         target = probe.remote_head
         previous = probe.head
     if rebuild_only:
@@ -111,7 +116,13 @@ async def run(context: JobContext) -> dict[str, Any]:
     else:
         await context.log(
             "jobs.stack.target",
-            params={"from": previous[:12], "to": target[:12], "branch": probe.branch},
+            # The tag when the channel has one: "v0.2.0" says more to an
+            # operator than the hash of the merge commit it sits on.
+            params={
+                "from": previous[:12],
+                "to": probe.version or target[:12],
+                "branch": probe.branch,
+            },
         )
 
     # The backup is the only thing standing between a failed migration and a

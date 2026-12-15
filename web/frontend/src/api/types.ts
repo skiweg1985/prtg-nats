@@ -596,6 +596,9 @@ export interface StackCommit {
   date: string
 }
 
+/** Which versions an installation takes when it updates itself. */
+export type UpdateChannel = 'stable' | 'preview' | 'development'
+
 /** One CHANGELOG.md section an update would bring. */
 export interface StackReleaseNote {
   version: string
@@ -617,12 +620,19 @@ export interface StackVersion {
   running_version: string
   checkout_commit: string
   checkout_dirty: boolean
+  /** Empty only before the first check has settled the default. */
+  channel: UpdateChannel | ''
+  /** What the channel offers: the commit, and the tag on it (none for
+      development). */
   remote_commit: string
+  remote_version: string
+  /** The branch the channel moves. */
   branch: string
   state:
     | 'current'
     | 'update_available'
     | 'rebuild_pending'
+    | 'channel_behind'
     | 'unreachable'
     | 'unknown'
   reachable: boolean

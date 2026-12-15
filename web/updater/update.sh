@@ -88,18 +88,87 @@ json_string() {
 
 # --- probe -----------------------------------------------------------------
 
-# Everything the interface needs to say "you are here, the branch is there",
+# Which branch a channel moves. Stable takes the release tags, which sit on
+# main; preview takes the test version tags, which sit on dev; development
+# takes dev as it is. Because main is merged back into dev after every
+# release, each target is a fast-forward of its branch - the checkout never
+# has to leave a branch for a detached tag.
+channel_branch() {
+  case "$1" in
+  stable) printf 'main' ;;
+  preview | development) printf 'dev' ;;
+  *) return 1 ;;
+  esac
+}
+
+# The channel of an installation that never chose one: the one that keeps it
+# where it already is. A checkout on main has only ever seen releases, and
+# anything else has been following a development branch.
+default_channel() {
+  if [[ "$1" == "main" ]]; then
+    printf 'stable'
+  else
+    printf 'development'
+  fi
+}
+
+# The newest tag a channel offers, as "<tag> <commit>", from the output of
+# `git ls-remote --tags` on stdin. Empty when the channel has none yet.
+#
+# Sorted by a key built here rather than with `sort -V`. The base image's sort
+# is busybox, and GNU's -V would get the one comparison that matters wrong
+# anyway: it puts 0.2.0 before 0.2.0-dev.2, where a release comes after every
+# test version of itself.
+newest_tag() {
+  local channel="$1"
+  local pattern='^v([0-9]+)\.([0-9]+)\.([0-9]+)(-dev\.([0-9]+))?$'
+  local sha ref tag
+  local -A commit_of=()
+  while read -r sha ref; do
+    [[ -n "${ref}" ]] || continue
+    tag="${ref#refs/tags/}"
+    # An annotated tag is listed twice: the tag object, and its commit under
+    # ^{}. Only the commit can be compared with the checkout, so it wins.
+    if [[ "${tag}" == *'^{}' ]]; then
+      commit_of["${tag%'^{}'}"]="${sha}"
+    elif [[ -z "${commit_of[${tag}]:-}" ]]; then
+      commit_of["${tag}"]="${sha}"
+    fi
+  done
+
+  local dev
+  for tag in "${!commit_of[@]}"; do
+    [[ "${tag}" =~ ${pattern} ]] || continue
+    # Stable takes releases only. Preview takes test versions and releases, so
+    # an installation testing 0.2.0-dev.3 still moves on to 0.2.0.
+    if [[ -n "${BASH_REMATCH[4]}" ]]; then
+      [[ "${channel}" == "preview" ]] || continue
+      dev="0$(printf '%06d' "$((10#${BASH_REMATCH[5]}))")"
+    else
+      dev="1000000"
+    fi
+    printf '%06d%06d%06d%s %s %s\n' "$((10#${BASH_REMATCH[1]}))" \
+      "$((10#${BASH_REMATCH[2]}))" "$((10#${BASH_REMATCH[3]}))" "${dev}" \
+      "${tag}" "${commit_of[${tag}]}"
+  done | sort | tail -n 1 | cut -d' ' -f2-
+}
+
+# Everything the interface needs to say "you are here, the channel is there",
 # as one JSON object on stdout. Diagnostics go to stderr so the caller can
 # parse stdout without filtering it.
 cmd_probe() {
   require_checkout
   git_ssh_env
 
-  local branch head remote_head dirty ahead behind remote_error
-  branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || printf 'HEAD')"
+  local current head dirty
+  current="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || printf 'HEAD')"
   head="$(git rev-parse HEAD)"
   dirty=false
   [[ -z "$(git status --porcelain)" ]] || dirty=true
+
+  local channel="${1:-}" branch
+  [[ -n "${channel}" ]] || channel="$(default_channel "${current}")"
+  branch="$(channel_branch "${channel}")" || die "unknown channel: ${channel}"
 
   # ls-remote first: it answers whether there is anything new at all, and a
   # failure here is unambiguous about the repository being out of reach.
@@ -108,52 +177,78 @@ cmd_probe() {
   # it into "nothing new" would be the worst possible lie here: an
   # installation whose deploy key expired would sit on an old version and
   # report itself up to date for as long as nobody looked.
-  local target="${1:-${branch}}"
-  remote_error=""
-  if ! remote_head="$(git ls-remote origin "refs/heads/${target}" 2>&1 | cut -f1)"; then
-    remote_error="${remote_head}"
-    remote_head=""
+  local remote_head="" version="" remote_error="" listing newest source=""
+  if [[ "${channel}" == "development" ]]; then
+    source="refs/heads/${branch}"
+    if ! listing="$(git ls-remote origin "${source}" 2>&1)"; then
+      remote_error="${listing}"
+    else
+      remote_head="$(printf '%s' "${listing}" | cut -f1)"
+      [[ -n "${remote_head}" ]] ||
+        remote_error="the branch ${branch} does not exist on origin"
+    fi
+  else
+    if ! listing="$(git ls-remote --tags origin 'refs/tags/v*' 2>&1)"; then
+      remote_error="${listing}"
+    else
+      # No tag on the channel yet is not an error: the repository answered,
+      # it simply has nothing to offer here.
+      newest="$(printf '%s\n' "${listing}" | newest_tag "${channel}")"
+      if [[ -n "${newest}" ]]; then
+        version="${newest%% *}"
+        remote_head="${newest#* }"
+        source="refs/tags/${version}"
+      fi
+    fi
   fi
-  if [[ -n "${remote_error}" ]]; then
+  [[ -z "${remote_error}" ]] ||
     printf 'updater: could not reach the repository: %s\n' "${remote_error}" >&2
-  elif [[ -z "${remote_head}" ]]; then
-    remote_error="the branch ${target} does not exist on origin"
-    printf 'updater: %s\n' "${remote_error}" >&2
-  fi
 
-  # The release notes and the commit list both need the remote commit itself,
-  # and ls-remote only reported its name. So it is fetched - into a ref of its
-  # own, never into the branch, the remote-tracking refs, FETCH_HEAD or the
-  # working tree. An interrupted fetch leaves at most objects nothing points
-  # to, which is not a state the update can trip over: it fetches for itself
-  # and moves the checkout by hash.
+  # The release notes, the commit list and the question whether the channel
+  # is ahead at all need the remote commit itself, and ls-remote only reported
+  # its name. So it is fetched - into a ref of its own, never into the branch,
+  # the remote-tracking refs, FETCH_HEAD or the working tree. An interrupted
+  # fetch leaves at most objects nothing points to, which is not a state the
+  # update can trip over: it fetches for itself and moves the checkout by
+  # hash.
   #
   # Only when the commit is missing, so a timer that finds nothing new costs
   # one ls-remote as before. And never fatal: an installation that can list
-  # the branch but not fetch it still gets told an update exists, just
+  # the channel but not fetch it still gets told an update exists, just
   # without the notes.
   if [[ -n "${remote_head}" ]] && ! git cat-file -e "${remote_head}^{commit}" 2>/dev/null; then
     git fetch --quiet --no-tags --no-write-fetch-head origin \
-      "+refs/heads/${target}:refs/prtg-nats/probe" >&2 ||
-      printf 'updater: could not fetch %s for its release notes\n' "${target}" >&2
+      "+${source}:refs/prtg-nats/probe" >&2 ||
+      printf 'updater: could not fetch %s for its release notes\n' "${source}" >&2
   fi
 
-  ahead=0
-  behind=0
-  local commits='[]' changelog=''
-  # Without the commit nothing can be counted - which is why "behind" can be 0
-  # while the heads differ, and why the caller compares the two hashes rather
-  # than trusting the count.
-  if [[ -n "${remote_head}" ]] && git cat-file -e "${remote_head}^{commit}" 2>/dev/null; then
+  # Where the channel stands relative to the checkout. Only "newer" is an
+  # update: switching from development to stable usually points at a release
+  # older than what is installed, and offering it would be a downgrade whose
+  # database migrations cannot run backwards. "unknown" is a commit the fetch
+  # above could not bring in; the checkout phase decides once it is here.
+  local relation="" ahead=0 behind=0 commits='[]' changelog=''
+  if [[ -n "${remote_head}" && "${remote_head}" == "${head}" ]]; then
+    relation="same"
+  elif [[ -n "${remote_head}" ]] && git cat-file -e "${remote_head}^{commit}" 2>/dev/null; then
     behind="$(git rev-list --count "HEAD..${remote_head}" 2>/dev/null || printf '0')"
     ahead="$(git rev-list --count "${remote_head}..HEAD" 2>/dev/null || printf '0')"
-    commits="$(list_commits "HEAD..${remote_head}")"
-    changelog="$(changelog_of "${remote_head}")"
+    if git merge-base --is-ancestor HEAD "${remote_head}" 2>/dev/null; then
+      relation="newer"
+      commits="$(list_commits "HEAD..${remote_head}")"
+      changelog="$(changelog_of "${remote_head}")"
+    else
+      relation="behind"
+    fi
+  elif [[ -n "${remote_head}" ]]; then
+    relation="unknown"
   fi
 
-  printf '{"branch":"%s","head":"%s","dirty":%s,"remote_head":"%s",' \
-    "$(json_string "${branch}")" "$(json_string "${head}")" "${dirty}" \
-    "$(json_string "${remote_head}")"
+  printf '{"channel":"%s","branch":"%s","version":"%s","head":"%s",' \
+    "${channel}" "$(json_string "${branch}")" "$(json_string "${version}")" \
+    "$(json_string "${head}")"
+  printf '"dirty":%s,"remote_head":"%s","relation":"%s",' \
+    "${dirty}" "$(json_string "${remote_head}")" "${relation}"
   printf '"behind":%s,"ahead":%s,"reachable":%s,"error":"%s","commits":%s,' \
     "${behind}" "${ahead}" \
     "$([[ -z "${remote_error}" ]] && printf 'true' || printf 'false')" \
@@ -234,6 +329,11 @@ phase_checkout() {
   phase_marker checkout
   git cat-file -e "${target}^{commit}" 2>/dev/null ||
     die "commit ${target} is not in this repository"
+  # The probe could not tell for a commit it had not fetched yet. Now it is
+  # here, and a target that does not contain the checkout is a downgrade or a
+  # diverged branch - both stop before anything moves.
+  git merge-base --is-ancestor HEAD "${target}" ||
+    die "${target} does not contain the checkout; the channel has not caught up with this installation"
 
   printf 'Moving %s from %s to %s...\n' "${branch}" \
     "$(git rev-parse --short HEAD)" "$(git rev-parse --short "${target}")"

@@ -85,9 +85,10 @@ with a backoff rather than leaving the log where it stopped.
 | `POST /system/restore/preview` | preview a runtime export already in `backups/` |
 | `POST /system/restore` | confirm the preview and restore the installation → job |
 | `POST /system/restart` | restart NATS → job |
-| `GET /system/update` | which version is installed, and what the branch has |
+| `GET /system/update` | which version is installed, and what the update channel offers |
 | `POST /system/update/check` | ask the repository now instead of on the hour |
-| `POST /system/update` | update to the tip of the branch, or rebuild in place → job |
+| `PUT /system/update/channel` | choose the update channel, then check it |
+| `POST /system/update` | update to what the channel offers, or rebuild in place → job |
 
 `GET /dashboard` is one call on purpose. A dashboard assembled from eight
 parallel requests is eight chances to show a half-drawn page.
@@ -101,11 +102,22 @@ password, so fetching it is a disclosure and is audited as one.
 
 `GET /system/update` reports three commits rather than one version, because
 they diverge in ways that matter: what the running image was built from, what
-the checkout on the host is at, and what the branch has. A checkout ahead of
-the running image is `rebuild_pending` - somebody pulled without rebuilding -
+the checkout on the host is at, and what the channel offers. A checkout ahead
+of the running image is `rebuild_pending` - somebody pulled without rebuilding -
 and a repository that did not answer is `unreachable`, never `current`. An
 image built without the `GIT_COMMIT` build argument reports `unknown` instead
 of guessing.
+
+`channel` is the update channel the installation follows: `stable` takes the
+newest release tag `vX.Y.Z` on `main`, `preview` the newest tag including
+test versions `vX.Y.Z-dev.N`, and `development` the tip of `dev`.
+`remote_commit` is what the channel offers, `remote_version` the tag on it
+(empty for `development`) and `branch` the branch the update moves. A channel
+whose newest version does not contain the checkout - after a switch from
+`development` to `stable`, usually - is `channel_behind`, not an update: the
+update never goes back to an older version. An installation that never chose
+a channel gets the one that keeps it where it is, derived once from the
+checkout's branch: `main` becomes `stable`, anything else `development`.
 
 It also reports when this installation was last updated from the interface, to
 what, and by which job - a successful update ends by reloading the page, which
@@ -117,22 +129,33 @@ updated from the host, because nothing here recorded those.
 
 The answer comes from a cache the background check refreshes hourly; the check
 endpoint forces a fresh look. Both need `system.read`: the check asks the
-branch with `git ls-remote` and fetches a new tip only into a private ref,
-never moving the checkout.
+repository with `git ls-remote` and fetches a new commit only into a private
+ref, never moving the checkout.
 
-`release_notes` lists the `CHANGELOG.md` sections the branch tip has above
+`PUT /system/update/channel` takes `{"channel": "stable"}` and needs
+`system.update`, like starting an update: the channel decides which code the
+next update runs as root. It installs nothing. When the updater can run, the
+new channel is checked at once and the answer is the same as
+`GET /system/update`; until then a reading taken for the previous channel is
+not reported as an update.
+
+`release_notes` lists the `CHANGELOG.md` sections the offered commit has above
 the installed version, newest first, each with its `version`, `title` and
 Markdown `body`. The installed version is the one `running_version` names, or
 the newest the checkout's changelog lists when the image carries no stamp.
 The list is empty when no release lies in between - an installation that
 follows `dev` usually moves past commits nobody released yet.
+
 `installed_release_note` is the section of the installed version itself, in
 every state, so the page can still show what an update brought once it is
-done. It is null when the branch tip's changelog does not name that
-version.
+done. It comes from the offered commit's changelog too, and is null when that
+changelog does not name the installed version - a stable channel whose
+release merged the test versions, for example.
 
 `POST /system/update` takes an optional `mode`. The default, `update`, fetches
-and moves the checkout to the branch tip before building. `rebuild` builds and
+and fast-forwards the channel's branch to the offered commit before building,
+and is refused with `channel_behind` when that commit does not contain the
+checkout. `rebuild` builds and
 replaces what the checkout already holds, fetching nothing and moving nothing -
 for the state a `git pull` on the host leaves behind when nobody follows it
 with a build. Its `fetch` and `checkout` steps are reported as skipped rather

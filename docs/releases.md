@@ -119,18 +119,27 @@ it lies on `dev`. Pilot releases and test versions are pre-releases.
 
 ## Rolling out
 
-An installation follows the branch its checkout is on, or the one set in
-`PRTG_NATS_WEB_UPDATE_BRANCH` (see the
-[configuration reference](reference/configuration.md)). The *Updates* page
-always moves to the head of that branch, not to a tag:
+Which version an installation takes is its update channel, chosen on the
+*Updates* page:
 
-- An installation that follows `main` gets exactly the latest release with
-  every update.
-- An installation that follows `dev` is a test installation. It gets the test
-  versions and everything merged between them.
+- *Stable* moves to the newest release tag `vX.Y.Z` on `main`. For
+  production installations.
+- *Preview* moves to the newest tag, test versions `vX.Y.Z-dev.N` included.
+  For test installations: they get exactly the test versions this page
+  publishes, and the release after them.
+- *Development* moves to the tip of `dev`, with everything merged between
+  test versions. For development and the test system.
+
+A tag only reaches an installation once it is pushed, so the tag is what
+publishes a version - see [Tag and release](#tag-and-release). Each target is
+a fast-forward of its branch because the release tag sits on `main` and
+`main` is merged back into `dev`; a skipped back-merge leaves *Preview*
+installations without the release. An installation that never chose a
+channel keeps its branch: `main` becomes *Stable*, anything else
+*Development*.
 
 The dialog that starts an update shows the `CHANGELOG.md` sections the
-branch tip has above the installed version. The changelog section is
+offered version has above the installed one. The changelog section is
 therefore what operators read before they update: write it for them, not
 for the people who reviewed the pull requests. An installation whose
 version the branch's changelog does not name - one that followed `dev` past
@@ -140,9 +149,9 @@ To roll out, open *Updates* in the interface and start the update - the same
 steps as under
 [Updating the repository](guides/operations.md#updating-the-repository).
 Before and after, compare what the page reports: the version shown must be
-the tag, and the running image, the checkout and the branch must name the
-same commit. Then check the API log for errors and a probe for a current
-reading.
+the tag, and the running image, the checkout and the offered version must
+name the same commit. Then check the API log for errors and a probe for a
+current reading.
 
 A rollback is the rollout of the previous tag from the command line, after
 restoring the runtime archive the update took if the newer version migrated
