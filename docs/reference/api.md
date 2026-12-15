@@ -466,7 +466,10 @@ After activation the job checks for the probe's account in the open NATS
 connections before committing. If monitoring cannot confirm the connection
 within 30 seconds, the job requests a rollback and reports
 `probe.nats_unconfirmed`. A failed rollback leaves `pending_transaction` in
-the inventory. A probe on prtgmpprobe 4.x connects to the core directly and
+the inventory. The next configuration job resolves that transaction before
+staging a new one. Helper 26 recognises the last commit or rollback by id,
+so a lost reply does not undo a successful password change.
+A probe on prtgmpprobe 4.x connects to the core directly and
 refuses NATS configuration before staging.
 
 The reverse proxy publishes these under `/enroll/*` and rewrites them onto the
@@ -483,6 +486,7 @@ write the same record, so everything downstream treats the result identically.
 | `POST /iperf-endpoints/host-keys` | read a host's SSH keys, without signing in |
 | `POST /iperf-endpoints` | → job: sign in once and install the access |
 | `POST /iperf-endpoints/register` | record one somebody else operates |
+| `POST /iperf-endpoints/{name}/adopt` | → job: mark a shell endpoint as external or verify existing management access |
 | `POST /iperf-endpoints/{name}/rotate` | → job: new password, carried to the probes |
 | `PUT /iperf-endpoints/{name}/credentials` | → job: store a foreign password and refresh its current holders |
 | `POST /iperf-endpoints/{name}/deploy` | → job: hand the credentials to named probes |
@@ -516,6 +520,24 @@ The administrator credentials are in the request body and go no further. They
 never enter the job payload, which is a row in the database, and never the log;
 they are handed to the worker out of band and taken once, when the job starts.
 A password or a private key is required - one of the two, not both.
+
+**Shell endpoints** report `managed: false` and `takeover_required: true`
+until an operator chooses how to manage them. `ssh_port` defaults to 22.
+Both password actions return `409 iperf.access_unverified` in this state.
+Removal leaves the host alone. Adoption requires `iperf.manage`:
+
+- `POST /iperf-endpoints/{name}/adopt` with `{"mode":"external"}` marks the
+  endpoint as external without contacting it.
+- With `{"mode":"verify","ssh_port":22}` the job uses the existing SSH
+  host pin and management key. It checks the helper's `endpoint-info` reply
+  against the saved measurement user, port and public key digest.
+- To install the helper, use the regular push request with `takeover: true`
+  and the existing name, host, measurement port and user. This runs the same
+  check after installing management access, skipping `endpoint-setup`.
+
+Successful adoption clears `takeover_required`. Only a successful check sets
+`managed: true`. No adoption path replaces the measurement password, public
+key or probe assignments.
 
 **Registration** covers an endpoint somebody else operates. No job, nothing
 installed, nothing reached: the record is the whole of what this platform has.
@@ -958,6 +980,13 @@ Records are kept as JSON Lines in the runtime, see
 | `DELETE /credentials/{username}` | delete an account - refused while a probe is enrolled on it |
 | `GET /credentials/{username}/reveal` | the cleartext password, audited |
 
+Before rewriting the server configuration the API compares its users with
+the credential files and bcrypt registry. It can recover a single matching
+shell account with an empty registry. Ambiguous users, unsupported permissions
+or inconsistent records block the change with `nats.registry_conflict` (409
+for synchronous requests, the job error code for rotation). See
+[taking over a shell installation](../guides/operations.md#taking-over-a-shell-installation).
+
 ### Infrastructure and audit
 
 | | |
@@ -999,9 +1028,9 @@ without `force` it is refused when the probe does not answer there. While the
 overlay is turned off, `auto` and `on` are refused with `overlay.disabled`
 (409) before a job exists; `off` is always accepted.
 
-An endpoint carries `managed`. It is false for one somebody else operates,
-registered here rather than set up from here: its password is not ours to
-rotate, and removing it takes nothing off that host.
+Only endpoints with `managed: true` allow password rotation and removal of
+the service. For an unmanaged endpoint, `takeover_required` distinguishes a
+shell installation from an explicitly external endpoint.
 
 `holders` says who holds the credentials, and what a sensor object in PRTG has
 to say to use them. It is a list rather than the bare names it replaced because

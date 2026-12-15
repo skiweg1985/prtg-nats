@@ -208,6 +208,127 @@ def _write_endpoint(
     )
 
 
+@pytest.fixture
+def shell_endpoint(settings: Settings) -> Path:
+    path = settings.iperf_dir / "berlin.env"
+    path.write_text(
+        "IPERF_NAME=berlin\nIPERF_KIND=iperf3\nIPERF_HOST=iperf.example.test\n"
+        "IPERF_PORT=5201\nIPERF_USERNAME=prtg-probe\nIPERF_PASSWORD=example-old\n"
+        "IPERF_UPDATED=2026-01-02T03:04:05Z\n"
+    )
+    path.with_suffix(".pem").write_text(PUBLIC_KEY)
+    write_probe_inventory(settings.project_dir, "probe-1", endpoints=("berlin",))
+    return path
+
+
+@pytest.mark.parametrize("extra", ["", "IPERF_MANAGED=true\n", "IPERF_SSH_PORT=2222\n"])
+async def test_shell_endpoint_needs_an_explicit_management_decision(
+    client: AsyncClient, shell_endpoint: Path, extra: str
+) -> None:
+    await _sign_in(client)
+    shell_endpoint.write_text(shell_endpoint.read_text() + extra)
+    before = shell_endpoint.read_bytes()
+    url = "/api/v1/iperf-endpoints/berlin"
+    row = (await client.get(url)).json()
+    assert row["managed"] is False and row["takeover_required"] is True
+    assert row["holders"][0]["probe"] == "probe-1"
+    assert row["ssh_port"] == (2222 if "2222" in extra else 22)
+    for response in (
+        await client.post(f"{url}/rotate"),
+        await client.put(f"{url}/credentials", json={"password": "new-example"}),
+    ):
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "iperf.access_unverified"
+    assert (await client.get("/api/v1/jobs")).json() == []
+    assert shell_endpoint.read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["external", "verify", "reinstall"])
+async def test_shell_endpoint_adoption_keeps_the_measurement_and_its_holders(
+    client: AsyncClient,
+    settings: Settings,
+    shell_endpoint: Path,
+    installer: RecordingInstaller,
+    transport: ScriptedTransport,
+    mode: str,
+) -> None:
+    await _sign_in(client)
+    runtime = RuntimeFileStore(settings)
+    before = runtime.read_iperf_profile_material("berlin")
+    original = shell_endpoint.read_bytes()
+    digest = hashlib.sha256(PUBLIC_KEY.encode()).hexdigest()
+    transport.responses["endpoint-info"] = ENDPOINT_INFO.replace("abc123", digest)
+    if mode == "reinstall":
+        accepted = await _provision(client, takeover=True, ssh_port=2222)
+    else:
+        response = await client.post(
+            "/api/v1/iperf-endpoints/berlin/adopt",
+            json={"mode": mode, "ssh_port": 2222},
+        )
+        assert response.status_code == 202, response.text
+        accepted = response.json()
+    await _drain(*_build_runner(settings, transport))
+    job = await client.get(f"/api/v1/jobs/{accepted['job_id']}")
+    assert job.json()["status"] == "successful", job.text
+    assert before.password not in job.text
+    assert len(installer.calls) == (1 if mode == "reinstall" else 0)
+    if installer.calls:
+        assert installer.calls[0]["tools"] is None
+    managed = mode != "external"
+    assert transport.commands() == (["endpoint-info"] if managed else [])
+    assert shell_endpoint.read_bytes().startswith(original)
+    assert shell_endpoint.stat().st_mode & 0o777 == 0o600
+    assert runtime.read_iperf_profile_material("berlin") == before
+    assert runtime.assigned_iperf("probe-1") == ("berlin",)
+    row = (await client.get("/api/v1/iperf-endpoints")).json()[0]
+    assert row["managed"] is managed and row["takeover_required"] is False
+    assert row["ssh_port"] == 2222 and row["holders"][0]["probe"] == "probe-1"
+
+
+@pytest.mark.parametrize("answer", [ENDPOINT_INFO, ProbeRejectedError()])
+@pytest.mark.parametrize("reinstall", [False, True])
+async def test_missing_helper_or_mismatched_key_does_not_grant_management(
+    client: AsyncClient,
+    settings: Settings,
+    shell_endpoint: Path,
+    transport: ScriptedTransport,
+    answer: object,
+    installer: RecordingInstaller,
+    reinstall: bool,
+) -> None:
+    await _sign_in(client)
+    before = shell_endpoint.read_bytes()
+    transport.responses["endpoint-info"] = answer
+    if reinstall:
+        accepted = await _provision(client, takeover=True)
+    else:
+        response = await client.post(
+            "/api/v1/iperf-endpoints/berlin/adopt", json={"mode": "verify"}
+        )
+        accepted = response.json()
+    await _drain(*_build_runner(settings, transport))
+    job = (await client.get(f"/api/v1/jobs/{accepted['job_id']}")).json()
+    assert len(installer.calls) == int(reinstall)
+    assert job["error_code"] == "iperf.access_unverified"
+    assert transport.commands() == ["endpoint-info"]
+    assert shell_endpoint.read_bytes() == before
+
+
+async def test_queued_rotation_rechecks_management_before_touching_the_host(
+    client: AsyncClient, settings: Settings, transport: ScriptedTransport
+) -> None:
+    await _sign_in(client)
+    _write_endpoint(settings.project_dir)
+    response = await client.post("/api/v1/iperf-endpoints/berlin/rotate")
+    assert response.status_code == 202
+    path = settings.iperf_dir / "berlin.env"
+    path.write_text(path.read_text().split("IPERF_MANAGED")[0])
+    before = path.read_bytes()
+    await _drain(*_build_runner(settings, transport))
+    assert transport.commands() == []
+    assert path.read_bytes() == before
+
+
 # --- Accepting the host ------------------------------------------------------
 
 

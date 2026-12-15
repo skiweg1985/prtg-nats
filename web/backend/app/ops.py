@@ -20,9 +20,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from app.core.config import Settings
+    from app.domain.enums import LogLevel
+    from app.infrastructure.docker import DockerAdapter
     from app.infrastructure.probe_helper import ProbeHelperClient
     from app.infrastructure.runtime_files import RuntimeFileStore
+    from app.persistence.models.identity import WebUser
 
 
 def _fail(message: str) -> None:
@@ -91,6 +96,143 @@ async def _any_web_user() -> bool:
     finally:
         await dispose_engine()
     return bool(count)
+
+
+async def _admin_reset_target(db: AsyncSession, username: str) -> WebUser | None:
+    """Return an administrator, or None only when a new one may be created."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from app.core.permissions import RoleName
+    from app.persistence.models.identity import UserRole, WebUser
+
+    if username:
+        user = await db.scalar(
+            select(WebUser).where(WebUser.username_folded == username.casefold())
+        )
+        if user is not None and RoleName.ADMINISTRATOR.value in user.role_names:
+            return user
+
+    admins = (
+        await db.execute(
+            select(WebUser.username, WebUser.is_active, WebUser.locked_until)
+            .join(UserRole)
+            .where(UserRole.role == RoleName.ADMINISTRATOR.value)
+            .order_by(WebUser.username_folded)
+        )
+    ).all()
+    if not username:
+        print("Usage: prtg-nats reset-admin-password USER", file=sys.stderr)
+        if not admins:
+            print("No web administrators.", file=sys.stderr)
+        now = datetime.now(UTC)
+        for name, active, until in admins:
+            locked = until is not None and until > now
+            print(
+                f"  {name!r}  active={'yes' if active else 'no'}  "
+                f"locked={'yes' if locked else 'no'}",
+                file=sys.stderr,
+            )
+        raise SystemExit(2)
+
+    names = ", ".join(repr(admin.username) for admin in admins) or "none"
+    if user is not None:
+        _fail(f"The account is not a web administrator. Administrators: {names}")
+    if any(admin.is_active for admin in admins):
+        _fail(f"Unknown web user. Administrators: {names}")
+    if len(username) > 64 or not username.isprintable():
+        _fail("Use a web username of 1 to 64 printable characters.")
+    return None
+
+
+async def _cmd_admin_reset(args: argparse.Namespace) -> None:
+    import secrets
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError, SQLAlchemyError
+
+    from app.core.permissions import RoleName
+    from app.core.security import hash_password
+    from app.persistence.session import dispose_engine, init_engine, session_scope
+    from app.services.audit import AuditContext, AuditWriter
+    from app.services.auth import AuthService
+
+    settings = _settings()
+    username = (args.username or "").strip()
+    if not settings.database_url and not (settings.runtime_dir / "web.db").is_file():
+        # SQLite would create an empty file here; refusing keeps the runtime as
+        # it was until the API has created and migrated the database itself.
+        _fail("There is no web database yet. Start the stack first.")
+    engine = init_engine(settings)
+    try:
+        async with session_scope() as db:
+            # Two concurrent recoveries must not both see no active administrator.
+            if username and engine.dialect.name == "sqlite":
+                await db.execute(text("BEGIN IMMEDIATE"))
+            user = await _admin_reset_target(db, username)
+            created = user is None
+            auth = AuthService(db, settings)
+            # 192 bits from token_urlsafe always passes the password policy.
+            password = secrets.token_urlsafe(24)
+            before: dict[str, bool] | None = None
+            if user is None:
+                user = await auth.create_user(
+                    username=username,
+                    password=password,
+                    roles={RoleName.ADMINISTRATOR.value},
+                    must_change_password=True,
+                )
+            else:
+                # Reactivating a disabled account is part of the recovery, but
+                # it must not go unnoticed: another administrator may have
+                # disabled it on purpose.
+                before = {
+                    "is_active": user.is_active,
+                    "locked": user.locked_until is not None
+                    and user.locked_until > datetime.now(UTC),
+                }
+                user.password_hash = hash_password(password)
+                user.must_change_password = True
+                user.failed_login_count = 0
+                user.locked_until = None
+                user.is_active = True
+                await auth.revoke_all_sessions(user.id)
+
+            AuditWriter(db, AuditContext(principal=None, source_ip=None)).record(
+                actor_name="cli",
+                action="user.password_reset_emergency",
+                object_type="web_user",
+                object_id=user.id,
+                object_label=user.username,
+                before=before,
+                after={
+                    "created": created,
+                    "mode": os.environ.get("PRTG_RECOVERY_MODE", "direct"),
+                    "sudo_user": os.environ.get("SUDO_USER") or None,
+                },
+            )
+    except OperationalError as exc:
+        if "locked" in str(exc).lower():
+            raise RuntimeError(
+                "The web database is busy. Nothing was changed; try again."
+            ) from exc
+        raise RuntimeError(
+            "Cannot recover access. Check the web database and its migrations."
+        ) from exc
+    except SQLAlchemyError as exc:
+        raise RuntimeError(
+            "Cannot recover access. Check the web database and its migrations."
+        ) from exc
+    finally:
+        await dispose_engine()
+
+    print(f"Web administrator {user.username!r} {'created' if created else 'reset'}.")
+    if before is not None and not before["is_active"]:
+        print("The account was disabled and is active again.")
+    print(f"One-time password: {password}")
+    print("This password is shown only once. Sign in and change it now.")
 
 
 async def _cmd_verify(args: argparse.Namespace) -> None:
@@ -363,12 +505,23 @@ class _ChannelCommand:
     runtime: RuntimeFileStore
     helper: ProbeHelperClient
 
+    @property
+    def docker(self) -> DockerAdapter:
+        from app.infrastructure.docker import DockerAdapter
+
+        return DockerAdapter(self.settings.docker_socket)
+
+    async def step(self, name: str) -> None:
+        pass  # The CLI has no persisted job steps.
+
     async def log(
         self,
         code: str,
         *,
         params: dict[str, Any] | None = None,
         target: str | None = None,
+        level: LogLevel | None = None,
+        raw: str | None = None,
     ) -> None:
         details = " ".join(f"{key}={value}" for key, value in (params or {}).items())
         print(f"{code.removeprefix('jobs.')} {details}".rstrip())
@@ -423,16 +576,11 @@ def _helper_client(settings: Settings) -> ProbeHelperClient:
 
 
 async def _rotate(username: str, *, server_only: bool) -> None:
-    """Rotate server-side, then reconfigure the enrolled probe.
-
-    The same sequence the web platform's rotation job runs; here it prints the
-    probe helper's own answers instead of writing a job log.
-    """
-    from app.domain import probe_config
+    """Use the job's transaction and recovery rules on enrolled probes."""
     from app.infrastructure.docker import DockerAdapter
-    from app.infrastructure.probe_helper import ProbeConnection
     from app.infrastructure.runtime_files import RuntimeFileStore
     from app.services.provisioning import ProvisioningService
+    from app.workers.handlers.probe_lifecycle import run_config_transaction
 
     settings = _settings()
     runtime = RuntimeFileStore(settings)
@@ -444,54 +592,8 @@ async def _rotate(username: str, *, server_only: bool) -> None:
         print("No enrolled probe to reconfigure; update the remaining client yourself.")
         return
 
-    inventory = runtime.read_probe(username)
-    site = runtime.site_settings()
-    if not site.nats_fqdn:
-        _fail("NATS_FQDN is not configured")
-        raise AssertionError  # unreachable; _fail exits
-
-    helper = _helper_client(settings)
-    connection = ProbeConnection.for_probe(inventory)
-    info = await helper.probe_info(connection)
-    probe_config.require_nats_package(username, info.value("package"))
-    rotation = await provisioning.rotate_account(username)
-    print(f"Server-side credentials for {username} rotated.")
-    values = probe_config.ProbeConfigValues(
-        probe_id=inventory.probe_id or probe_config.generate_probe_id(),
-        access_key=runtime.read_access_key(username)
-        or probe_config.default_access_key(
-            inventory.probe_name or probe_config.default_probe_name(inventory.ssh_host)
-        ),
-        probe_name=inventory.probe_name
-        or probe_config.default_probe_name(inventory.ssh_host),
-        # As in probe_lifecycle: a probe whose site cannot resolve NATS_FQDN
-        # carries the address it should use instead.
-        nats_host=inventory.nats_host_override or site.nats_fqdn,
-        nats_port=site.nats_port,
-        nats_user=username,
-        nats_password=rotation.password,
-    )
-    rendered = probe_config.render_probe_config(
-        settings.template_dir / "mpprobe-config.yaml.template", values
-    )
-
-    transaction = probe_config.new_transaction_id()
-    try:
-        # write_config opens the transaction; the rendered configuration
-        # already carries the new credentials.
-        await helper.write_config(connection, transaction, rendered)
-        response = await helper.activate(connection, transaction)
-        print(response.raw.strip())
-        await provisioning.verify_probe_connection(username, rotation)
-        response = await helper.commit(connection, transaction)
-        print(response.raw.strip())
-    except (Exception, asyncio.CancelledError):
-        try:
-            await helper.rollback(connection, transaction)
-            print("The probe restored its previous configuration.", file=sys.stderr)
-        except Exception:
-            print(f"Probe rollback unconfirmed: {transaction}", file=sys.stderr)
-        raise
+    context = _ChannelCommand(settings, runtime, _helper_client(settings))
+    await run_config_transaction(context, username, probe_name=None, rotate=True)
     print(f"Probe {username} reconfigured with the new credentials.")
 
 
@@ -518,6 +620,13 @@ def main(argv: list[str] | None = None) -> None:
         "--if-needed",
         action="store_true",
         help="print nothing once an account exists",
+    )
+
+    admin_reset = commands.add_parser(
+        "reset-admin-password", help="recover web administrator access"
+    )
+    admin_reset.add_argument(
+        "username", nargs="?", help="omit to list web administrators and their status"
     )
 
     verify = commands.add_parser("verify", help="check the stack")
@@ -626,6 +735,7 @@ def main(argv: list[str] | None = None) -> None:
     handlers = {
         "init": _cmd_init,
         "setup-code": _cmd_setup_code,
+        "reset-admin-password": _cmd_admin_reset,
         "verify": _cmd_verify,
         "renew-certificate": _cmd_renew_certificate,
         "backup": _cmd_backup,

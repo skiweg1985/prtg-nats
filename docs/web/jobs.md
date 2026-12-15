@@ -72,9 +72,15 @@ reserves it until commit or rollback. The helper rejects a competing change
 and names the active transaction. A rollback for a different transaction
 cannot overwrite the running configuration.
 
-This reservation survives a lost SSH connection. If the original operation
-has stopped, use the exact id from `Configuration transaction ID is active`
-to roll it back on the probe, then retry the job:
+This reservation survives a lost SSH connection. With helper 26 or newer,
+retry **Apply configuration** to resolve a pending platform transaction. The
+platform checks the original id before it stages anything else. The helper
+rolls back an unfinished change or reports that it already committed it. If
+the outcome is still unknown, the platform keeps the id and stops.
+
+For a transaction started outside the platform, first check that the original
+operation has stopped. Use the exact id from `Configuration transaction ID
+is active` to roll it back on the probe, then retry the job:
 
 ```bash
 printf 'rollback\t%s\n' ID | sudo /usr/local/sbin/prtg-nats-probe-helper

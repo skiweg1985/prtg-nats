@@ -23,6 +23,45 @@ administration: deploying sensors, rotating accounts, renewing certificates
 and following jobs. See the [command reference](../reference/cli.md) for
 the shell commands.
 
+### Taking over a shell installation
+
+Start the web API with the existing runtime volume. If the shell never
+created the management SSH key, the API creates an OpenSSH Ed25519 pair
+under `private/ssh/`. It keeps existing keys and host pins. If only half
+the pair exists, restore the other half from backup before enrollment.
+
+With a single NATS account and no `auth-users/` entries, the API recovers
+the bcrypt hash from `conf/nats-server.conf` at startup or before the first
+account change. The PRTG core keeps its password. If you see
+`nats.registry_conflict`, compare the accounts in that file with
+`credentials/` and `auth-users/`. Restore inconsistent files from the same
+backup. A custom permissions block cannot be converted automatically. Keep
+only account files in `credentials/*.env`. Each `auth-users/USER.auth` must
+contain one line: username, one tab and the bcrypt hash, without extra spaces.
+
+Each account change takes a snapshot under `archive/` first. If adding a
+probe on an older version removed the core login, look for the matching
+`archive/*-user-add-*/nats-server.conf`. Stop account changes and back up the
+current runtime before repairing it. Check the original core username and
+hash against the saved `credentials/prtg-nats.env`. Restore that account in
+both `conf/nats-server.conf` and `auth-users/USER.auth` (mode `0600`), keeping
+the newer probe accounts. Do not copy the whole old configuration over them.
+Restart NATS and verify the core and probe connections. If the original
+credentials cannot be verified, restore a consistent backup instead.
+
+The API rolls back an interrupted account write at startup or before the
+next account change. Leave `.nats-account-pending` in place for this check.
+
+For an iperf endpoint marked **Management unknown**, open **Adopt endpoint**.
+Choose **Mark as external** to manage the host yourself. If the host already
+has management access, check the SSH port and choose **Verify and adopt**.
+Otherwise choose **Set up management access**, confirm
+the SSH host keys and sign in once. The platform checks the measurement
+user, port and public key before it enables password changes. All three
+options keep the measurement password, public key and assigned probes.
+If the endpoint has no saved public key (`.pem`), the platform cannot verify
+the host. Restore the matching public key or manage the endpoint externally.
+
 ## Set up the command line
 
 `setup` offers this at the end on its own; it can be added or repeated at any
@@ -276,10 +315,11 @@ NATS account on the probe's page in the web interface, or from the shell:
 sudo ./prtg-nats user rotate mpp-probe-01
 ```
 
-The rotation checks management access, reloads the new password hash without
-restarting NATS and restarts `prtg.mpprobe.service` on that probe. If NATS
-monitoring cannot confirm the connection, the platform restores the previous
-password and asks the probe to restore its configuration.
+The rotation stages the new configuration on the probe before changing its
+NATS account. It reloads NATS and restarts `prtg.mpprobe.service`. If activation
+or verification fails, the platform restores the previous password once the
+probe confirms the rollback. If a reply is lost, retry **Apply configuration**
+to [resolve the pending transaction](../web/jobs.md) before rotating again.
 
 Only when a probe is deliberately not enrolled:
 

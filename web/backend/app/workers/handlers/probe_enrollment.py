@@ -239,6 +239,13 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
     )
 
     # --- 4. The inventory ---------------------------------------------------
+    if (
+        username in context.runtime.list_probe_usernames()
+        and context.runtime.read_probe(username).pending_transaction
+    ):
+        raise RuntimeStateError(
+            details="resolve the pending configuration before re-enrolment"
+        )
     await context.step("write_inventory")
     probe_name: str = payload.get("probe_name") or probe_config.default_probe_name(host)
     # Keep whatever the probe already carries: re-enrolling a host that PRTG

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { OverlayMode } from '@/api/types'
+import type { OverlayMode, OverlayPeer } from '@/api/types'
 import { Banner, Button, Dialog } from '@/components/ui/primitives'
 
 const MODES: OverlayMode[] = ['off', 'auto', 'on']
@@ -130,6 +130,28 @@ export function OverlayAttachDialog({
       </div>
     </Dialog>
   )
+}
+
+/**
+ * Three regular observation intervals. One missed round is noise; three mean
+ * nobody has looked at this probe's path for a while.
+ */
+const STATE_MAX_AGE_MS = 15 * 60 * 1000
+
+/**
+ * Whether a peer's path is older than what the table can vouch for.
+ *
+ * A state without a time counts as old: it cannot be told apart from one
+ * that has not been confirmed for days. No state at all is not old, it is
+ * unknown, and the table already says so.
+ */
+export function stateIsStale(
+  peer: Pick<OverlayPeer, 'last_state' | 'last_state_at'>,
+  now: number = Date.now(),
+): boolean {
+  if (peer.last_state == null) return false
+  if (!peer.last_state_at) return true
+  return now - new Date(peer.last_state_at).getTime() > STATE_MAX_AGE_MS
 }
 
 /**

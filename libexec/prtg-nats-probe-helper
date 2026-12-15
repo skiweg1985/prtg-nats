@@ -7,6 +7,7 @@ STATE_DIR="/var/lib/prtg-nats-probe-state"
 TRANSACTION_DIR="${STATE_DIR}/transactions"
 CONFIGURATION_STAGING="${STATE_DIR}/configuration.staging"
 CONFIGURATION_ACTIVE="${STATE_DIR}/configuration.active"
+CONFIGURATION_RESULT="${STATE_DIR}/configuration.result"
 SENSOR_TRANSACTION_STATE_DIR="${STATE_DIR}/sensor-transactions"
 SENSOR_COMMIT_TOMBSTONE_DIR="${SENSOR_TRANSACTION_STATE_DIR}/committed"
 MAXIMUM_SENSOR_COMMIT_TOMBSTONES=1024
@@ -51,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=25
+HELPER_VERSION=26
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -455,14 +456,31 @@ rewrite_yaml() {
 lock_configuration() {
   local expected="${1:-}" owner=""
 
-  exec 9> "${STATE_DIR}/configuration.lock" || die "Cannot open configuration lock"
-  flock -x 9 || die "Cannot lock the probe configuration"
+  exec {configuration_fd}> "${STATE_DIR}/configuration.lock" || die "Cannot open configuration lock"
+  flock -x -w 15 "${configuration_fd}" || die "Cannot lock the probe configuration"
   if [[ -e "${CONFIGURATION_ACTIVE}" ]]; then
     owner="$(<"${CONFIGURATION_ACTIVE}/id")" || die "Missing configuration owner"
     validate_token "${owner}" || die "Invalid configuration owner"
     [[ "${owner}" == "${expected}" ]] ||
       die "Configuration transaction ${owner} is active; commit or roll it back first"
   elif [[ -n "${expected}" ]]; then
+    # A reply can be lost after a successful restart or commit. Report only
+    # the exact transaction's outcome, never guess from an absent snapshot.
+    if [[ "${command_name}" == rollback && -f "${CONFIGURATION_RESULT}" ]]; then
+      case "$(<"${CONFIGURATION_RESULT}")" in
+        "rolled-back ${expected}") printf 'OK rolled-back %s\n' "${expected}"; exit 0 ;;
+        "committed ${expected}")
+          if [[ "${argument_two:-}" == recover ]]; then
+            printf 'OK committed %s\n' "${expected}"
+            exit 0
+          fi
+          ;;
+      esac
+    fi
+    if [[ "${command_name}" == rollback && "${argument_two:-}" == recover ]]; then
+      printf 'OK no-active %s\n' "${expected}"
+      exit 0
+    fi
     die "No active configuration transaction"
   fi
 }
@@ -477,7 +495,10 @@ begin_configuration() {
 }
 
 finish_configuration() {
-  # Retire the entire snapshot before deleting any of its files.
+  # While the active directory exists it wins over this receipt, including
+  # after a crash between the two renames.
+  printf '%s %s\n' "$1" "$2" > "${CONFIGURATION_RESULT}.new"
+  mv -f -- "${CONFIGURATION_RESULT}.new" "${CONFIGURATION_RESULT}"
   mv -T -- "${CONFIGURATION_ACTIVE}" "${CONFIGURATION_STAGING}"
   rm -rf -- "${CONFIGURATION_STAGING}"
 }
@@ -657,7 +678,7 @@ rollback_credentials() {
     restore_previous_configuration \
       "${transaction}" "${config_path}" "${transaction_id}"
   fi
-  finish_configuration
+  finish_configuration rolled-back "${transaction_id}"
   printf 'OK rolled-back %s\n' "${transaction_id}"
 }
 
@@ -666,7 +687,7 @@ commit_credentials() {
 
   validate_token "${transaction_id}" || die "Invalid transaction ID"
   [[ -f "${CONFIGURATION_ACTIVE}/ready" ]] || die "Configuration is not active"
-  finish_configuration
+  finish_configuration committed "${transaction_id}"
   printf 'OK committed %s\n' "${transaction_id}"
 }
 
@@ -5130,7 +5151,7 @@ migrate_mpp() {
 
 lock_overlay() {
   exec 8> "${STATE_DIR}/overlay.lock" || die "Cannot open overlay lock"
-  flock -x 8 || die "Cannot lock the overlay"
+  flock -x -w 15 8 || die "Cannot lock the overlay"
 }
 
 overlay_mode() {
@@ -6209,8 +6230,9 @@ case "${command_name}" in
     activate_credentials "${argument_one}"
     ;;
   rollback)
-    [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||
-      die "rollback requires one transaction"
+    validate_token "${argument_one:-}" && [[ -z "${argument_three:-}" &&
+      ( -z "${argument_two:-}" || "${argument_two}" == recover ) ]] ||
+      die "rollback requires a transaction and optionally recover"
     lock_configuration "${argument_one}"
     rollback_credentials "${argument_one}"
     ;;

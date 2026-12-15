@@ -65,6 +65,7 @@ export function DashboardPage() {
     return <ErrorDetails error={error} onRetry={() => void refetch()} />
   }
   if (!data) return null
+  const missingAccount = data.system.runtime_missing?.some((path) => path.startsWith('auth-users/'))
 
   return (
     <div className="space-y-4">
@@ -73,9 +74,12 @@ export function DashboardPage() {
       {!data.system.site.is_configured && (
         <Banner tone="danger">{t('dashboard.notConfigured')}</Banner>
       )}
-      {data.system.site.is_configured &&
-        // Partial as well: the setup job completes what is missing, and the
-        // certificates page sends anyone with a missing certificate here.
+      {missingAccount && (
+        <Banner tone="danger" title={t('errors.nats.registry_conflict')}>
+          {t('errors.nats.registry_conflict.action')}
+        </Banner>
+      )}
+      {data.system.site.is_configured && !missingAccount &&
         ['missing', 'partial'].includes(data.system.capabilities.runtime_state) && (
           <Banner
             tone="warn"
@@ -104,7 +108,7 @@ export function DashboardPage() {
       {!data.system.nats.available && data.system.site.is_configured && (
         <Banner tone="danger">{t('dashboard.natsUnavailable')}</Banner>
       )}
-      {attention.length === 0 && data.system.nats.healthy && (
+      {!missingAccount && attention.length === 0 && data.system.nats.healthy && (
         // One quiet line: a green banner across the page celebrated the
         // state that needs nobody, louder than any warning beside it.
         <p role="status" className="surface-card text-ink-2 flex h-11 items-center gap-2.5 px-4 text-sm">

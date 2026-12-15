@@ -21,12 +21,11 @@ from app.core.errors import (
     ConflictError,
     NatsReloadRefusedError,
     NotFoundError,
-    ProbeNatsUnconfirmedError,
     RuntimeStateError,
 )
 from app.infrastructure.docker import JETSTREAM_VOLUME, DockerAdapter, StackContainer
 from app.infrastructure.nats import NatsMonitoringClient
-from app.infrastructure.nats_runtime import AccountRotation, NatsRuntime
+from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.overlay import OverlayRuntime
 from app.infrastructure.pki import Pki
 from app.infrastructure.runtime_files import RuntimeFileStore
@@ -402,24 +401,31 @@ class ProvisioningService:
         await self._reload_server()
         return password
 
-    async def rotate_account(self, username: str) -> AccountRotation:
-        rotation = await asyncio.to_thread(self._nats.rotate_with_snapshot, username)
+    async def rotate_account(self, username: str) -> str:
+        password = await asyncio.to_thread(self._nats.rotate_account, username)
         await self._reload_server()
-        return rotation
+        return password
 
-    async def verify_probe_connection(
-        self, username: str, rotation: AccountRotation | None = None
+    async def rotate_for_probe(
+        self, username: str, transaction: str, password: str
     ) -> None:
-        monitor = NatsMonitoringClient(self._settings.nats_monitoring_url)
+        # A cancelled await does not stop a filesystem writer. Join it before
+        # the caller rolls the transaction back.
+        writer = asyncio.create_task(
+            asyncio.to_thread(
+                self._nats.rotate_for_probe, username, transaction, password
+            )
+        )
         try:
-            await monitor.wait_for_user(username)
-        except (ProbeNatsUnconfirmedError, asyncio.CancelledError):
-            # The probe will restart with its old password on rollback. Put
-            # that password back on the server before asking it to do so.
-            if rotation is not None:
-                await asyncio.to_thread(self._nats.restore_rotation, rotation)
-                await self._reload_server()
+            await asyncio.shield(writer)
+        except asyncio.CancelledError:
+            await writer
             raise
+        await self._reload_server()
+
+    async def restore_probe_rotation(self, username: str, transaction: str) -> None:
+        if await asyncio.to_thread(self._nats.restore_rotation, username, transaction):
+            await self._reload_server()
 
     async def delete_account(self, username: str) -> None:
         await asyncio.to_thread(self._nats.delete_account, username)

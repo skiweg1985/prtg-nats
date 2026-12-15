@@ -975,6 +975,7 @@
         "rotate": "Passwort wechseln"
       },
       "iperf": {
+        "adopt": "Messpunkt übernehmen",
         "deploy": "iperf-Zugangsdaten ausrollen",
         "enroll": "Messpunkt einbinden",
         "provision": "Messpunkt einrichten",
@@ -1057,6 +1058,7 @@
         "token_revoke": "Einladung zurückgezogen"
       },
       "iperf": {
+        "adopt": "Übernahme eines Messpunkts gestartet",
         "deploy": "iperf-Zugangsdaten ausgerollt",
         "foreign_credentials_update": "Zugangsdaten eines externen Messpunkts aktualisiert",
         "provision": "Messpunkt eingerichtet",
@@ -1174,6 +1176,14 @@
       "credentialBody": "Sie gelten für eine Verbindung, werden nicht gespeichert, nicht protokolliert und nicht in den Job geschrieben. Danach hält die Plattform ihren eigenen eingeschränkten Schlüssel.",
       "credentialTitle": "Die Zugangsdaten bleiben hier nicht",
       "foreign": "fremd",
+      "unknown": "Verwaltung ungeklärt",
+      "adopt": "Messpunkt übernehmen",
+      "adoptIntro": "Wie möchtest du „{{name}}“ auf {{host}} verwalten? Passwort, öffentlicher Schlüssel und zugewiesene Probes bleiben erhalten.",
+      "markExternal": "Als extern übernehmen",
+      "verifyAccess": "Prüfen und übernehmen",
+      "installHelper": "Management-Zugang einrichten",
+      "helperIntro": "Die Plattform installiert den Helper per SSH und prüft, ob der Messpunkt zu den gespeicherten Zugangsdaten passt.",
+      "removeUnknown": "„{{name}}“ und die Zugangsdaten auf den Probes werden entfernt. Der Messpunkt läuft auf dem Host weiter.",
       "foreignUserHint": "Leer lassen, wenn der Messpunkt ohne Authentifizierung misst.",
       "hostHint": "Die Adresse, unter der die Probes messen und diese Plattform den Host per SSH erreicht.",
       "hostKeys": "Hostschlüssel",
@@ -1293,6 +1303,7 @@
       "offWarning": "Das Abschalten läuft über die gewöhnliche Adresse der Probe. Antwortet sie dort nicht, wird der Wechsel abgelehnt, statt die Probe unerreichbar zu machen.",
       "removeBody_one": "{{count}} Probe aus dem Overlay nehmen. Sie erreicht diese Installation weiterhin auf dem gewöhnlichen Weg.",
       "removeBody_other": "{{count}} Probes aus dem Overlay nehmen. Sie erreichen diese Installation weiterhin auf dem gewöhnlichen Weg.",
+      "asOfUnknown": "Stand unbekannt",
       "columns": {
         "probe": "Probe",
         "address": "Overlay-Adresse",
@@ -1327,6 +1338,12 @@
         "mode": "Modus ändern",
         "refresh": "Aktualisieren",
         "remove": "Aus dem Overlay nehmen"
+      },
+      "job": {
+        "running": "Der Job läuft.",
+        "failed": "Der Job ist fehlgeschlagen.",
+        "partial": "Bei einigen Probes ist der Job fehlgeschlagen.",
+        "open": "Job öffnen"
       },
       "disabled": {
         "title": "Das Overlay ist für diese Installation aus",
@@ -1575,7 +1592,14 @@
       "migration_core_missing.cause": "Eine Probe mit 4.x verbindet sich direkt mit dem PRTG-Core. Weder PRTG_CORE_IP noch eine URL des PRTG-Core ist gesetzt.",
       "migration_core_missing.action": "Trage die URL des PRTG-Core unter Einstellungen > PRTG-Core ein oder setze PRTG_CORE_IP, dann starte den Job erneut."
     },
+    "iperf": {
+      "access_unverified": "Der Management-Zugang für diesen Messpunkt ist nicht bestätigt.",
+      "access_unverified.action": "Prüfe den SSH-Port und richte bei Bedarf den Management-Zugang ein. Wenn du den Messpunkt anderswo verwaltest, übernimm ihn als externen Messpunkt."
+    },
     "nats": {
+      "registry_conflict": "Die NATS-Konten lassen sich nicht eindeutig zuordnen.",
+      "registry_conflict.cause": "Die Plattform kann beim Neuschreiben der Konfiguration nicht alle bestehenden NATS-Konten sicher übernehmen.",
+      "registry_conflict.action": "Vergleiche die Konten in conf/nats-server.conf mit credentials/ und auth-users/ im Laufzeitverzeichnis. Stelle fehlende oder abweichende Dateien aus derselben Sicherung wieder her.",
       "reload_refused": "NATS hat seine bisherige Konfiguration behalten.",
       "reload_refused.cause": "Manche Einstellungen lassen sich ohne Neustart nicht übernehmen - allen voran ein geänderter Servername. Die Änderung steht auf der Platte und ist noch nicht aktiv.",
       "reload_refused.action": "Starte den NATS-Server auf der Wartungsseite neu (Infrastruktur → Wartung). Danach verbinden sich alle Probes und der PRTG-Core neu."

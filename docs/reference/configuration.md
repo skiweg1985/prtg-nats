@@ -263,7 +263,8 @@ together with `PRTG_NATS_RUNTIME_VOLUME` - see
 
 When the volume does not exist yet, the tooling falls back to `runtime/` beside
 the checkout, so the help and `config` still work on a machine that has not
-been set up.
+been set up. [Web administrator recovery](cli.md#web-administrator-recovery)
+never uses that fallback.
 
 ### Keys under `runtime/private/`
 

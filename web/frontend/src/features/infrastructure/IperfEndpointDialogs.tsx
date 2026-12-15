@@ -178,10 +178,12 @@ export function RemoveDialog({
     <Dialog title={t('infrastructure.iperf.removeTitle')} onClose={onClose}>
       <div className="space-y-4">
         <p className="text-ink-2 text-sm">
-          {t('infrastructure.iperf.removeBody', {
-            name: endpoint.name,
-            count: endpoint.holders.length,
-          })}
+          {endpoint.takeover_required
+            ? t('infrastructure.iperf.removeUnknown', { name: endpoint.name })
+            : t('infrastructure.iperf.removeBody', {
+                name: endpoint.name,
+                count: endpoint.holders.length,
+              })}
         </p>
 
         {endpoint.managed ? (
@@ -191,7 +193,7 @@ export function RemoveDialog({
             checked={keepService}
             onChange={(checked) => setKeepService(checked)}
           />
-        ) : (
+        ) : !endpoint.takeover_required && (
           <Banner tone="warn" title={t('infrastructure.iperf.foreign')}>
             {t('infrastructure.iperf.removeForeign')}
           </Banner>

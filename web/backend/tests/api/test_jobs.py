@@ -729,9 +729,9 @@ async def test_rotation_commits_only_after_nats_accepts_the_probe(
 ) -> None:
     username = "mpp-berlin-01"
     runtime = NatsRuntime(settings)
-    write_probe_inventory(project_dir, username, probe_name="Berlin")
     # Use a real server config so a rollback has to restore the hash as well.
-    password = runtime.rotate_account(username)
+    password = runtime.create_account(username)
+    write_probe_inventory(project_dir, username, probe_name="Berlin", password=password)
     config = settings.runtime_dir / "conf" / "nats-server.conf"
     before = config.read_bytes()
     version = "4.0.0-1" if outcome == "direct" else "3.10.0-1"

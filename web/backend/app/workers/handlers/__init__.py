@@ -254,6 +254,13 @@ REGISTRY: dict[str, JobDefinition] = {
         permission="iperf.manage",
         refreshes_probes=False,
     ),
+    iperf_provisioning.ADOPT_JOB_TYPE: JobDefinition(
+        type=iperf_provisioning.ADOPT_JOB_TYPE,
+        steps=iperf_provisioning.ADOPT_STEPS,
+        handler=iperf_provisioning.adopt,
+        permission="iperf.manage",
+        refreshes_probes=False,
+    ),
     iperf_provisioning.REMOVE_JOB_TYPE: JobDefinition(
         type=iperf_provisioning.REMOVE_JOB_TYPE,
         steps=iperf_provisioning.REMOVE_STEPS,

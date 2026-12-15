@@ -15,10 +15,11 @@ import {
   useOverlayDetach,
   useOverlayDisable,
   useOverlayEnable,
+  useOverlayJob,
   useOverlayMode,
   useOverlayRefresh,
 } from '@/api/hooks'
-import type { OverlayPeer, ProbeSummary } from '@/api/types'
+import type { JobAccepted, OverlayMode, OverlayPeer, ProbeSummary } from '@/api/types'
 import { PermissionGate } from '@/app/providers'
 import { DataTable } from '@/components/ui/DataTable'
 import type { Column } from '@/components/ui/DataTable'
@@ -29,6 +30,7 @@ import {
   ActionMenu,
   Banner,
   Button,
+  ButtonLink,
   Card,
   DetailRow,
   Dialog,
@@ -39,8 +41,14 @@ import {
   Mono,
   PageHeader,
 } from '@/components/ui/primitives'
+import { formatRelative } from '@/utils/format'
 
-import { OverlayAttachDialog, OverlayModeDialog, pathTone } from './overlayMode'
+import {
+  OverlayAttachDialog,
+  OverlayModeDialog,
+  pathTone,
+  stateIsStale,
+} from './overlayMode'
 
 /**
  * The tunnel between this installation and the probes.
@@ -53,7 +61,7 @@ import { OverlayAttachDialog, OverlayModeDialog, pathTone } from './overlayMode'
 export function OverlayPage() {
   const { t } = useTranslation()
   const { data, isLoading, error, refetch } = useOverlay()
-  const { probes, nameOf, nameOfProbe } = useProbeNames()
+  const { probes, nameOf } = useProbeNames()
   const attach = useOverlayAttach()
   const mode = useOverlayMode()
   const detach = useOverlayDetach()
@@ -66,6 +74,10 @@ export function OverlayPage() {
     'add' | 'mode' | 'remove' | 'enable' | 'disable' | null
   >(null)
   const [endpoint, setEndpoint] = useState('')
+  // The last job an action here started. The page stays on the list and
+  // follows it, because the list is where its outcome shows.
+  const [jobId, setJobId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<Error | null>(null)
 
   const idFor = useMemo(() => {
     const byName = new Map<string, string>()
@@ -90,9 +102,36 @@ export function OverlayPage() {
 
   const close = () => {
     setDialog(null)
-    setSelected(new Set())
     enable.reset()
   }
+
+  // A refused request closes its dialog and says why on the page; a job that
+  // started is followed. The table selection is kept on a refusal, so trying
+  // again does not mean picking the probes again.
+  const follow = ({ clearSelection }: { clearSelection: boolean }) => {
+    setActionError(null)
+    return {
+      onSuccess: (accepted: JobAccepted) => {
+        setJobId(accepted.job_id)
+        if (clearSelection) setSelected(new Set())
+        close()
+      },
+      onError: (failure: Error) => {
+        setActionError(failure)
+        close()
+      },
+    }
+  }
+
+  // The dialog starts on what the selected probes already share, so applying
+  // it unchanged changes nothing.
+  const selectedModes = new Set(
+    (data?.peers ?? [])
+      .filter((peer) => selected.has(peer.nats_username))
+      .map((peer) => peer.mode),
+  )
+  const commonMode: OverlayMode =
+    selectedModes.size === 1 ? [...selectedModes][0] : (data?.default_mode ?? 'auto')
 
   const columns: Column<OverlayPeer>[] = [
     {
@@ -135,10 +174,24 @@ export function OverlayPage() {
           row.mode === 'auto' && state === 'tunnel'
             ? t('infrastructure.overlay.paths.tunnelFallback')
             : t(`infrastructure.overlay.paths.${state}`, { defaultValue: state })
+        // A path nobody has confirmed for a while is what the probe was
+        // doing then, not now: still shown, but greyed and dated.
+        const stale = stateIsStale(row)
         return (
-          <span className="text-ink-2 inline-flex items-center gap-1.5 text-sm">
-            {tone !== 'neutral' && <Dot tone={tone} />}
-            {label}
+          <span className="text-sm">
+            <span
+              className={`${stale ? 'text-ink-3' : 'text-ink-2'} inline-flex items-center gap-1.5`}
+            >
+              {tone !== 'neutral' && <Dot tone={tone} />}
+              {label}
+            </span>
+            {stale && (
+              <span className="text-ink-3 block text-xs">
+                {row.last_state_at
+                  ? t('common.stale', { time: formatRelative(row.last_state_at) })
+                  : t('infrastructure.overlay.asOfUnknown')}
+              </span>
+            )}
           </span>
         )
       },
@@ -170,6 +223,8 @@ export function OverlayPage() {
           {t('infrastructure.overlay.hubDown.body')}
         </Banner>
       )}
+      {actionError && <ErrorDetails error={actionError} />}
+      {jobId && <OverlayJobNotice key={jobId} jobId={jobId} />}
 
       <Card
         title={t('infrastructure.overlay.hub')}
@@ -216,13 +271,23 @@ export function OverlayPage() {
                 size="sm"
                 variant="ghost"
                 icon={RefreshCw}
-                onClick={() => void refresh.mutate({ probe_ids: selectedIds() })}
+                disabled={refresh.isPending}
+                onClick={() =>
+                  refresh.mutate(
+                    { probe_ids: selectedIds() },
+                    follow({ clearSelection: false }),
+                  )
+                }
               >
                 {t('infrastructure.overlay.actions.refresh')}
               </Button>
-              <Button size="sm" icon={SlidersHorizontal} onClick={() => setDialog('mode')}>
-                {t('infrastructure.overlay.actions.mode')}
-              </Button>
+              {/* With the overlay off there is no tunnel to choose; the
+                  probe's own page leaves the switch out for the same reason. */}
+              {data?.enabled && (
+                <Button size="sm" icon={SlidersHorizontal} onClick={() => setDialog('mode')}>
+                  {t('infrastructure.overlay.actions.mode')}
+                </Button>
+              )}
               {/* Taking probes off the tunnel is destructive: in the menu, in
                   danger text, behind its own confirmation. */}
               <ActionMenu
@@ -265,46 +330,31 @@ export function OverlayPage() {
         </Card>
       </PermissionGate>
 
-      {dialog === 'add' && (
-        <OverlayAttachDialog
-          title={t('infrastructure.overlay.add.dialogTitle')}
-          initial="auto"
+      {dialog === 'add' && data && (
+        <AddProbesDialog
+          candidates={offOverlay}
+          initial={data.default_mode}
           pending={attach.isPending}
-          canConfirm={selected.size > 0}
-          onConfirm={(chosen) => {
-            attach.mutate({ probe_ids: selectedIds(), mode: chosen })
-            close()
-          }}
+          onConfirm={(probeIds, chosen) =>
+            attach.mutate(
+              { probe_ids: probeIds, mode: chosen },
+              follow({ clearSelection: false }),
+            )
+          }
           onClose={close}
-        >
-          <div className="mb-4 space-y-2">
-            {offOverlay.map((probe) => (
-              <label key={probe.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={selected.has(probe.nats_username)}
-                  onChange={(event) => {
-                    const next = new Set(selected)
-                    if (event.target.checked) next.add(probe.nats_username)
-                    else next.delete(probe.nats_username)
-                    setSelected(next)
-                  }}
-                />
-                <span>{nameOfProbe(probe)}</span>
-              </label>
-            ))}
-          </div>
-        </OverlayAttachDialog>
+        />
       )}
 
       {dialog === 'mode' && (
         <OverlayModeDialog
-          initial="auto"
+          initial={commonMode}
           pending={mode.isPending}
-          onApply={(chosen) => {
-            mode.mutate({ probe_ids: selectedIds(), mode: chosen })
-            close()
-          }}
+          onApply={(chosen) =>
+            mode.mutate(
+              { probe_ids: selectedIds(), mode: chosen },
+              follow({ clearSelection: true }),
+            )
+          }
           onClose={close}
         />
       )}
@@ -321,10 +371,12 @@ export function OverlayPage() {
             <Button
               variant="danger"
               disabled={detach.isPending}
-              onClick={() => {
-                detach.mutate({ probe_ids: selectedIds() })
-                close()
-              }}
+              onClick={() =>
+                detach.mutate(
+                  { probe_ids: selectedIds() },
+                  follow({ clearSelection: true }),
+                )
+              }
             >
               {t('infrastructure.overlay.actions.remove')}
             </Button>
@@ -403,6 +455,97 @@ export function OverlayPage() {
   )
 }
 
+/**
+ * Picking the probes to put on the overlay.
+ *
+ * Its own selection, not the table's: the table holds probes that are on the
+ * overlay already, and sending those along re-attached them and quietly set
+ * their mode to whatever this dialog said.
+ */
+function AddProbesDialog({
+  candidates,
+  initial,
+  pending,
+  onConfirm,
+  onClose,
+}: {
+  candidates: ProbeSummary[]
+  initial: OverlayMode
+  pending: boolean
+  onConfirm: (probeIds: string[], mode: OverlayMode) => void
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const { nameOfProbe } = useProbeNames()
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  return (
+    <OverlayAttachDialog
+      title={t('infrastructure.overlay.add.dialogTitle')}
+      initial={initial}
+      pending={pending}
+      canConfirm={picked.size > 0}
+      onConfirm={(chosen) => onConfirm([...picked], chosen)}
+      onClose={onClose}
+    >
+      <div className="mb-4 space-y-2">
+        {candidates.map((probe) => (
+          <label key={probe.id} className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={picked.has(probe.id)}
+              onChange={(event) => {
+                const next = new Set(picked)
+                if (event.target.checked) next.add(probe.id)
+                else next.delete(probe.id)
+                setPicked(next)
+              }}
+            />
+            <span>{nameOfProbe(probe)}</span>
+          </label>
+        ))}
+      </div>
+    </OverlayAttachDialog>
+  )
+}
+
+/**
+ * Where the last job started here stands.
+ *
+ * Quiet once it has worked - the list shows the result. A job that failed,
+ * fully or for some probes, says so and leads to the job, which is the only
+ * place that names the probes and the reason.
+ */
+function OverlayJobNotice({ jobId }: { jobId: string }) {
+  const { t } = useTranslation()
+  const job = useOverlayJob(jobId)
+  const status = job.data?.status
+  if (job.error || status === 'successful' || status === 'cancelled') return null
+  const link = (
+    <ButtonLink to={`/jobs/${jobId}`} size="sm" variant="secondary">
+      {t('infrastructure.overlay.job.open')}
+    </ButtonLink>
+  )
+  if (status === 'failed') {
+    return (
+      <Banner tone="danger" action={link}>
+        {t('infrastructure.overlay.job.failed')}
+      </Banner>
+    )
+  }
+  if (status === 'partially_successful') {
+    return (
+      <Banner tone="warn" action={link}>
+        {t('infrastructure.overlay.job.partial')}
+      </Banner>
+    )
+  }
+  return (
+    <Banner tone="neutral" action={link}>
+      {t('infrastructure.overlay.job.running')}
+    </Banner>
+  )
+}
+
 function AffectedPeers({
   peers,
   text,
@@ -412,6 +555,7 @@ function AffectedPeers({
   text: string
   tone: 'danger' | 'warn'
 }) {
+  const { t } = useTranslation()
   const { nameOf } = useProbeNames()
   if (peers.length === 0) return null
   return (
@@ -422,6 +566,15 @@ function AffectedPeers({
           <li key={peer.nats_username} className="flex items-center gap-2 text-sm">
             <Dot tone={tone} />
             {nameOf(peer.nats_username)}
+            {/* An old "tunnel" may have recovered since; the date lets the
+                reader weigh it instead of the list claiming it is certain. */}
+            {stateIsStale(peer) && (
+              <span className="text-ink-3 text-xs">
+                {peer.last_state_at
+                  ? t('common.stale', { time: formatRelative(peer.last_state_at) })
+                  : t('infrastructure.overlay.asOfUnknown')}
+              </span>
+            )}
           </li>
         ))}
       </ul>

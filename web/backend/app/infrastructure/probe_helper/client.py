@@ -619,10 +619,14 @@ class ProbeHelperClient:
         return await self._call(connection, HelperCommand.COMMIT, transaction)
 
     async def rollback(
-        self, connection: ProbeConnection, transaction: str
+        self, connection: ProbeConnection, transaction: str, *, recover: bool = False
     ) -> HelperResponse:
         return await self._call(
-            connection, HelperCommand.ROLLBACK, transaction, timeout=180
+            connection,
+            HelperCommand.ROLLBACK,
+            transaction,
+            *(("recover",) if recover else ()),
+            timeout=180,
         )
 
     # --- Sensor transaction -------------------------------------------------

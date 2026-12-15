@@ -22,7 +22,7 @@ import base64
 import secrets
 from typing import Any
 
-from app.core.errors import RuntimeStateError
+from app.core.errors import ConflictError, RuntimeStateError
 from app.domain.enums import LogLevel
 from app.infrastructure import known_hosts
 from app.infrastructure.iperf_helper import EndpointConnection
@@ -49,6 +49,9 @@ async def enroll(context: JobContext) -> dict[str, Any]:
     iperf_port: int = int(payload.get("iperf_port") or 5201)
     username: str = payload.get("username") or "prtg-probe"
     reported_keys: list[str] = list(payload.get("host_keys") or [])
+    # An invitation can predate an import or be retried after a successful job.
+    if context.runtime.iperf_endpoint_exists(name):
+        raise ConflictError(details=f"an endpoint named {name} already exists")
 
     # --- 1. Pin what the host reported -------------------------------------
     # Before anything else: every step after this one talks to that host, and

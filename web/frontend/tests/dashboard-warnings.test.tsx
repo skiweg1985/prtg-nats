@@ -262,6 +262,21 @@ describe('the probes no status colour counts', () => {
  * there too, or that link leads nowhere.
  */
 describe('the initialisation banner', () => {
+  it('points to account recovery instead of setup when the registry is incomplete', async () => {
+    await changeLanguage('en')
+    server.use(http.get('/api/v1/dashboard', () => HttpResponse.json({
+      ...DASHBOARD,
+      system: {
+        ...DASHBOARD.system,
+        capabilities: { docker: true, runtime_state: 'partial' },
+        runtime_missing: ['auth-users/prtg-nats.auth'],
+      },
+    })))
+    wrap()
+    expect(await screen.findByText('The NATS accounts cannot be matched reliably.')).toBeVisible()
+    expect(screen.queryByText('This installation has not been initialised')).not.toBeInTheDocument()
+  })
+
   it.each(['missing', 'partial'])('offers to initialise a %s runtime', async (state) => {
     await changeLanguage('en')
     server.use(

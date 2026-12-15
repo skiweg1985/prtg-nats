@@ -149,7 +149,11 @@ FIELD_SEPARATOR = "\t"
 # Version 25 reports whether a 4.x probe holds a session with the PRTG core
 # (core_session in probe-info and probe-status), read from the service's
 # journal, and masks the access token the probe writes there at start.
-CURRENT_HELPER_VERSION = 25
+#
+# Version 26 serialises configuration changes and retains the last outcome
+# so a lost commit reply cannot be mistaken for a rollback.
+CURRENT_HELPER_VERSION = 26
+CONFIG_RECOVERY_VERSION = 26
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
 # current version so a probe that is merely a version or two behind is not

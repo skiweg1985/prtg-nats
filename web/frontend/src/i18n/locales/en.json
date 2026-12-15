@@ -975,6 +975,7 @@
         "rotate": "Rotate a password"
       },
       "iperf": {
+        "adopt": "Adopt an iperf endpoint",
         "deploy": "Deploy iperf credentials",
         "enroll": "Enroll an iperf endpoint",
         "provision": "Provision an iperf endpoint",
@@ -1057,6 +1058,7 @@
         "token_revoke": "Invitation revoked"
       },
       "iperf": {
+        "adopt": "Endpoint adoption started",
         "deploy": "iperf credentials deployed",
         "foreign_credentials_update": "Credentials of an external endpoint updated",
         "provision": "Endpoint provisioned",
@@ -1174,6 +1176,14 @@
       "credentialBody": "They are good for one connection, are not stored, not logged and not written into the job. Afterwards the platform holds its own restricted key.",
       "credentialTitle": "These credentials do not stay here",
       "foreign": "foreign",
+      "unknown": "Management unknown",
+      "adopt": "Adopt endpoint",
+      "adoptIntro": "How do you want to manage “{{name}}” on {{host}}? The password, public key and probe assignments stay the same.",
+      "markExternal": "Mark as external",
+      "verifyAccess": "Verify and adopt",
+      "installHelper": "Set up management access",
+      "helperIntro": "The platform installs the helper over SSH and checks the endpoint against the stored credentials.",
+      "removeUnknown": "This removes “{{name}}” from the list and its credentials from the probes. The endpoint keeps running on the host.",
       "foreignUserHint": "Leave empty for an endpoint that measures unauthenticated.",
       "hostHint": "The address the probes measure against, and the one this platform reaches over SSH.",
       "hostKeys": "Host keys",
@@ -1293,6 +1303,7 @@
       "offWarning": "Switching a probe off goes over its ordinary address. A probe that does not answer there is refused rather than left unreachable.",
       "removeBody_one": "Take {{count}} probe off the overlay. It keeps reaching this installation the ordinary way.",
       "removeBody_other": "Take {{count}} probes off the overlay. They keep reaching this installation the ordinary way.",
+      "asOfUnknown": "As of unknown",
       "columns": {
         "probe": "Probe",
         "address": "Overlay address",
@@ -1327,6 +1338,12 @@
         "mode": "Change mode",
         "refresh": "Refresh",
         "remove": "Remove from overlay"
+      },
+      "job": {
+        "running": "The job is running.",
+        "failed": "The job failed.",
+        "partial": "The job failed for some probes.",
+        "open": "Open the job"
       },
       "disabled": {
         "title": "The overlay is off for this installation",
@@ -1575,7 +1592,14 @@
       "migration_core_missing.cause": "A probe on 4.x connects to the PRTG core directly. Neither PRTG_CORE_IP nor a PRTG core URL is set.",
       "migration_core_missing.action": "Enter the PRTG core URL under Settings > PRTG core, or set PRTG_CORE_IP, then run the job again."
     },
+    "iperf": {
+      "access_unverified": "Management access to this endpoint is unverified.",
+      "access_unverified.action": "Check the SSH port and set up management access if needed. If you manage this endpoint elsewhere, mark it as external."
+    },
     "nats": {
+      "registry_conflict": "The NATS accounts cannot be matched reliably.",
+      "registry_conflict.cause": "Rewriting the configuration could remove an existing NATS account.",
+      "registry_conflict.action": "Compare the accounts in conf/nats-server.conf with credentials/ and auth-users/ in the runtime directory. Restore missing or conflicting files from the same backup.",
       "reload_refused": "NATS kept its previous configuration.",
       "reload_refused.cause": "Some settings cannot be applied without a restart - a changed server name above all. The change is written to disk and is not active yet.",
       "reload_refused.action": "Restart the NATS server from the maintenance page (Infrastructure → Maintenance). Every probe and the PRTG core reconnect afterwards."

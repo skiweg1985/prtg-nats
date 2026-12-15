@@ -50,6 +50,8 @@ const ENDPOINTS: IperfEndpoint[] = [
     updated_at: null,
     has_public_key: true,
     managed: true,
+    takeover_required: false,
+    ssh_port: 22,
     holders: [holder('alone', 1), holder('sharing', 2)],
   },
   {
@@ -61,6 +63,8 @@ const ENDPOINTS: IperfEndpoint[] = [
     updated_at: null,
     has_public_key: true,
     managed: true,
+    takeover_required: false,
+    ssh_port: 22,
     holders: [holder('sharing', 2)],
   },
 ]

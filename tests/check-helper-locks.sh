@@ -21,7 +21,7 @@ export real_flock
 real_flock="$(command -v flock)"
 cat > "${probe}/bin/flock" <<'EOF'
 #!/usr/bin/env bash
-if [[ "$1" == -x && -f "${probe}/pause" ]] && ! "${real_flock}" -n "$2"; then
+if [[ "$1" == -x && -f "${probe}/pause" ]] && ! "${real_flock}" -n "${!#}"; then
   echo waiting > "${probe}/entered"
 fi
 exec "${real_flock}" "$@"
@@ -97,6 +97,7 @@ request 'activate\tsecond'
 request 'commit\tsecond'
 reject 'rollback\tfirst'
 reject 'rollback\tsecond'
+[[ "$(printf 'rollback\tsecond\trecover\n' | bash "${probe}/helper")" == 'OK committed second' ]]
 grep -q 'user: rotated' "${config}"
 
 # A failed restore must still own its snapshot. A retry can finish it.
@@ -133,6 +134,8 @@ rm "${config}"
 request "write-config\tinitial\n${payload}"
 touch "${probe}/fail"
 reject 'activate\tinitial'
+request 'rollback\tinitial'
+[[ "$(printf 'rollback\tsecond\trecover\n' | bash "${probe}/helper")" == 'OK no-active second' ]]
 [[ ! -e "${config}" ]]
 request "write-config\tretry\n${payload}"
 request 'rollback\tretry'

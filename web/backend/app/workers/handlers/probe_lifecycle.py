@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from app.core.errors import (
+    ConflictError,
+    ProbeProtocolError,
     ProbeRejectedError,
+    ProbeUnreachableError,
     RuntimeStateError,
     technical_details,
 )
@@ -26,14 +30,18 @@ from app.domain.models import (
 )
 from app.domain.reconciliation import build_plan, find_deviations
 from app.infrastructure.certificates import read_certificate
-from app.infrastructure.nats_runtime import NatsRuntime
+from app.infrastructure.docker import DockerAdapter
+from app.infrastructure.nats import NatsMonitoringClient
+from app.infrastructure.nats_runtime import NatsRuntime, generate_password
 from app.infrastructure.overlay import OverlayRuntime
 from app.infrastructure.probe_helper import ProbeConnection
+from app.infrastructure.probe_helper.protocol import CONFIG_RECOVERY_VERSION
 from app.services.provisioning import ProvisioningService
 from app.workers.context import JobContext
 from app.workers.handlers import deploy_sensor as deploy_sensor_handler
 from app.workers.handlers import sensor_actions
 from app.workers.handlers.fanout import over_targets, targets
+from app.workers.handlers.return_channel import ChannelContext
 
 CONFIGURE_STEPS: tuple[str, ...] = (
     "resolve_identity",
@@ -66,8 +74,91 @@ def _connection(context: JobContext, username: str) -> ProbeConnection:
     return ProbeConnection.for_probe(inventory)
 
 
+class ConfigurationContext(ChannelContext, Protocol):
+    @property
+    def docker(self) -> DockerAdapter: ...
+
+    async def step(self, name: str) -> None: ...
+
+    async def log(
+        self,
+        code: str,
+        *,
+        level: LogLevel = LogLevel.INFO,
+        params: dict[str, Any] | None = None,
+        target: str | None = None,
+        raw: str | None = None,
+    ) -> None: ...
+
+
+async def _recover_configuration(
+    context: ConfigurationContext,
+    connection: ProbeConnection,
+    transaction: str,
+    *,
+    receipts: bool,
+) -> bool:
+    """Return true only for a matching commit receipt, never for a missing id."""
+    username = connection.nats_username
+    if not re.fullmatch(r"web-[0-9a-f]{16}", transaction):
+        raise ConflictError(
+            details="a configuration transaction is pending outside the platform"
+        )
+    response = await context.helper.rollback(connection, transaction, recover=receipts)
+    if receipts:
+        if response.raw.strip() == f"OK committed {transaction}":
+            return True
+        if response.raw.strip() == f"OK no-active {transaction}" and not NatsRuntime(
+            context.settings
+        ).has_rotation(username, transaction):
+            # A worker may have died before sending write-config. With no
+            # account change and no reservation there is nothing to undo.
+            context.runtime.set_pending_transaction(username, "")
+            return False
+        if response.raw.strip() != f"OK rolled-back {transaction}":
+            raise ProbeProtocolError(
+                params={"command": "rollback"},
+                details="unconfirmed configuration rollback",
+            )
+    # Never restore the old password while the probe may have committed the new one.
+    await ProvisioningService(context.settings, context.docker).restore_probe_rotation(
+        username, transaction
+    )
+    context.runtime.set_pending_transaction(username, "")
+    await context.log(
+        "jobs.probe.config_rolled_back",
+        level=LogLevel.WARNING,
+        params={"probe": username},
+        target=username,
+    )
+    return False
+
+
 async def run_config_transaction(
-    context: JobContext, username: str, *, probe_name: str | None, rotate: bool = False
+    context: ConfigurationContext,
+    username: str,
+    *,
+    probe_name: str | None,
+    rotate: bool = False,
+    verify_step: bool = False,
+) -> dict[str, str]:
+    with context.runtime.configuration_lock(username):
+        return await _configure_locked(
+            context,
+            username,
+            probe_name=probe_name,
+            rotate=rotate,
+            verify_step=verify_step,
+        )
+
+
+async def _configure_locked(
+    context: ConfigurationContext,
+    username: str,
+    *,
+    probe_name: str | None,
+    rotate: bool,
+    verify_step: bool,
 ) -> dict[str, str]:
     """Render the configuration and roll it out transactionally.
 
@@ -75,7 +166,7 @@ async def run_config_transaction(
     whether it connected, while the probe can still roll back.
     """
     inventory = context.runtime.read_probe(username)
-    connection = _connection(context, username)
+    connection = ProbeConnection.for_probe(inventory)
     site = context.runtime.site_settings()
 
     await context.step("resolve_identity")
@@ -87,6 +178,11 @@ async def run_config_transaction(
         username, await context.helper.probe_info(connection), datetime.now(UTC)
     )
     probe_config.require_nats_package(username, observed.package_version)
+    receipts = (observed.helper_version or 0) >= CONFIG_RECOVERY_VERSION
+    if inventory.pending_transaction and await _recover_configuration(
+        context, connection, inventory.pending_transaction, receipts=receipts
+    ):
+        context.runtime.set_pending_transaction(username, "")
     probe_id = inventory.probe_id or probe_config.generate_probe_id()
     resolved_name = (
         probe_name
@@ -105,12 +201,6 @@ async def run_config_transaction(
     await context.step("render_config")
     if not site.nats_fqdn:
         raise RuntimeStateError(details="NATS_FQDN is not configured")
-    provisioning = ProvisioningService(context.settings, context.docker)
-    rotation = None
-    if rotate:
-        rotation = await provisioning.rotate_account(username)
-        await context.log("jobs.credential.rotated_server", params={"probe": username})
-        await context.step("reconfigure_probe")
     values = probe_config.ProbeConfigValues(
         probe_id=probe_id,
         access_key=access_key,
@@ -122,8 +212,8 @@ async def run_config_transaction(
         nats_port=site.nats_port,
         nats_user=username,
         nats_password=(
-            rotation.password
-            if rotation
+            generate_password()
+            if rotate
             else NatsRuntime(context.settings).read_password(username)
         ),
     )
@@ -138,13 +228,25 @@ async def run_config_transaction(
     transaction = probe_config.new_transaction_id()
     # The inventory records the pending transaction first, so a crash between
     # here and commit leaves a visible trace instead of a mystery.
+    await context.step("stage_files")
     context.runtime.set_pending_transaction(username, transaction)
-
+    committing = False
     try:
-        await context.step("stage_files")
-        # write_config opens the transaction; the rendered configuration
-        # already carries the credentials.
-        await context.helper.write_config(connection, transaction, rendered)
+        try:
+            await context.helper.write_config(connection, transaction, rendered)
+        except (ProbeRejectedError, ProbeUnreachableError):
+            # A refusal or a failed connect cannot have activated our candidate.
+            context.runtime.set_pending_transaction(username, "")
+            raise
+        if rotate:
+            provisioning = ProvisioningService(context.settings, context.docker)
+            await provisioning.rotate_for_probe(
+                username, transaction, values.nats_password
+            )
+            await context.log(
+                "jobs.credential.rotated_server", params={"probe": username}
+            )
+            await context.step("reconfigure_probe")
         await context.log(
             "jobs.probe.config_staged", params={"probe": username}, target=username
         )
@@ -168,17 +270,24 @@ async def run_config_transaction(
         )
 
         # Reconciliation has its own verify step after all actions.
-        if context.job.type in {CONFIGURE_JOB_TYPE, ROTATE_JOB_TYPE}:
+        if verify_step or rotate:
             await context.step("verify")
         await context.log(
             "jobs.probe.checking_nats", params={"probe": username}, target=username
         )
-        await provisioning.verify_probe_connection(username, rotation)
+        await NatsMonitoringClient(context.settings.nats_monitoring_url).wait_for_user(
+            username
+        )
         await context.step("commit")
+        committing = True
         await context.helper.commit(connection, transaction)
-    except (Exception, asyncio.CancelledError):
+    except (Exception, asyncio.CancelledError) as original:
+        if context.runtime.read_probe(username).pending_transaction != transaction:
+            raise
         try:
-            await context.helper.rollback(connection, transaction)
+            committed = await _recover_configuration(
+                context, connection, transaction, receipts=receipts
+            )
         except Exception as exc:
             # Keep the transaction id for recovery if the probe did not answer.
             await context.log(
@@ -188,20 +297,16 @@ async def run_config_transaction(
                 target=username,
                 raw=technical_details(exc),
             )
-        else:
-            context.runtime.set_pending_transaction(username, "")
-            await context.log(
-                "jobs.probe.config_rolled_back",
-                level=LogLevel.WARNING,
-                params={"probe": username},
-                target=username,
-            )
-        raise
+            committed = False
+        if (
+            not committing
+            or not committed
+            or isinstance(original, asyncio.CancelledError)
+        ):
+            raise
 
-    context.runtime.write_probe_inventory(
-        nats_username=username,
-        ssh_host=inventory.ssh_host,
-        ssh_port=inventory.ssh_port,
+    context.runtime.confirm_probe_configuration(
+        username,
         probe_id=probe_id,
         access_key=access_key,
         probe_name=resolved_name,
@@ -223,7 +328,9 @@ async def configure_on(context: JobContext, username: str) -> dict[str, Any]:
     probe_name: str | None = (
         context.payload.get("probe_name") if len(targets(context)) == 1 else None
     )
-    return await run_config_transaction(context, username, probe_name=probe_name)
+    return await run_config_transaction(
+        context, username, probe_name=probe_name, verify_step=True
+    )
 
 
 def _desired_document(context: JobContext, username: str) -> dict[str, Any]:
@@ -424,6 +531,10 @@ async def unenroll(context: JobContext) -> dict[str, Any]:
     removed_sensors: list[str] = []
     package = "none"
 
+    # Refuse an ambiguous registry before revoking access or removing inventory.
+    nats = NatsRuntime(context.settings)
+    nats.ensure_auth_registry()
+
     if remove_sensors:
         await context.step(REMOVE_SENSORS_STEP)
         removed_sensors = await _remove_every_sensor(
@@ -466,7 +577,7 @@ async def unenroll(context: JobContext) -> dict[str, Any]:
 
     await context.step(DELETE_ACCOUNT_STEP)
     account_deleted = False
-    if NatsRuntime(context.settings).is_last_account(username):
+    if nats.is_last_account(username):
         # Retiring the last probe must not fail over its account: NATS needs
         # at least one, and a stuck half-retirement helps nobody. The account
         # stays, and the log says so instead of pretending.
@@ -492,9 +603,8 @@ async def unenroll(context: JobContext) -> dict[str, Any]:
 async def rotate_credential(context: JobContext) -> dict[str, Any]:
     """Rotate one NATS account end to end.
 
-    Server side first - new password, new hash, config reload - then the probe
-    is reconfigured over the management channel so both sides change in one
-    job. For the shared core account there is no probe; the operator updates
+    Reserve the probe before changing its server account. For the shared
+    core account there is no probe; the operator updates
     the PRTG core and the job says so.
     """
     username: str = context.payload["probe"]

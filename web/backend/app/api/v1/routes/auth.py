@@ -184,6 +184,9 @@ async def login(
         actor_id=user.id,
         actor_name=user.username,
     )
+    # The browser can use the cookie before dependency teardown commits.
+    # Make the session and its audit event visible before returning it.
+    await db.commit()
     principal = AuthService.principal_for(user)
     return AuthStateOut(
         authenticated=True,
@@ -268,3 +271,5 @@ async def change_password(
         object_id=user.id,
         object_label=user.username,
     )
+    # As at login, the next request must already see the replacement session.
+    await db.commit()
