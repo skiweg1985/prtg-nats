@@ -365,6 +365,8 @@ def test_newer_system_tool_is_not_blamed_for_an_old_sensor_script() -> None:
 
     assert deviations[0].expected == "2"
     assert deviations[0].actual == "1"
+    # The tool is newer than it has to be: not a word about it.
+    assert deviations[0].values == (DeviationValue("sensor_version", "2", "1"),)
 
 
 def test_a_pinned_version_wins_over_the_catalogue() -> None:
@@ -805,3 +807,85 @@ def test_an_assignment_that_outlived_its_variant_or_endpoint_is_named() -> None:
     # finding informs and the plan leaves it alone.
     assert not any(needs_attention(d) for d in missing)
     assert build_plan("mpp-berlin-01", missing).is_empty
+
+
+def test_an_old_sensor_version_lists_no_tool_it_never_compared() -> None:
+    """A script from before tools were reported has no tool fields at all.
+
+    Its version decides the finding; listing every tool aspect as missing
+    beside it would be six rows of nothing.
+    """
+    desired = DesiredProbeState(sensors=(DesiredSensor(name="iperf-throughput"),))
+    state = observed(
+        sensors=(InstalledSensor(name="iperf-throughput", version="1", sha256=None),)
+    )
+    deviation = find_deviations(
+        desired,
+        state,
+        catalogue_versions={"iperf-throughput": "2"},
+        catalogue_tools={"iperf-throughput": _system_iperf()},
+    )[0]
+
+    assert deviation.kind is DeviationKind.SENSOR_OUTDATED
+    assert deviation.values == (DeviationValue("sensor_version", "2", "1"),)
+
+
+def test_drifted_files_are_listed_both_and_the_tool_is_left_for_later() -> None:
+    desired = DesiredProbeState(sensors=(DesiredSensor(name="iperf-throughput"),))
+    state = observed(
+        sensors=(
+            InstalledSensor(
+                name="iperf-throughput",
+                version="2",
+                sha256="b" * 64,
+                helper_sha256="d" * 64,
+                tool_name="iperf3",
+                tool_version="3.16",
+                tool_platform="linux-armhf-v6-glibc",
+                tool_source="system",
+                tool_path="/usr/bin/iperf3",
+                tool_compatible=None,
+            ),
+        )
+    )
+    deviation = find_deviations(
+        desired,
+        state,
+        catalogue_versions={"iperf-throughput": "2"},
+        catalogue_checksums={"iperf-throughput": "a" * 64},
+        catalogue_helper_checksums={"iperf-throughput": "c" * 64},
+        catalogue_tools={"iperf-throughput": _system_iperf()},
+    )[0]
+
+    assert deviation.kind is DeviationKind.SENSOR_DRIFTED
+    assert deviation.values == (
+        DeviationValue("script_sha256", "a" * 64, "b" * 64),
+        DeviationValue("helper_sha256", "c" * 64, "d" * 64),
+    )
+
+
+def test_a_tool_that_reported_no_compatibility_is_named_unchecked() -> None:
+    desired = DesiredProbeState(sensors=(DesiredSensor(name="iperf-throughput"),))
+    state = observed(
+        sensors=(
+            InstalledSensor(
+                name="iperf-throughput",
+                version="2",
+                sha256=None,
+                tool_name="iperf3",
+                tool_version="3.18",
+                tool_platform="linux-armhf-v6-glibc",
+                tool_source="system",
+                tool_path="/usr/bin/iperf3",
+                tool_compatible=None,
+            ),
+        )
+    )
+    deviation = find_deviations(
+        desired,
+        state,
+        catalogue_versions={"iperf-throughput": "2"},
+        catalogue_tools={"iperf-throughput": _system_iperf()},
+    )[0]
+
+    assert deviation.values == (DeviationValue("tool_compatible", "true", None),)

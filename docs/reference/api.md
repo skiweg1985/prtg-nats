@@ -284,8 +284,10 @@ repeat the first entry. `aspect` is a token the interface translates -
 `tool_platform`, `tool_source`, `tool_path`, `tool_compatible` (`true` or
 `false`, `null` when the probe did not say), `tool_sha256` and
 `tool_unsupported` (`actual` is the platform no approved source exists for).
-The values are raw: versions, paths, names and 64-character digests, never a
-sentence. Sensor deviations carry `params.version`, the version the sensor is
+The tool aspects appear only when the tool decided the finding: a sensor whose
+own version is behind, or whose script or helper digest differs, lists those
+instead. The values are raw: versions, paths, names and 64-character digests,
+never a sentence. Sensor deviations carry `params.version`, the version the sensor is
 meant to have, and `params.tool` when the sensor has a tool.
 
 `profile_missing` reports an assignment that outlived what it points at:

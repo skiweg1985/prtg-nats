@@ -656,7 +656,7 @@ export function AttentionTitle({
 }: {
   children: ReactNode
   count: number
-  tone: 'danger' | 'warn'
+  tone: 'danger' | 'warn' | 'neutral'
 }) {
   return (
     <>
@@ -664,7 +664,10 @@ export function AttentionTitle({
         aria-hidden
         size={16}
         strokeWidth={1.75}
-        className={clsx('shrink-0', tone === 'danger' ? 'text-danger' : 'text-warn')}
+        className={clsx(
+          'shrink-0',
+          tone === 'danger' ? 'text-danger' : tone === 'warn' ? 'text-warn' : 'text-ink-3',
+        )}
       />
       {children}
       <Badge tone={tone}>{count}</Badge>

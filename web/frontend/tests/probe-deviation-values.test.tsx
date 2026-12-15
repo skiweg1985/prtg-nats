@@ -263,6 +263,95 @@ describe('the values of a deviation', () => {
     expect(screen.queryByText(/supported|unsupported|compatible=/)).not.toBeInTheDocument()
   })
 
+  it('names an unreported compatibility as not verified, not as a dash', async () => {
+    await changeLanguage('de')
+    serve(
+      detail({
+        deviations: [
+          deviation({
+            kind: 'sensor_drifted',
+            values: [{ aspect: 'tool_compatible', expected: 'true', actual: null }],
+          }),
+        ],
+      }),
+    )
+    wrap()
+
+    const row = await findingFor('Sensor iperf-throughput wurde auf der Probe verändert')
+    expect(row.getByText('Nicht verifiziert')).toBeInTheDocument()
+    expect(row.getByText('Kompatibel')).toBeInTheDocument()
+    expect(row.queryByText('—')).not.toBeInTheDocument()
+  })
+
+  it('says a version once when the sentence already carries it', async () => {
+    await changeLanguage('de')
+    serve(
+      detail({
+        sensors: [
+          {
+            name: 'internet-speed',
+            status: 'outdated',
+            desired_version: '2',
+            installed_version: '1',
+            installed_sha256: null,
+            expected_sha256: null,
+            installed_helper_sha256: null,
+            interfaces: [],
+            helper_state: null,
+            tool_name: null,
+          },
+        ],
+        deviations: [
+          deviation({
+            kind: 'sensor_outdated',
+            object_ref: 'internet-speed',
+            expected: '2',
+            actual: '1',
+            params: { probe: 'mpp-berlin-01', sensor: 'internet-speed', version: '2' },
+            values: [{ aspect: 'sensor_version', expected: '2', actual: '1' }],
+          }),
+        ],
+      }),
+    )
+    wrap()
+
+    const row = await findingFor('Sensor internet-speed ist veraltet (1 → 2)')
+    expect(row.queryByText('Ist:', { exact: false })).not.toBeInTheDocument()
+  })
+
+  it('counts only what needs attention, and stays quiet for information', async () => {
+    await changeLanguage('de')
+    const info = deviation({
+      kind: 'profile_missing',
+      severity: 'info',
+      object_type: 'iperf_endpoint',
+      object_ref: 'rz-frankfurt',
+      remediation: null,
+      params: { probe: 'mpp-berlin-01', endpoint: 'rz-frankfurt' },
+      values: [],
+    })
+    serve(
+      detail({
+        deviations: [
+          deviation({ kind: 'sensor_missing', values: [] }),
+          info,
+          { ...info, object_ref: 'rz-hamburg', params: { probe: 'mpp-berlin-01', endpoint: 'rz-hamburg' } },
+        ],
+      }),
+    )
+    const { unmount } = wrap()
+
+    const title = (await screen.findByText('Abweichungen')).parentElement as HTMLElement
+    expect(within(title).getByText('1')).toBeInTheDocument()
+    unmount()
+
+    serve(detail({ deviations: [info] }))
+    wrap()
+    const quiet = (await screen.findByText('Abweichungen')).parentElement as HTMLElement
+    expect(within(quiet).getByText('1')).toBeInTheDocument()
+    expect(quiet.querySelector('svg')).toHaveClass('text-ink-3')
+  })
+
   it('names the variant or endpoint an assignment points at', async () => {
     await changeLanguage('de')
     serve(

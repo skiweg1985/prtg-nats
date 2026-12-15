@@ -1336,6 +1336,10 @@ function DeviationsSection({
   const navigate = useNavigate()
   const [preview, setPreview] = useState(false)
   const plan = useProbePlan(probeId, preview)
+  // Information - an unrequested sensor, an assignment that outlived its
+  // variant - is listed but not counted as a fault, the same rule the probe
+  // list's count follows. Only a section of nothing else turns grey.
+  const attention = detail.deviations.filter((d) => d.severity !== 'info')
   const execute = useExecuteReconcile()
 
   return (
@@ -1343,8 +1347,14 @@ function DeviationsSection({
       <Card
         title={
           <AttentionTitle
-            count={detail.deviations.length}
-            tone={detail.deviations.some((d) => d.severity === 'critical') ? 'danger' : 'warn'}
+            count={attention.length || detail.deviations.length}
+            tone={
+              attention.some((d) => d.severity === 'critical')
+                ? 'danger'
+                : attention.length > 0
+                  ? 'warn'
+                  : 'neutral'
+            }
           >
             {t('probes.deviationsTitle')}
           </AttentionTitle>
@@ -1615,7 +1625,8 @@ function DeviationValueLine({ value, tool }: { value: DeviationValue; tool?: str
 
 function DeviationValueText({ aspect, value }: { aspect: string; value: string | null }) {
   const { t, i18n } = useTranslation()
-  if (value === null || value === '') return <span className="text-ink-3">—</span>
+  // Before the empty fallback: a probe that did not report whether it can use
+  // the tool has not checked it, which is a statement and not a missing value.
   if (aspect === 'tool_compatible') {
     const key =
       value === 'true'
@@ -1625,6 +1636,7 @@ function DeviationValueText({ aspect, value }: { aspect: string; value: string |
           : 'probes.sensorTool.notVerified'
     return <span className="text-ink">{t(key)}</span>
   }
+  if (value === null || value === '') return <span className="text-ink-3">—</span>
   if (aspect === 'tool_source' && i18n.exists(`probes.sensorTool.source.${value}`)) {
     return <span className="text-ink">{t(`probes.sensorTool.source.${value}`)}</span>
   }

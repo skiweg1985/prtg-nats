@@ -549,6 +549,9 @@ def _sensor_deviation(probe: str, comparison: SensorComparison) -> Deviation | N
         case SensorInstallationStatus.OUTDATED:
             values = []
             if comparison.installed_version != comparison.desired_version:
+                # The sensor's own version decided it, and the tool was never
+                # compared: a script from before tools were reported would
+                # otherwise list every tool aspect as missing.
                 values.append(
                     DeviationValue(
                         "sensor_version",
@@ -556,7 +559,8 @@ def _sensor_deviation(probe: str, comparison: SensorComparison) -> Deviation | N
                         comparison.installed_version,
                     )
                 )
-            values.extend(_tool_values(comparison))
+            else:
+                values.extend(_tool_values(comparison))
             return _with_values(
                 Deviation(
                     kind=DeviationKind.SENSOR_OUTDATED,
@@ -610,7 +614,11 @@ def _sensor_deviation(probe: str, comparison: SensorComparison) -> Deviation | N
                             comparison.installed_helper_sha256,
                         )
                     )
-                values.extend(_tool_values(comparison))
+                # The tool is compared only once both files are accounted for,
+                # the same order _sensor_status checks in; a redeploy replaces
+                # it either way.
+                if not values:
+                    values.extend(_tool_values(comparison))
             return _with_values(
                 Deviation(
                     kind=DeviationKind.SENSOR_DRIFTED,
