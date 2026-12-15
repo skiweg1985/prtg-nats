@@ -563,10 +563,17 @@ sudo ./prtg-nats probe configure mpp-probe-01
 ```
 
 The platform stages the configuration on the probe and restarts the service.
-Before committing, the web job waits up to 30 seconds for NATS monitoring to
-show an open connection under the probe's account. If it cannot confirm the
-connection, it requests a rollback. If the probe does not confirm the rollback
-either, check the job log and the pending transaction in the inventory.
+For enrollment, configuration and password changes, the platform gives each
+configuration a unique NATS client name. It waits up to 30 seconds for NATS
+to show an open connection with that name, the probe's account and at least
+one subscription. A running service or an old connection under the same
+account cannot confirm the change. The shell's `user rotate` command runs
+the same check for enrolled probes.
+
+If the check fails, the platform requests a rollback. If the probe does not
+confirm the rollback, check the job log and
+[resolve the pending transaction](../web/jobs.md#locks). The platform keeps
+the management access from enrollment so you can retry the configuration.
 
 This applies to prtgmpprobe 3.x. Version 4.x connects directly to the PRTG
 core and does not accept a NATS configuration.

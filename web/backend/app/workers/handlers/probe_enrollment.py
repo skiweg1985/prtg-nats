@@ -267,42 +267,33 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
         )
 
     # --- 4. The inventory ---------------------------------------------------
-    if (
-        username in context.runtime.list_probe_usernames()
-        and context.runtime.read_probe(username).pending_transaction
-    ):
-        raise RuntimeStateError(
-            details="resolve the pending configuration before re-enrolment"
-        )
     await context.step("write_inventory")
     probe_name: str = payload.get("probe_name") or probe_config.default_probe_name(host)
-    # Keep whatever the probe already carries: re-enrolling a host that PRTG
-    # already knows must not hand it a new identity and orphan its history.
-    #
-    # The key comes off the probe when the runtime has none, which is the case
-    # on every first enrolment and after a runtime was rebuilt. Read from the
-    # answer rather than from ObservedProbeState, which keeps only whether a
-    # key exists: the value is a secret, and its place is the inventory file,
-    # not the observation cache the interface reads.
-    probe_id = observed.probe_id or probe_config.generate_probe_id()
-    access_key = (
-        context.runtime.read_access_key(username)
-        or normalise_optional(response.value("access_key"))
-        or probe_config.default_access_key(probe_name)
-    )
-    context.runtime.write_probe_inventory(
-        nats_username=username,
-        ssh_host=host,
-        ssh_port=port,
-        probe_id=probe_id,
-        access_key=access_key,
-        probe_name=probe_name,
-    )
+    # The return channel needs a management address now. Record only an
+    # existing identity here: a new id, key or name belongs to the commit.
+    # The CLI can start a rotation outside the job queue, so check for its
+    # pending id under the same lock as the inventory write.
+    with context.runtime.configuration_lock(username):
+        existing = (
+            context.runtime.read_probe(username)
+            if username in context.runtime.list_probe_usernames()
+            else None
+        )
+        if existing and existing.pending_transaction:
+            raise RuntimeStateError(
+                details="resolve the pending configuration before re-enrolment"
+            )
+        context.runtime.write_probe_inventory(
+            nats_username=username,
+            ssh_host=host,
+            ssh_port=port,
+            probe_id=(existing and existing.probe_id) or observed.probe_id or "",
+            access_key=context.runtime.read_access_key(username)
+            or normalise_optional(response.value("access_key"))
+            or "",
+            probe_name=(existing and existing.probe_name) or observed.probe_name or "",
+        )
     created["wrote_inventory"] = True
-    await context.log(
-        "jobs.probe.inventory_written",
-        params={"username": username, "probe_name": probe_name},
-    )
     await _record_overlay_peer(context, username)
     await _record_nats_host_override(context, username)
 
@@ -330,10 +321,17 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
         provisioned = await _provision_mpp4(
             context, username, connection, response, probe_name=probe_name
         )
+        enrolled_name = str(provisioned.pop("probe_name"))
     else:
-        await probe_lifecycle.run_config_transaction(
+        configured = await probe_lifecycle.run_config_transaction(
             context, username, probe_name=probe_name
         )
+        enrolled_name = configured["probe_name"]
+    # Only the commit writes the name, and it may differ from the one asked for.
+    await context.log(
+        "jobs.probe.inventory_written",
+        params={"username": username, "probe_name": enrolled_name},
+    )
     await context.log(
         "jobs.probe.enrolled", params={"username": username, "host": host}
     )
@@ -342,7 +340,7 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
         **created,
         "nats_username": username,
         "host": host,
-        "probe_name": probe_name,
+        "probe_name": enrolled_name,
         "access_key_available": True,
         "mpp_major": 4 if mpp4 else 3,
         **provisioned,
@@ -448,18 +446,19 @@ async def _provision_mpp4(
         params={"probe": username, "identity": identity},
     )
 
-    # The inventory was written with an id of the platform's choosing before
-    # the probe had one. probe-admin-tool chose its own, and that is the one
-    # PRTG lists, so the inventory follows it.
-    probe_id = probe_id_of_identity(identity)
-    if probe_id:
+    # The inventory holds no new identity before this point - as on 3.x, the
+    # step that configures the probe writes it. probe-admin-tool chose the id,
+    # and that is the one PRTG lists, so the inventory takes it from the token.
+    # A name the inventory already had stays, as a re-enrolment keeps it.
+    with context.runtime.configuration_lock(username):
         inventory = context.runtime.read_probe(username)
+        enrolled_name = inventory.probe_name or probe_name
         context.runtime.confirm_probe_configuration(
             username,
-            probe_id=probe_id,
+            probe_id=probe_id_of_identity(identity) or inventory.probe_id or "",
             access_key=context.runtime.read_access_key(username)
-            or probe_config.default_access_key(probe_name),
-            probe_name=inventory.probe_name or probe_name,
+            or probe_config.default_access_key(enrolled_name),
+            probe_name=enrolled_name,
         )
 
     probes = ProbeService(
@@ -477,6 +476,7 @@ async def _provision_mpp4(
             params={"probe": username},
         )
     return {
+        "probe_name": enrolled_name,
         "package_version": observed.package_version,
         "protocol": protocol,
         "via": via,

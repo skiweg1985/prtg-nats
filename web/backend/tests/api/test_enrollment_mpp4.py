@@ -57,13 +57,18 @@ HOST_KEYS = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample"]
 
 
 @pytest.fixture(autouse=True)
-def _nats_accepts_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A 3.x enrolment waits for its NATS connection; 4.x never asks.
-    monkeypatch.setattr(
-        NatsMonitoringClient,
-        "connected_users",
-        AsyncMock(return_value=frozenset({"mpp-berlin"})),
-    )
+def _nats_accepts_the_probe(
+    monkeypatch: pytest.MonkeyPatch, transport: ScriptedTransport
+) -> None:
+    # A 3.x enrolment waits for the session its staged configuration opens,
+    # as in test_enrollment. A 4.x enrolment stages none, so NATS never shows
+    # it - and the job must not wait for it.
+    def connz(_client: object, path: str) -> dict[str, object]:
+        if "write-config" not in transport.commands():
+            return {"connections": []}
+        return {"connections": [transport.nats_session()]}
+
+    monkeypatch.setattr(NatsMonitoringClient, "_get", AsyncMock(side_effect=connz))
 
 
 async def job_events(
@@ -334,13 +339,20 @@ async def test_a_4x_probe_is_provisioned_and_hands_back_its_token(
     assert job["result"]["identity"] == TOKEN
     # No NATS account for a probe that never connects to NATS.
     assert not NatsRuntime(settings).account_exists("mpp-berlin")
-    # The id PRTG lists is the one probe-admin-tool chose.
-    assert RuntimeFileStore(settings).read_probe("mpp-berlin").probe_id == PROBE_ID
+    # The id PRTG lists is the one probe-admin-tool chose. Written when the
+    # probe is configured, as on 3.x, together with the name it was given.
+    inventory = RuntimeFileStore(settings).read_probe("mpp-berlin")
+    assert inventory.probe_id == PROBE_ID
+    assert inventory.probe_name == "Berlin"
+    assert not inventory.pending_transaction
+    assert job["result"]["probe_name"] == "Berlin"
 
     events = await job_events(session_factory, job_id)
     codes = [event.code for event in events]
     assert "jobs.probe.account_not_needed" in codes
     assert "jobs.probe.mpp_provisioned" in codes
+    written = [e for e in events if e.code == "jobs.probe.inventory_written"]
+    assert written[0].params["probe_name"] == "Berlin"
     shown = [e for e in events if e.code == "jobs.probe.mpp_identity"]
     # In the log as it is: the one thing to copy into PRTG.
     assert shown[0].params["identity"] == TOKEN

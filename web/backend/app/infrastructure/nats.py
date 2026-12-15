@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 
@@ -126,16 +127,24 @@ class NatsMonitoringClient:
             connz = await self._get(client, "/connz?auth=1&state=open")
         return _parse_connected_users(connz)
 
-    async def wait_for_user(self, username: str) -> None:
-        """Bound the whole check, including a slow monitoring request."""
+    async def wait_for_probe(self, username: str, *, client_name: str) -> None:
+        """Wait for the staged configuration, not an earlier login to the account."""
+        # Ask for just this account before NATS paginates the result.
+        path = "/connz?auth=1&state=open&" + urlencode({"user": username})
         try:
-            async with asyncio.timeout(CONNECTION_TIMEOUT):
-                while username not in await self.connected_users():
+            async with (
+                asyncio.timeout(CONNECTION_TIMEOUT),
+                httpx.AsyncClient(timeout=self._timeout) as client,
+            ):
+                while True:
+                    snapshot = await self._get(client, path)
+                    if _probe_connected(snapshot, username, client_name):
+                        return
                     await asyncio.sleep(CONNECTION_POLL_INTERVAL)
         except TimeoutError as exc:
             raise ProbeNatsUnconfirmedError(
                 params={"probe": username},
-                details=f"No open NATS connection confirmed for {username} "
+                details=f"No new NATS session confirmed for {username} "
                 f"within {CONNECTION_TIMEOUT:g} seconds",
             ) from exc
         except Exception as exc:
@@ -143,6 +152,29 @@ class NatsMonitoringClient:
                 params={"probe": username},
                 details=f"NATS monitoring failed: {type(exc).__name__}",
             ) from exc
+
+
+def _probe_connected(
+    snapshot: dict[str, Any] | None, username: str, client_name: str
+) -> bool:
+    connections = snapshot.get("connections") if snapshot else None
+    if not isinstance(connections, list):
+        return False
+    for connection in connections:
+        if not isinstance(connection, dict):
+            continue
+        # NATS can expose the CONNECT fields while it still checks the password.
+        # Only an authenticated probe can subscribe to its subjects.
+        subscriptions = connection.get("subscriptions")
+        if (
+            connection.get("authorized_user") == username
+            and connection.get("name") == client_name
+            and "stop" not in connection
+            and type(subscriptions) is int
+            and subscriptions > 0
+        ):
+            return True
+    return False
 
 
 def _parse_jetstream(jsz: dict[str, Any] | None) -> JetStreamState | None:

@@ -450,12 +450,12 @@ is a fixed, versioned default.
 | Placeholder | Source |
 | --- | --- |
 | `PROBE_ID` | inventory, else the existing probe configuration, else a new UUID |
-| `ACCESS_KEY` | inventory, else the existing configuration, else `UUID-hostname` |
+| `ACCESS_KEY` | inventory, else the existing configuration, else `label-UUID`, the label taken from the host part of the probe name |
 | `PROBE_NAME` | inventory, else `multi-platform-probe@hostname` |
 | `NATS_HOST`, `NATS_PORT` | `.env`, or `--nats-host`/`--nats-port` |
 | `NATS_USER`, `NATS_PASSWORD` | `runtime/credentials/USER.env` |
 | `SERVER_CA` | `/etc/paessler/mpprobe/certs/nats-docker-ca.pem` |
-| `CLIENT_NAME` | `prtgmpprobe`, overridable with `--client-name` |
+| `CLIENT_NAME` | `prtgmpprobe-` followed by the transaction id for [platform rollouts](../guides/operations.md#roll-out-the-mpp-configuration-centrally); `install-mpp.sh` defaults to `prtgmpprobe`, overridable with `--client-name` |
 
 To change a fixed default, edit the template and roll it out again:
 

@@ -78,6 +78,34 @@ platform checks the original id before it stages anything else. The helper
 rolls back an unfinished change or reports that it already committed it. If
 the outcome is still unknown, the platform keeps the id and stops.
 
+An older helper can only roll back the exact id. If it answers anything else,
+for example that no transaction is active, the change may already be
+committed. The platform keeps the id and stops.
+
+Only one answer about a missing transaction is accepted: helper 26 reports no
+active transaction within the same attempt, before it confirmed staging the
+id. Nothing can have been activated then. For an id kept from an earlier
+attempt or from a restarted worker, the platform treats that answer as
+unknown. The helper may never have recorded the id, for example because an
+older helper staged it, so a retry that gets the same answer keeps the id
+and stops again. Updating the helper to 26 does not supply the outcome of a
+transaction an older helper started; it only reports outcomes for
+transactions it stages itself.
+
+While the outcome is unknown, check the probe and its inventory: whether the
+MPP service runs with the configuration from this transaction, and whether
+the probe id and access key match the platform. Until that is settled the
+platform stages no other configuration and generates no new probe id or
+access key. Clear the matching `PENDING_TRANSACTION` as described below only
+once the outcome is confirmed, and never for a pending rotation.
+
+After a committed change the platform checks the probe's identity before it
+stages another configuration. If the id or access key is missing on the
+platform, it recovers that value from the probe. If the probe cannot confirm
+the identity, check the job log and the probe's configuration before retrying.
+During a password change, only a confirmed rollback of the same transaction
+allows the platform to restore the previous NATS password.
+
 For a transaction started outside the platform, first check that the original
 operation has stopped. Use the exact id from `Configuration transaction ID
 is active` to roll it back on the probe, then retry the job:
