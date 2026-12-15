@@ -3289,6 +3289,7 @@ sed \
   -e 's|@@TOKEN@@|token|' \
   -e 's|@@CA_PEM@@|-----BEGIN CERTIFICATE-----|' \
   -e 's|@@CA_SHA256@@|0000|' \
+  -e 's|@@CA_FINGERPRINT@@|1111|' \
   -e 's|@@SSH_SOURCE_CIDR@@|192.0.2.0/24,203.0.113.7/32|' \
   -e 's|@@MANAGEMENT_PUBLIC_KEY@@|ssh-ed25519 AAAA|' \
   bootstrap/iperf-bootstrap.sh.template > "${bootstrap_dir}/iperf-bootstrap.sh"
@@ -3303,6 +3304,11 @@ fi
 
 check "the rendered iperf bootstrap leaves no placeholder behind" \
   "$(grep -c '@@' "${bootstrap_dir}/iperf-bootstrap.sh" || true)" "0"
+
+for rendered in "${bootstrap_dir}/bootstrap.sh" "${bootstrap_dir}/iperf-bootstrap.sh"; do
+  check "${rendered##*/} displays the certificate fingerprint, not the file hash" \
+    "$(grep -Fc 'say "CA fingerprint ${CA_FINGERPRINT}"' "${rendered}" || true)" "1"
+done
 
 # Without the source CIDR the enrolment script refuses, and it refuses on a
 # console the operator has already left. Worse, an empty one would be a

@@ -29,6 +29,7 @@ set -eu
 BASE_URL="@@BASE_URL@@"
 TOKEN="@@TOKEN@@"
 CA_SHA256="@@CA_SHA256@@"
+CA_FINGERPRINT="@@CA_FINGERPRINT@@"
 SSH_SOURCE_CIDR="@@SSH_SOURCE_CIDR@@"
 
 STAGE=""
@@ -69,8 +70,8 @@ cat > "${CA_PATH}" <<'PRTG_NATS_CA_EOF'
 PRTG_NATS_CA_EOF
 
 actual="$(sha256sum "${CA_PATH}" | cut -d' ' -f1)"
-[ "${actual}" = "${CA_SHA256}" ] || die "CA fingerprint mismatch: ${actual}"
-say "CA fingerprint ${CA_SHA256}"
+[ "${actual}" = "${CA_SHA256}" ] || die "CA file checksum mismatch: ${actual}"
+say "CA fingerprint ${CA_FINGERPRINT}"
 
 # The address curl actually connected to, not the one DNS happens to resolve
 # here. It is the platform's answer to a question it cannot answer itself:

@@ -383,6 +383,13 @@ through this API, and nothing outbound happens until the host has answered.
 | `GET /probes/enrollment/tokens/{id}` | one invitation, open or spent |
 | `DELETE /probes/enrollment/tokens/{id}` | revoke one |
 
+The creation response for both probes and iperf endpoints carries two SHA-256
+values. `ca_fingerprint` identifies the CA certificate (DER). It matches the
+CA's `sha256` in `GET /certificates` and the `ca_sha256` a probe reports when
+it has that CA installed. The invitation's `ca_sha256` is the checksum of the
+PEM file, which `sha256sum` verifies in the command before the first HTTPS
+request.
+
 The token is in the creation response and nowhere else - only its SHA-256 is
 stored, the same way sessions are kept. One open invitation per account:
 minting a second one for the same `nats_username` is refused with a conflict

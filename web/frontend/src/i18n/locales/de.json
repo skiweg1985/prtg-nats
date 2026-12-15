@@ -282,7 +282,7 @@
           },
           "enroll": {
             "title": "Enrollment starten",
-            "note": "Holt zuerst die CA und vergleicht sie mit dem Fingerabdruck unten, dann läuft die Installation. Das dauert einige Minuten."
+            "note": "Die Prüfsumme im Befehl gilt für die heruntergeladene CA-Datei. Die Installation dauert einige Minuten."
           }
         },
         "stepSecret": "Dieser Befehl enthält den privaten WireGuard-Schlüssel der Probe. Gib ihn so weiter, wie du ein Passwort weitergeben würdest – nicht per Ticket, Chat oder Mail."

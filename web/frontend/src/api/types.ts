@@ -815,7 +815,10 @@ export interface IssuedInvitation extends Invitation {
    * Empty for every other invitation, where the one-liner is the whole thing.
    */
   setup_steps?: EnrolmentStep[]
+  /** Checksum of the PEM file in the command. */
   ca_sha256: string
+  /** SHA-256 fingerprint of the DER certificate, as reported by the probe. */
+  ca_fingerprint: string
 }
 
 /** An open invitation for an iperf endpoint to enrol itself. */
@@ -839,6 +842,7 @@ export interface IssuedIperfInvitation extends IperfInvitation {
   token: string
   command: string
   ca_sha256: string
+  ca_fingerprint: string
 }
 
 export interface IperfInvitationRequest {

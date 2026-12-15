@@ -38,6 +38,7 @@ const ISSUED = {
   command: 'curl -fsSL http://nats.example.test/nats-ca.pem -o /tmp/ca.pem && …',
   setup_steps: [] as unknown[],
   ca_sha256: 'e7b40c61ca52b201eb3a6b7d57083067283d42a9265c828cebea574796df35a2',
+  ca_fingerprint: 'ab'.repeat(32),
 }
 
 /** What a tunnel enrollment adds: two commands before the one-liner. */
@@ -198,9 +199,7 @@ describe('EnrollWizard', () => {
     await user.click(screen.getByRole('button', { name: /create the command/i }))
 
     expect(await screen.findByText(ISSUED.command)).toBeInTheDocument()
-    // The fingerprint is what makes the plain-HTTP CA fetch safe, so it has to
-    // be on screen next to the command, not a click away.
-    expect(screen.getByText(ISSUED.ca_sha256)).toBeInTheDocument()
+    expect(screen.getByText(ISSUED.ca_fingerprint)).toBeInTheDocument()
     expect(screen.getByText(/waiting for the probe/i)).toBeInTheDocument()
     expect(createdBodies[0]).toMatchObject({ nats_username: 'mpp-berlin' })
   })

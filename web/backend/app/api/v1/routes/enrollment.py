@@ -136,6 +136,7 @@ class IssuedInvitationOut(InvitationOut):
     # invitation, where the one-liner alone is the whole ceremony.
     setup_steps: list[EnrolmentStepOut] = Field(default_factory=list)
     ca_sha256: str
+    ca_fingerprint: str
 
 
 def valid_source_cidr(value: str) -> str:
@@ -245,6 +246,7 @@ class IssuedIperfInvitationOut(IperfInvitationOut):
     token: str
     command: str
     ca_sha256: str
+    ca_fingerprint: str
 
 
 class IperfCallbackIn(ApiModel):
@@ -381,7 +383,7 @@ async def create_probe_invitation(
         ),
         principal,
     )
-    _, ca_sha256 = enrollment.ca_material()
+    ca = enrollment.ca_material()
     audit.record(
         action="enrollment.token_create",
         object_type="enrollment_token",
@@ -410,10 +412,11 @@ async def create_probe_invitation(
         **out.model_dump(),
         token=issued.token,
         command=enrollment.one_liner(
-            issued.token, by_address=payload.overlay_bootstrap
+            issued.token, ca=ca, by_address=payload.overlay_bootstrap
         ),
         setup_steps=setup_steps,
-        ca_sha256=ca_sha256,
+        ca_sha256=ca.file_sha256,
+        ca_fingerprint=ca.fingerprint,
     )
 
 
@@ -530,7 +533,7 @@ async def create_iperf_invitation(
     # too late.
     enrollment.iperf_source_cidr(issued.record)
 
-    _, ca_sha256 = enrollment.ca_material()
+    ca = enrollment.ca_material()
     audit.record(
         action="enrollment.token_create",
         object_type="enrollment_token",
@@ -542,8 +545,9 @@ async def create_iperf_invitation(
     return IssuedIperfInvitationOut(
         **out.model_dump(),
         token=issued.token,
-        command=enrollment.one_liner(issued.token, script="iperf-bootstrap.sh"),
-        ca_sha256=ca_sha256,
+        command=enrollment.one_liner(issued.token, ca=ca, script="iperf-bootstrap.sh"),
+        ca_sha256=ca.file_sha256,
+        ca_fingerprint=ca.fingerprint,
     )
 
 

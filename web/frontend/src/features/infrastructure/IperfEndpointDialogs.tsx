@@ -435,7 +435,7 @@ function InviteWaiting({
               <Mono>{issued.name}</Mono>
             </DetailRow>
             <DetailRow label={t('probes.enroll.step2.caFingerprint')}>
-              <Mono truncate>{issued.ca_sha256}</Mono>
+              <Mono truncate>{issued.ca_fingerprint}</Mono>
             </DetailRow>
             <DetailRow label={t('probes.enroll.step2.expires')}>
               {remaining}

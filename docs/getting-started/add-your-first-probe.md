@@ -50,7 +50,11 @@ Creating the invitation does not contact the host and does not create the NATS
 account. An unused invitation therefore leaves no account or inventory behind.
 
 The next page shows the command, the CA fingerprint, and the remaining
-lifetime. Treat the command as a secret: until it is used or expires, anyone
+lifetime. Compare the fingerprint with the CA under **Certificates**. The
+checksum inside the command covers the downloaded file, so it differs from
+the certificate fingerprint.
+
+Treat the command as a secret: until it is used or expires, anyone
 who has it can enroll a host under that NATS account. Cancel the invitation if
 it was copied to the wrong place.
 
@@ -63,7 +67,7 @@ is different for every invitation.
 The command:
 
 1. downloads the public CA over HTTP;
-2. verifies its SHA-256 fingerprint before using it for HTTPS;
+2. checks the file's SHA-256 checksum before using the CA for HTTPS;
 3. downloads only the fixed bootstrap assets allowed for probe enrollment;
 4. installs the restricted `prtg-nats-admin` management access;
 5. installs the signed Paessler package when requested;

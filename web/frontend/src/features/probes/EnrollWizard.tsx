@@ -508,7 +508,7 @@ function CommandStep({
               <Mono>{invitation.nats_username}</Mono>
             </DetailRow>
             <DetailRow label={t('probes.enroll.step2.caFingerprint')}>
-              <Mono truncate>{invitation.ca_sha256}</Mono>
+              <Mono truncate>{invitation.ca_fingerprint}</Mono>
             </DetailRow>
             <DetailRow label={t('probes.enroll.step2.expires')}>
               {remaining === null ? (

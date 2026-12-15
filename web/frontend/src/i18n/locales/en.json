@@ -282,7 +282,7 @@
           },
           "enroll": {
             "title": "Start the enrollment",
-            "note": "Fetches the CA first and compares it against the fingerprint below, then installs. This takes a few minutes."
+            "note": "The checksum in the command verifies the downloaded CA file. Installation takes a few minutes."
           }
         },
         "stepSecret": "This command carries the probe’s private WireGuard key. Hand it over the way you would hand over a password – not by ticket, chat or email."
