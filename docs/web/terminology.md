@@ -1,7 +1,7 @@
 ---
 title: Terminology of the web interface
 role: developer
-updated: 2026-11-08
+updated: 2026-12-15
 ---
 
 # Terminology of the web interface
@@ -36,9 +36,16 @@ does not settle, settle it here first.
 | async unit of work | Job | job | Vorgang, Auftrag |
 | job step log | Verlauf / Protokoll (job page only) | log | — |
 | audit trail | Audit | audit | Protokoll (for this sense) |
-| PRTG access key | PRTG Access Key | PRTG access key | Zugriffsschlüssel |
+| probe credential (prtgmpprobe 3.x) | PRTG Access Key | PRTG access key | Zugriffsschlüssel |
+| probe credential (prtgmpprobe 4.x) | PRTG Access Token | PRTG access token | Access Key for 4.x |
+| platform's read access to PRTG | API-Token | API token | access token for this purpose |
 | PRTG's server | PRTG-Core | PRTG core | PRTG Core (DE, without hyphen), Core (bare), Core-Adresse |
 | its URL in the settings | Adresse des PRTG-Core | PRTG core URL | Core-Adresse, core URL (bare) |
+| probe in PRTG | PRTG-Status | PRTG status | PRTG-Verknüpfung / PRTG link as a separate status |
+| PRTG connection | Verbunden / Wartet auf Genehmigung / Getrennt | Connected / Pending approval / Disconnected | — |
+| no unique PRTG object | Nicht gefunden / Mehrere Treffer | Not found / Multiple matches | — |
+| no PRTG reading yet | Unbekannt | Unknown | — |
+| registration without API access | Eingetragen / Nicht eingetragen | Registered / Not registered | Als eingetragen markieren / Mark as registered outside this fallback |
 | a person confirming the PRTG steps | bestätigt von | confirmed by | abgehakt, ticked |
 | name a probe announced at enrollment | Name bei der Einbindung | enrollment name | Probe-Name in PRTG, probe name in PRTG (for this value) |
 | PRTG's number for a probe object | Objekt-Id | object id | GID, GUID, PRTG-Objekt-Id, PRTG object id |
@@ -78,8 +85,11 @@ are the same.
 
 PRTG has no GID to look the probe id up by, so the name in PRTG is read by the
 **Objekt-Id** / **object id**, the number PRTG shows in the probe's address.
-A probe is **verknüpft** / **linked** to its PRTG object once, by a person;
-the **PRTG-Verknüpfung** / **PRTG link** row shows that object id.
+The platform links a probe automatically if exactly one available object
+matches its enrollment name. Otherwise an operator can choose the object.
+The **PRTG status** row shows the connection and the linked object id. If
+PRTG cannot be reached, show the last reading and its age. Only installations
+without API access use **Mark as registered**.
 
 A probe has two routes, and the interface names the one in use. Management
 goes **über den Tunnel** / **via the tunnel** - the overlay address - or

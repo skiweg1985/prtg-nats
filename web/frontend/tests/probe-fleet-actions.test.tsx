@@ -334,14 +334,19 @@ describe('acting on a selection of probes', () => {
     server.use(
       http.get('/api/v1/probes', () =>
         HttpResponse.json([
-          probe({ id: 'P1', nats_username: 'mpp-berlin-01', prtg_registered: true }),
-          probe({ id: 'P2', nats_username: 'mpp-hamburg-01', prtg_registered: false }),
+          probe({ id: 'P1', nats_username: 'mpp-berlin-01', prtg: { state: 'connected' } }),
+          probe({
+            id: 'P2',
+            nats_username: 'mpp-hamburg-01',
+            prtg: { state: 'disconnected' },
+            prtg_registered: true,
+          }),
           // Still enrolling: PRTG is not its problem yet.
           probe({
             id: 'P3',
             nats_username: 'mpp-munich-01',
             status: 'pending',
-            prtg_registered: false,
+            prtg: { state: 'unknown' },
           }),
         ]),
       ),
@@ -350,7 +355,8 @@ describe('acting on a selection of probes', () => {
     wrap()
 
     await screen.findByText('mpp-munich-01')
-    await user.click(screen.getByRole('button', { name: 'Not in PRTG only' }))
+    await user.click(screen.getByRole('button', { name: 'PRTG needs attention' }))
+    expect(screen.getByText('PRTG: Disconnected')).toBeInTheDocument()
     expect(screen.getByText('mpp-hamburg-01')).toBeInTheDocument()
     expect(screen.queryByText('mpp-berlin-01')).toBeNull()
     expect(screen.queryByText('mpp-munich-01')).toBeNull()

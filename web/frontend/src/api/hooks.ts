@@ -200,16 +200,10 @@ export function useProbes() {
   })
 }
 
-/**
- * How often a probe's detail reloads: only while a job holds it.
- *
- * A page open on a probe nothing is happening to has nothing to poll for - the
- * state it shows is as current as the last observation and says so. One open
- * on a probe being worked on used to freeze until the window lost the focus
- * and got it back, which is the whole reason this exists.
- */
+/** PRTG can approve or disconnect a probe even when no job is running. */
 export function probeRefetchInterval(detail: ProbeDetail | undefined) {
-  return detail?.summary.running_job_id ? LIVE_REFETCH_MS : (false as const)
+  if (detail?.summary.running_job_id) return LIVE_REFETCH_MS
+  return detail?.prtg?.source === 'api' ? 60_000 : (false as const)
 }
 
 export function useProbe(id: string | undefined) {
@@ -245,9 +239,9 @@ export function useUpdateProbe() {
   return useMutation({
     mutationFn: ({ id, ...body }: { id: string } & Record<string, unknown>) =>
       api.patch<ProbeDetail>(`/probes/${id}`, body),
-    onSuccess: (_, variables) => {
-      void client.invalidateQueries({ queryKey: keys.probe(variables.id) })
+    onSuccess: () => {
       void client.invalidateQueries({ queryKey: keys.probes })
+      void client.invalidateQueries({ queryKey: keys.dashboard })
     },
   })
 }
@@ -1211,6 +1205,7 @@ export function useSavePrtgSettings() {
       client.setQueryData(keys.prtgSettings, data)
       void client.invalidateQueries({ queryKey: ['prtg'] })
       void client.invalidateQueries({ queryKey: keys.probes })
+      void client.invalidateQueries({ queryKey: keys.dashboard })
     },
   })
 }
@@ -1246,8 +1241,9 @@ export function useLinkPrtgObject() {
   return useMutation({
     mutationFn: ({ id, objectId }: { id: string; objectId: string }) =>
       api.put<PrtgName>(`/probes/${id}/prtg-link`, { object_id: objectId }),
-    onSuccess: (_, { id }) => {
-      void client.invalidateQueries({ queryKey: keys.probe(id) })
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.probes })
+      void client.invalidateQueries({ queryKey: keys.dashboard })
       void client.invalidateQueries({ queryKey: keys.prtgNames })
     },
   })
@@ -1448,8 +1444,9 @@ export function useUnlinkPrtgObject() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/probes/${id}/prtg-link`),
-    onSuccess: (_, id) => {
-      void client.invalidateQueries({ queryKey: keys.probe(id) })
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.probes })
+      void client.invalidateQueries({ queryKey: keys.dashboard })
       void client.invalidateQueries({ queryKey: keys.prtgNames })
     },
   })

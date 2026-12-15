@@ -51,7 +51,6 @@ import {
   ArrowRight,
   ArrowUpCircle,
   ArrowUpFromLine,
-  Check,
   Eye,
   FileBadge,
   KeyRound,
@@ -69,9 +68,9 @@ import {
 import { PermissionGate, useAuth } from '@/app/providers'
 import { DeployDialog } from '@/features/deployments/DeployDialog'
 import { LiveStatusCards } from '@/features/probes/LiveStatus'
-import { PrtgNameRow } from '@/features/probes/PrtgName'
+import { PrtgStatusRow, PrtgStatusValue } from '@/features/probes/PrtgName'
 import { PackageUpdateBadge } from '@/features/probes/PackageUpdateBadge'
-import { canMoveToMpp4, packageMajor } from '@/features/probes/packageMajor'
+import { canMoveToMpp4 } from '@/features/probes/packageMajor'
 import { probeName } from '@/features/probes/probeName'
 import { ReturnChannelRow } from '@/features/probes/ReturnChannelRow'
 import { MiniTimeline } from '@/features/sensorLogs/SensorTimeline'
@@ -143,7 +142,6 @@ export function ProbeDetailPage() {
   const migrateMpp = useMppMigrate()
   const configure = useConfigureProbe()
   const unenroll = useUnenrollProbe()
-  const updateProbe = useUpdateProbe()
   // In the address rather than in state. Every action on this page ends in a
   // job, and coming back from one used to put the overview in front of
   // somebody who had been reading the deviations. It also makes a tab
@@ -546,8 +544,6 @@ export function ProbeDetailPage() {
           title={t('probes.helperOutdatedTitle')}
           action={
             helperVisible && (
-              // Secondary for the same reason as the PRTG banner below: the
-              // toolbar keeps the page's one primary.
               <Button
                 size="sm"
                 icon={ArrowUpCircle}
@@ -561,65 +557,6 @@ export function ProbeDetailPage() {
         >
           {helperUpdatable ? t('probes.helperOutdatedBody') : t('probes.helperUnsignedBody')}
         </Banner>
-      )}
-
-      {/* The two manual PRTG steps have no observer, only this tick. Until it
-          is set, the probe is green here and invisible over there - the one
-          state the status colour cannot show. */}
-      {!summary.prtg_registered &&
-        summary.status !== 'pending' &&
-        summary.status !== 'enrolled' && (
-          <Banner
-            tone="warn"
-            title={t('probes.prtg.bannerTitle')}
-            action={
-              <PermissionGate permission="probe.update">
-                {/* Secondary: a blue fill inside an amber banner shouts twice,
-                    and the page keeps its one primary for the toolbar. */}
-                <Button
-                  size="sm"
-                  icon={Check}
-                  disabled={updateProbe.isPending}
-                  onClick={() =>
-                    updateProbe.mutate({ id: probeId, prtg_registered: true })
-                  }
-                >
-                  {t('probes.prtg.markDone')}
-                </Button>
-              </PermissionGate>
-            }
-          >
-            {packageMajor(summary.package_version) === 4
-              ? t('probes.prtg.bannerBodyMpp4')
-              : t('probes.prtg.bannerBody')}
-          </Banner>
-        )}
-      {summary.prtg_registered && data.prtg_registered_at && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <p className="text-ink-3 text-xs">
-            {/* No name: nobody ticked it, a 4.x probe signed in to PRTG. */}
-            {data.prtg_registered_by
-              ? t('probes.prtg.markedBy', {
-                  by: data.prtg_registered_by,
-                  when: formatRelative(data.prtg_registered_at),
-                })
-              : t('probes.prtg.markedByProbe', {
-                  when: formatRelative(data.prtg_registered_at),
-                })}
-          </p>
-          <PermissionGate permission="probe.update">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={updateProbe.isPending}
-              onClick={() =>
-                updateProbe.mutate({ id: probeId, prtg_registered: false })
-              }
-            >
-              {t('probes.prtg.markUndone')}
-            </Button>
-          </PermissionGate>
-        </div>
       )}
 
       {/* The strip scrolls sideways on a phone rather than squeezing a
@@ -716,7 +653,7 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
             >
               <Mono>{summary.nats_username}</Mono>
             </DetailRow>
-            <PrtgNameRow probeId={summary.id} />
+            {summary.prtg && <PrtgStatusRow probe={summary} />}
             <DetailRow label={t('probes.probeId')}>
               <Mono truncate>{inventory.probe_id ?? '—'}</Mono>
             </DetailRow>
@@ -911,10 +848,9 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
                 <CopyButton value={accessKey} />
               </div>
               <p className="text-ink-3 mt-3 text-xs">{t('probes.accessKeyPrtgPath')}</p>
-              <div className="mt-4 flex items-center justify-between gap-2">
-                {/* The dialog is open because somebody is working in PRTG right
-                    now - the tick belongs where the work happens. */}
-                {!summary.prtg_registered ? (
+              {updateProbe.error && <ErrorDetails error={updateProbe.error} />}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                {detail.prtg?.source === 'manual' && detail.prtg.state === 'not_registered' ? (
                   <PermissionGate permission="probe.update">
                     <Button
                       size="sm"
@@ -924,13 +860,11 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
                         updateProbe.mutate({ id: summary.id, prtg_registered: true })
                       }
                     >
-                      {t('probes.accessKeyMarkDone')}
+                      {t('probes.prtg.markDone')}
                     </Button>
                   </PermissionGate>
                 ) : (
-                  <span className="text-ink-3 text-xs">
-                    {t('probes.prtg.alreadyMarked')}
-                  </span>
+                  detail.prtg && <PrtgStatusValue status={detail.prtg} />
                 )}
                 <Button onClick={hideAccessKey}>{t('common.close')}</Button>
               </div>

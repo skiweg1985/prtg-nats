@@ -8,7 +8,7 @@ import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import { Button, Card, Field, Input, Textarea } from '@/components/ui/primitives'
 
 /**
- * Where the PRTG core is and how to ask it for probe names.
+ * Where to read probe names and status, and where to open a probe.
  *
  * The token field always starts empty: the stored token never comes back from
  * the server, so an empty field means "keep it" and removing it is a button
@@ -22,6 +22,7 @@ export function PrtgCard() {
   const editable = can('system.settings')
 
   const [coreUrl, setCoreUrl] = useState<string | null>(null)
+  const [webUrl, setWebUrl] = useState<string | null>(null)
   const [token, setToken] = useState('')
   const [caBundle, setCaBundle] = useState('')
 
@@ -34,6 +35,8 @@ export function PrtgCard() {
       core_url: shownUrl.trim() || null,
       ...extra,
     }
+    // GET returns the effective URL. Saving it unedited would pin the default.
+    if (webUrl !== null) body.web_url = webUrl.trim() || null
     if (token.trim()) body.token = token.trim()
     if (caBundle.trim()) body.ca_bundle = caBundle
     save.mutate(body, {
@@ -41,6 +44,7 @@ export function PrtgCard() {
         setToken('')
         setCaBundle('')
         setCoreUrl(null)
+        setWebUrl(null)
       },
     })
   }
@@ -59,6 +63,16 @@ export function PrtgCard() {
             value={shownUrl}
             onChange={(event) => setCoreUrl(event.target.value)}
             placeholder="https://prtg.example.test:1616"
+            disabled={!editable}
+            autoComplete="off"
+          />
+        </Field>
+        <Field label={t('settings.prtg.webUrl')} optional hint={t('settings.prtg.webUrlHint')}>
+          <Input
+            type="url"
+            value={webUrl ?? data?.web_url ?? ''}
+            onChange={(event) => setWebUrl(event.target.value)}
+            placeholder="https://prtg.example.test"
             disabled={!editable}
             autoComplete="off"
           />

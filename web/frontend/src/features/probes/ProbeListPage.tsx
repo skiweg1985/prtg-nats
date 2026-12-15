@@ -25,6 +25,7 @@ import { DeployDialog } from '../deployments/DeployDialog'
 import { FleetActionBar } from './FleetActions'
 import { PackageUpdateBadge } from './PackageUpdateBadge'
 import { probeName } from './probeName'
+import { needsPrtgAttention, prtgPresentation } from './prtgStatus'
 
 /**
  * The fleet, one row per probe.
@@ -74,12 +75,6 @@ const STATUS_ORDER: ProbeStatus[] = [
 const STATUS_DOT: Partial<Record<ProbeStatus, string>> = {
   unreachable: 'bg-danger',
   degraded: 'bg-warn',
-}
-
-/** The same rule as the dashboard's count: a pending probe has an earlier
-    problem than PRTG, so it is not counted here. */
-function isPrtgMissing(row: ProbeSummary): boolean {
-  return !row.prtg_registered && row.status !== 'pending' && row.status !== 'enrolled'
 }
 
 function isProbeStatus(value: string): value is ProbeStatus {
@@ -148,7 +143,7 @@ export function ProbeListPage() {
     (row) =>
       (!onlyHelperOutdated || row.helper_outdated) &&
       (!onlyDeviations || row.deviation_count > 0) &&
-      (!onlyPrtgMissing || isPrtgMissing(row)) &&
+      (!onlyPrtgMissing || needsPrtgAttention(row)) &&
       (statuses.size === 0 || statuses.has(row.status)),
   )
   // Counted over the whole fleet, so a chip keeps its number while another
@@ -430,6 +425,7 @@ export function ProbeListPage() {
 
 function StatusBadges({ row }: { row: ProbeSummary }) {
   const { t } = useTranslation()
+  const prtg = needsPrtgAttention(row) ? prtgPresentation(row.prtg) : null
   return (
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
       <ProbeStatusText status={row.status} />
@@ -437,9 +433,9 @@ function StatusBadges({ row }: { row: ProbeSummary }) {
       {/* Beside the status rather than in its own column: it decides
           whether the next job on this probe will run at all. */}
       {row.helper_outdated && <Badge tone="warn">{t('probes.helperOutdated')}</Badge>}
-      {/* Green here and invisible in PRTG is exactly what the status
-          colour hides; a pending probe has an earlier problem. */}
-      {isPrtgMissing(row) && <Badge tone="warn">{t('probes.prtg.missingBadge')}</Badge>}
+      {prtg && (
+        <Badge tone={prtg.tone}>{t('probes.prtg.badge', { state: t(prtg.label) })}</Badge>
+      )}
     </div>
   )
 }

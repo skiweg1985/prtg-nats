@@ -42,7 +42,7 @@ export const probes = {
 <tbody>
 <tr><td>{ui:probes.columns.name}</td><td>Der Name der Probe, darunter ihr NATS-Konto, wenn es anders heißt. {ui:probes.routes.tunnel} heißt: Management erreicht die Probe über den Tunnel.</td></tr>
 <tr><td>{ui:probes.columns.host}</td><td>Die Adresse, unter der die Probe zuletzt erreicht wurde.</td></tr>
-<tr><td>{ui:probes.columns.status}</td><td>Der Zustand und Kennzeichen wie {ui:probes.prtg.missingBadge}, {ui:probes.helperOutdated} für einen alten Probe-Helper oder {ui:status.job.running}, solange ein Job auf der Probe arbeitet.</td></tr>
+<tr><td>{ui:probes.columns.status}</td><td>Der Zustand und Kennzeichen wie PRTG: {ui:probes.prtg.pendingApproval}, {ui:probes.helperOutdated} für einen alten Probe-Helper oder {ui:status.job.running}, solange ein Job auf der Probe arbeitet.</td></tr>
 <tr><td>{ui:probes.columns.version}</td><td>Die installierte Version von <code>prtgmpprobe</code>.</td></tr>
 <tr><td>{ui:probes.columns.sensors}</td><td>Wie viele Sensoren auf der Probe ausgerollt sind.</td></tr>
 <tr><td>{ui:probes.columns.deviations}</td><td>Wie oft die Probe vom gewünschten Zustand abweicht.</td></tr>
@@ -59,14 +59,14 @@ export const probes = {
 <tr><td>{ui:status.probe.pending}, {ui:status.probe.enrolled}</td><td>Die Einbindung ist noch nicht fertig: Die Probe hat noch nicht geantwortet oder meldet noch keine Probe-Id.</td></tr>
 </tbody>
 </table>
-<p>{ui:probes.prtg.missingBadge} steht neben einer Probe, die hier läuft, aber noch nicht als in PRTG eingetragen markiert ist. Solange das so ist, misst sie für PRTG womöglich nichts, obwohl sie hier grün ist.</p>`,
+<p>Mit {ui:probes.filters.prtgMissing} findest du nach der Einbindung alle Probes, für die PRTG keine Verbindung meldet. Ohne API-Zugriff siehst du hier stattdessen die Probes, deren Eintrag noch niemand bestätigt hat. Ein Klick auf die Probe zeigt dir den <a href="@link-to-prtg">{ui:probes.prtg.label}</a>.</p>`,
         `<h2>Columns</h2>
 <table>
 <thead><tr><th>Column</th><th>What it shows</th></tr></thead>
 <tbody>
 <tr><td>{ui:probes.columns.name}</td><td>The probe's name, with its NATS account below when that is different. {ui:probes.routes.tunnel} means management reaches the probe via the tunnel.</td></tr>
 <tr><td>{ui:probes.columns.host}</td><td>The address the probe was last reached at.</td></tr>
-<tr><td>{ui:probes.columns.status}</td><td>The state, plus marks such as {ui:probes.prtg.missingBadge}, {ui:probes.helperOutdated} for an old probe helper, or {ui:status.job.running} while a job is working on the probe.</td></tr>
+<tr><td>{ui:probes.columns.status}</td><td>The state, plus marks such as PRTG: {ui:probes.prtg.pendingApproval}, {ui:probes.helperOutdated} for an old probe helper, or {ui:status.job.running} while a job is working on the probe.</td></tr>
 <tr><td>{ui:probes.columns.version}</td><td>The installed version of <code>prtgmpprobe</code>.</td></tr>
 <tr><td>{ui:probes.columns.sensors}</td><td>How many sensors are deployed on the probe.</td></tr>
 <tr><td>{ui:probes.columns.deviations}</td><td>How many ways the probe differs from its desired state.</td></tr>
@@ -83,7 +83,7 @@ export const probes = {
 <tr><td>{ui:status.probe.pending}, {ui:status.probe.enrolled}</td><td>The enrollment has not finished: the probe has not answered yet, or reports no probe id yet.</td></tr>
 </tbody>
 </table>
-<p>{ui:probes.prtg.missingBadge} marks a probe that runs here but has not been marked as registered in PRTG. Until it is, it may measure nothing for PRTG even though it is green here.</p>`,
+<p>After enrollment, {ui:probes.filters.prtgMissing} shows probes for which PRTG has not reported a connection. Without API access, it shows probes whose registration has not been confirmed instead. Open a probe to see its <a href="@link-to-prtg">{ui:probes.prtg.label}</a>.</p>`,
       ),
       steps: [
         {
@@ -190,8 +190,8 @@ export const probes = {
         {
           title: L('Die Probe in PRTG genehmigen', 'Approve the probe in PRTG'),
           text: L(
-            '<p>Genehmige die Verbindungsanfrage der Probe in PRTG mit <i>Approve</i>, nicht mit <i>Approve and auto-discover</i>. Markiere die Probe danach hier mit {ui:probes.accessKeyMarkDone} im Dialog des Access Keys oder mit {ui:probes.prtg.markDone} auf ihrer Seite.</p>',
-            '<p>Approve the probe\'s connection request in PRTG with <i>Approve</i>, not with <i>Approve and auto-discover</i>. Then mark the probe here with {ui:probes.accessKeyMarkDone} in the access key dialog, or with {ui:probes.prtg.markDone} on its page.</p>',
+            '<p>Genehmige die Verbindungsanfrage in PRTG mit <i>Approve</i>, nicht mit <i>Approve and auto-discover</i>. Mit API-Zugriff wechselt der {ui:probes.prtg.label} nach der Genehmigung auf {ui:probes.prtg.connected}. Ohne API-Zugriff wählst du {ui:probes.prtg.markDone} im Dialog des Access Keys oder auf der Seite der Probe.</p>',
+            '<p>Approve the request in PRTG with <i>Approve</i>, not <i>Approve and auto-discover</i>. With API access, the {ui:probes.prtg.label} changes to {ui:probes.prtg.connected} after approval. Without API access, choose {ui:probes.prtg.markDone} in the access key dialog or on the probe page.</p>',
           ),
         },
       ],
@@ -275,9 +275,9 @@ export const probes = {
           title: L('Hinweise über den Reitern', 'Notices above the tabs'),
           text: L(
             `<p>Bei {ui:probes.fault.unreachableTitle} oder {ui:probes.fault.managementOnlyTitle} zeigt dir {ui:probes.fault.lastReached}, wann und über welchen Weg die Probe zuletzt geantwortet hat. {ui:probes.fault.lastAttempt} nennt den Zeitpunkt der letzten Zustandsprüfung. Mit {ui:probes.refreshState} fragst du erneut an.</p>
-<p>Bei {ui:probes.fault.managementOnlyTitle} ist die Probe über NATS noch verbunden und misst weiter. {ui:probes.fault.datedTitle} steht über Werten, die älter als ein paar Minuten sind, {ui:probes.helperOutdatedTitle} vor dem nächsten Job, der daran scheitern würde. {ui:probes.prtg.bannerTitle} bleibt stehen, bis jemand {ui:probes.prtg.markDone} wählt; {ui:probes.prtg.markUndone} nimmt das zurück.</p>`,
+<p>Bei {ui:probes.fault.managementOnlyTitle} ist die Probe über NATS noch verbunden und misst weiter. {ui:probes.fault.datedTitle} steht über Werten, die älter als ein paar Minuten sind, {ui:probes.helperOutdatedTitle} vor dem nächsten Job, der daran scheitern würde.</p>`,
             `<p>When you see {ui:probes.fault.unreachableTitle} or {ui:probes.fault.managementOnlyTitle}, {ui:probes.fault.lastReached} shows when the probe last answered and over which route. {ui:probes.fault.lastAttempt} gives the time of the last state check. Choose {ui:probes.refreshState} to try again.</p>
-<p>{ui:probes.fault.managementOnlyTitle} means the probe is still connected over NATS and keeps measuring. {ui:probes.fault.datedTitle} sits above values older than a few minutes, {ui:probes.helperOutdatedTitle} ahead of the next job that would fail on it. {ui:probes.prtg.bannerTitle} stays until someone chooses {ui:probes.prtg.markDone}; {ui:probes.prtg.markUndone} takes that back.</p>`,
+<p>{ui:probes.fault.managementOnlyTitle} means the probe is still connected over NATS and keeps measuring. {ui:probes.fault.datedTitle} sits above values older than a few minutes, {ui:probes.helperOutdatedTitle} ahead of the next job that would fail on it.</p>`,
           ),
         },
         {
@@ -286,7 +286,7 @@ export const probes = {
             `<p>Die Karte {ui:probes.identity} sagt, wer die Probe ist und wie sie erreicht wird:</p>
 <ul>
 <li>{ui:probes.natsUser}: das Konto, mit dem die Probe sich mit NATS verbindet. Als Administrator zeigst du mit {ui:probes.account.showPassword} sein Passwort an oder wechselst es mit {ui:credentials.rotate} unter {ui:common.moreActions}.</li>
-<li>{ui:probes.prtgName.label}: das PRTG-Objekt, mit dem die Probe <a href="@link-to-prtg">verknüpft</a> ist.</li>
+<li>{ui:probes.prtg.label}: die Verbindung zu PRTG und das <a href="@link-to-prtg">verknüpfte Objekt</a>. Ohne API-Zugriff kannst du den Eintrag bestätigen oder mit {ui:probes.prtg.markUndone} die Bestätigung zurücknehmen.</li>
 <li>{ui:probes.probeId}: die feste Kennung der Probe. Sie ändert sich nie, auch nicht bei einer erneuten Einbindung.</li>
 <li>{ui:probes.routes.management}: {ui:probes.routes.tunnel} oder {ui:probes.routes.site}, mit Adresse und Zeitpunkt der letzten Antwort. Antwortet der Tunnel, steht die Standortadresse als Rückfall darunter.</li>
 <li>{ui:probes.routes.nats}: {ui:probes.routes.tunnel} oder {ui:probes.routes.direct}.</li>
@@ -296,7 +296,7 @@ export const probes = {
             `<p>The {ui:probes.identity} card says who the probe is and how it is reached:</p>
 <ul>
 <li>{ui:probes.natsUser}: the account the probe connects to NATS with. As an administrator, {ui:probes.account.showPassword} shows its password and {ui:credentials.rotate} under {ui:common.moreActions} changes it.</li>
-<li>{ui:probes.prtgName.label}: the PRTG object the probe is <a href="@link-to-prtg">linked</a> to.</li>
+<li>{ui:probes.prtg.label}: the connection to PRTG and the <a href="@link-to-prtg">linked object</a>. Without API access you can confirm registration or use {ui:probes.prtg.markUndone} to undo it.</li>
 <li>{ui:probes.probeId}: the probe's fixed identifier. It never changes, not even when the probe is enrolled again.</li>
 <li>{ui:probes.routes.management}: {ui:probes.routes.tunnel} or {ui:probes.routes.site}, with the address and the time of the last answer. When the tunnel answers, the site address is shown below as the fallback.</li>
 <li>{ui:probes.routes.nats}: {ui:probes.routes.tunnel} or {ui:probes.routes.direct}.</li>
@@ -351,12 +351,12 @@ export const probes = {
       slug: 'link-to-prtg',
       title: L('Eine Probe mit PRTG verknüpfen', 'Linking a probe to PRTG'),
       short: L(
-        'Die Probe mit ihrem Objekt in PRTG verbinden, damit sie hier so heißt wie dort.',
-        'Connect the probe to its object in PRTG, so it is called the same here as there.',
+        'Den PRTG-Status prüfen und bei mehreren Treffern die richtige Probe auswählen.',
+        'Check the PRTG status and choose the right probe when several names match.',
       ),
       lead: L(
-        'Eine Probe kann in PRTG jederzeit umbenannt werden, ohne dass die Plattform davon erfährt. Verknüpfst du sie einmal mit ihrem PRTG-Objekt, liest die Plattform den Namen in PRTG über dessen Objekt-Id und zeigt die Probe darunter an.',
-        'A probe can be renamed in PRTG at any time without the platform hearing about it. Once you link it to its PRTG object, the platform reads the name in PRTG by that object id and shows the probe under it.',
+        'Hat genau eine freie Probe in PRTG denselben Namen wie bei der Einbindung, verknüpft die Plattform sie automatisch. Die Verknüpfung gilt für die Objekt-Id und bleibt erhalten, wenn du die Probe in PRTG umbenennst.',
+        'If exactly one available probe in PRTG matches the enrollment name, the platform links it automatically. The link uses the object id and survives a rename in PRTG.',
       ),
       role: 'operator',
       keywords: L(
@@ -390,19 +390,19 @@ export const probes = {
       steps: [
         {
           text: L(
-            '<p>Öffne die Probe. Im Reiter {ui:probes.tabs.overview} wählst du in der Zeile {ui:probes.prtgName.label} den Knopf {ui:probes.prtgName.link}.</p>',
-            '<p>Open the probe. On the {ui:probes.tabs.overview} tab, choose {ui:probes.prtgName.link} in the {ui:probes.prtgName.label} row.</p>',
+            '<p>Öffne unter {ui:probes.tabs.overview} die Karte {ui:probes.identity}. Steht beim {ui:probes.prtg.label} der Hinweis {ui:probes.prtg.ambiguous} oder {ui:probes.prtg.notFound}, wähle {ui:probes.prtgName.link}. Ist noch ein altes Objekt verknüpft, wähle unter {ui:common.moreActions} den Eintrag {ui:probes.prtgName.relink}.</p>',
+            '<p>On the {ui:probes.tabs.overview} tab, find {ui:probes.prtg.label} under {ui:probes.identity}. For {ui:probes.prtg.ambiguous} or {ui:probes.prtg.notFound}, choose {ui:probes.prtgName.link}. If an old object is still linked, choose {ui:common.moreActions} › {ui:probes.prtgName.relink}.</p>',
           ),
         },
         {
           text: L(
-            '<p>Der Dialog {ui:probes.prtgName.dialogTitle} listet die Probes, die PRTG führt und die noch mit keiner anderen Probe hier verknüpft sind. Eine Probe mit {ui:probes.prtgName.suggested} ist vorgewählt; prüf trotzdem, ob es die richtige ist.</p>',
-            '<p>The {ui:probes.prtgName.dialogTitle} dialog lists the probes PRTG has that are not yet linked to another probe here. A probe marked {ui:probes.prtgName.suggested} is preselected; check that it is the right one anyway.</p>',
+            '<p>Der Dialog {ui:probes.prtgName.dialogTitle} zeigt alle Probes in PRTG, die hier noch keiner anderen Probe zugeordnet sind. Vergleiche bei gleichen Namen die Objekt-Id mit der Adresse der Probe in PRTG.</p>',
+            '<p>The {ui:probes.prtgName.dialogTitle} dialog lists PRTG probes not yet linked to another probe here. If names match, compare the object id with the address of the probe in PRTG.</p>',
           ),
           image: 'probes-link-dialog',
           alt: L(
-            'Der Dialog zum Verknüpfen mit einer vorgewählten Probe aus PRTG',
-            'The link dialog with a preselected probe from PRTG',
+            'Die Auswahl zwischen zwei gleichnamigen Probes in PRTG',
+            'Choosing between two probes with the same name in PRTG',
           ),
           narrow: true,
         },
@@ -414,8 +414,8 @@ export const probes = {
         },
       ],
       after: L(
-        '<p>Die Zeile {ui:probes.prtgName.label} zeigt danach die Objekt-Id, und Seitentitel und Liste zeigen den Namen in PRTG. Benennt jemand die Probe in PRTG um, übernimmt die Plattform das beim nächsten Lesen.</p>',
-        '<p>The {ui:probes.prtgName.label} row then shows the object id, and the page title and the list show the name in PRTG. If someone renames the probe in PRTG, the platform picks that up the next time it reads.</p>',
+        '<p>Unter {ui:probes.prtg.label} siehst du jetzt die Objekt-Id und den Verbindungsstatus. Mit {ui:probes.prtg.open} gelangst du zur Probe in PRTG. Bei {ui:probes.prtg.pendingApproval} genehmigst du sie dort. Bei {ui:probes.prtg.disconnected} prüfst du den Dienst auf der Probe.</p>',
+        '<p>The {ui:probes.prtg.label} row now shows the object id and connection status. Choose {ui:probes.prtg.open} to go to the probe in PRTG. For {ui:probes.prtg.pendingApproval}, approve it there. For {ui:probes.prtg.disconnected}, check the service on the probe.</p>',
       ),
       notes: [
         L(
@@ -427,12 +427,12 @@ export const probes = {
           'The link changes nothing in PRTG. The platform only reads there.',
         ),
         L(
-          'Mit {ui:probes.prtgName.relink} wählst du ein anderes Objekt, mit {ui:probes.prtgName.unlink} unter {ui:common.moreActions} löst du die Verknüpfung. Danach heißt die Probe hier wieder wie bei der Einbindung.',
-          '{ui:probes.prtgName.relink} picks a different object, {ui:probes.prtgName.unlink} under {ui:common.moreActions} removes the link. The probe is then shown under its enrollment name again.',
+          'Mit {ui:common.moreActions} › {ui:probes.prtgName.unlink} löst du die Verknüpfung. Passt der Name weiterhin zu genau einer freien Probe, verknüpft die Plattform sie beim nächsten Abgleich erneut.',
+          'Choose {ui:common.moreActions} › {ui:probes.prtgName.unlink} to remove the link. If the name still matches exactly one available probe, the platform links it again on the next check.',
         ),
         L(
-          'Ist PRTG nicht erreichbar oder lehnt das Token ab, sagt die Zeile {ui:probes.prtgName.label} das, und die Probe steht so lange unter dem Namen bei der Einbindung da. Wurde das Objekt in PRTG gelöscht, steht das ebenfalls dort.',
-          'If PRTG cannot be reached or refuses the token, the {ui:probes.prtgName.label} row says so, and the probe is shown under its enrollment name in the meantime. If the object was deleted in PRTG, the row says that too.',
+          '{ui:probes.prtg.unknown} heißt, dass die Plattform noch keinen Status aus PRTG lesen konnte. Ist PRTG später nicht erreichbar oder lehnt das API-Token ab, siehst du den letzten bekannten Status und wie alt er ist.',
+          '{ui:probes.prtg.unknown} means the platform has not yet read a status from PRTG. If PRTG later becomes unreachable or rejects the API token, you still see the last known status and its age.',
         ),
       ],
       related: ['connect-prtg-core', 'enroll-a-probe', 'probe-details'],

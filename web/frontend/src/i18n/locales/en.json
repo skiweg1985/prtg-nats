@@ -135,8 +135,8 @@
       "certificatesMismatched_other": "{{count}} certificates do not match their keys",
       "pending_one": "One probe has an open enrollment",
       "pending_other": "{{count}} probes have an open enrollment",
-      "prtgMissing_one": "One probe is not registered in PRTG yet",
-      "prtgMissing_other": "{{count}} probes are not registered in PRTG yet",
+      "prtgMissing_one": "Check the PRTG status of one probe",
+      "prtgMissing_other": "Check the PRTG status of {{count}} probes",
       "more_one": "and one more",
       "more_other": "and {{count}} more"
     },
@@ -150,7 +150,7 @@
     "filters": {
       "helperOutdated": "Helper outdated only",
       "deviations": "With deviations only",
-      "prtgMissing": "Not in PRTG only",
+      "prtgMissing": "PRTG needs attention",
       "empty": "No probe matches these filters."
     },
     "fleet": {
@@ -391,17 +391,27 @@
     "openInvitations_one": "{{count}} open invitation",
     "openInvitations_other": "{{count}} open invitations",
     "prtg": {
-      "missingBadge": "PRTG missing",
-      "bannerTitle": "This probe is not registered in PRTG yet",
-      "bannerBody": "Two steps the platform cannot take for you: add the access key in PRTG (Setup → System Administration → Probes) and approve the connection request - without \"Approve and auto-discover\". Tick this off afterwards.",
+      "label": "PRTG status",
+      "badge": "PRTG: {{state}}",
+      "connected": "Connected",
+      "pendingApproval": "Pending approval",
+      "disconnected": "Disconnected",
+      "notFound": "Not found",
+      "ambiguous": "Multiple matches",
+      "unknown": "Unknown",
+      "registered": "Registered",
+      "notRegistered": "Not registered",
+      "approve": "Approve the probe in PRTG.",
+      "open": "Open",
+      "asOf": "Last checked: {{when}}.",
       "markDone": "Mark as registered",
       "markUndone": "Undo the mark",
-      "markedBy": "Registered in PRTG (confirmed by {{by}}, {{when}}).",
-      "alreadyMarked": "Marked as registered in PRTG.",
-      "bannerBodyMpp4": "Enter the probe's access token in PRTG under Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens. Once the probe signs in to PRTG, this notice goes away by itself.",
-      "markedByProbe": "Registered in PRTG: the probe signed in to PRTG {{when}}."
+      "markedBy": "Confirmed by {{by}}, {{when}}.",
+      "markedByProbe": "The probe signed in to PRTG {{when}}.",
+      "automatic": "With the PRTG API, the status updates automatically.",
+      "keyHint": "Add the access key in PRTG and choose “Approve”, not “Approve and auto-discover”.",
+      "tokenHint": "Enter the access token in PRTG under Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens."
     },
-    "accessKeyMarkDone": "Registered in PRTG - tick it off",
     "overlay": "Overlay",
     "overlayAdd": "Add to the overlay",
     "overlayAddTitle": "Add this probe to the overlay",
@@ -429,7 +439,6 @@
       "fallback": "Fallback: site address {{address}}"
     },
     "prtgName": {
-      "label": "PRTG link",
       "objectId": "Object id {{id}}",
       "link": "Link",
       "relink": "Change link",
@@ -443,14 +452,10 @@
       "manual": "Object id",
       "manualHint": "Or enter it by hand: open the probe in PRTG, its address ends in id=<number>.",
       "reasons": {
-        "not_configured": "Not read: the PRTG core URL or API token is missing.",
-        "not_linked": "Not linked to a probe in PRTG yet.",
         "unreachable": "PRTG cannot be reached right now.",
-        "rejected": "PRTG refused the API token.",
-        "not_found": "PRTG no longer has a probe with object id {{id}}.",
-        "ok": "—"
+        "rejected": "PRTG refused the API token."
       },
-      "unlinkConfirm": "The link to PRTG object {{id}} is removed. The probe is then shown under its enrollment name again; nothing changes in PRTG."
+      "unlinkConfirm": "This removes the link to PRTG object {{id}}. If only this probe matches the enrollment name, the platform will link it again automatically."
     },
     "removeSensorConfirm": "{{sensor}} is removed from this probe. The sensor in PRTG reports an error until it is deleted or rolled out again.",
     "removeSensorTitle": "Remove {{sensor}} from the probe?",
@@ -1401,7 +1406,7 @@
     "initialPasswordHint": "The user has to change it at first sign-in.",
     "prtg": {
       "title": "PRTG core",
-      "intro": "With an API token the platform reads the probes' names from PRTG without changing anything there.",
+      "intro": "With an API token, the platform reads probe names and status from PRTG.",
       "coreUrl": "PRTG core URL",
       "coreUrlHint": "The address of the PRTG API v2, usually port 1616.",
       "token": "API token",
@@ -1411,7 +1416,9 @@
       "caBundleHint": "Only needed when the PRTG core’s certificate comes from an internal CA.",
       "caBundleStored": "A CA bundle is stored. Leave the field empty to keep it.",
       "removeToken": "Remove token",
-      "removeCaBundle": "Remove CA bundle"
+      "removeCaBundle": "Remove CA bundle",
+      "webUrl": "PRTG web interface URL",
+      "webUrlHint": "Probe links open at this address. Leave it blank to use the PRTG core host name."
     },
     "deleteUserConfirm": "{{user}} is deleted and can no longer sign in. Their entries in the audit trail are kept."
   },
