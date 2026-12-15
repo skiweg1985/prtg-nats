@@ -145,6 +145,9 @@ const SPECS: Spec[] = [
     labelKey: 'probes.configure',
     permission: 'probe.update',
     appliesTo: () => true,
+    // Writing the configuration restarts the probe service; the detail page
+    // asks first for the same reason.
+    confirmNoteKey: 'probes.planRestartWarning',
   },
   {
     action: 'reconcile',
@@ -208,9 +211,9 @@ export function FleetActionBar({
   }
 
   function start(spec: Spec) {
-    // One probe is what the detail page does on a single click, so it happens
-    // on a single click here too. More than one is a decision worth showing
-    // the targets for first.
+    // One probe on a single click, as on the detail page, unless the action
+    // carries a note the operator has to see first. More than one is a
+    // decision worth showing the targets for first.
     if (targetsOf(spec).length > 1 || spec.confirmNoteKey) {
       setOptionChecked(spec.option?.initial ?? false)
       setConfirming(spec)

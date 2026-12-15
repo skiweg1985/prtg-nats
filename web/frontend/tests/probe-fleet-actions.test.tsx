@@ -204,6 +204,26 @@ describe('acting on a selection of probes', () => {
     expect(posted).toEqual([{ url: 'helper-update', body: { probe_ids: ['P1'] } }])
   })
 
+  it('asks before applying the configuration even to one probe', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    wrap()
+
+    await screen.findByText('mpp-berlin-01')
+    await user.click(screen.getByLabelText('berlin-01', FIELD))
+    await user.click(screen.getByRole('button', { name: 'Apply configuration' }))
+
+    // Writing the configuration restarts the probe service, as the detail
+    // page says before it starts the same job.
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/restarts the probe service/)).toBeInTheDocument()
+    expect(posted).toEqual([])
+
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await screen.findByText('job page')).toBeInTheDocument()
+    expect(posted).toEqual([{ url: 'configure', body: { probe_ids: ['P1'] } }])
+  })
+
   it('shows a newer probe package and asks before upgrading even one probe', async () => {
     server.use(
       http.get('/api/v1/probes', () =>
