@@ -282,7 +282,10 @@ async def test_plain_form_cannot_replace_an_admin_preview(
         (False, None),
         (True, None),
         (True, "nats"),
+        (True, "restart"),
+        (True, "uncommitted"),
         (False, "interrupted"),
+        (False, "rollback-interrupted"),
         (False, "missing-db"),
         (True, "disabled-admin"),
     ],
@@ -351,19 +354,43 @@ async def test_restore_across_restart(
         api, headers=HEADERS, json={**body, "confirmation": "wrong"}
     )
     assert response.status_code == 422
+    if failure == "restart":
+        docker.restart_web_api.side_effect = RuntimeError("restart refused")
     response = await client.post(api, headers=HEADERS, json=body)
     assert response.status_code == 202, response.text
     assert response.json()["status"] == "detached"
     job_id = response.json()["job_id"]
-    assert not code.matches(SETUP_CODE)
     await asyncio.sleep(0)
     docker.restart_web_api.assert_awaited_once()
+    if failure == "restart":
+        await asyncio.gather(*restore_routes._restarts)
+        assert code.matches(SETUP_CODE)
+        assert not RestoreStaging(settings).pending.exists()
+        async with session_scope() as db:
+            assert (await db.get(Job, job_id)).status == JobStatus.FAILED
+            assert await db.scalar(select(ResourceLock)) is None
+        docker.stop.assert_not_awaited()
+        return
+    assert not code.matches(SETUP_CODE)
     if not setup:
         assert (await client.post(api, json=body)).status_code == 409
         assert (await client.post("/api/v1/system/export")).status_code == 409
     assert (root / "marker").read_text() == "live"
     await dispose_engine()
-    if failure == "interrupted":
+    if failure == "uncommitted":
+        # A published request without a committed detached job is not consent.
+        with closing(sqlite3.connect(root / DATABASE)) as db:
+            db.execute("UPDATE job SET status='failed' WHERE id=?", (job_id,))
+            db.commit()
+        restore = RuntimeRestore(settings, docker)
+        assert not await restore.settle()
+        assert not restore.pending.exists()
+        assert code.matches(SETUP_CODE)
+        assert (root / "marker").read_text() == "live"
+        docker.stop.assert_not_awaited()
+        init_engine(settings)
+        return
+    if failure in ("interrupted", "rollback-interrupted"):
         interrupted = RuntimeRestore(settings, docker)
         monkeypatch.setattr(
             interrupted, "_activate", AsyncMock(side_effect=asyncio.CancelledError())
@@ -373,6 +400,10 @@ async def test_restore_across_restart(
         assert (root / "marker").read_text() == "archived"
         assert (interrupted.previous / "marker").read_text() == "live"
         assert len(provisioning.list_backups()) == 2
+        if failure == "rollback-interrupted":
+            failed = interrupted.pending / "failed"
+            failed.mkdir()
+            (root / "certs").rename(failed / "certs")
     if failure == "nats":
         docker.wait_healthy.side_effect = [
             RuntimeError("NATS refused the configuration"),
