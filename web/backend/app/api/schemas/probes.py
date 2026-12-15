@@ -17,7 +17,11 @@ from app.domain.enums import (
     SensorInstallationStatus,
     ServiceState,
 )
-from app.infrastructure.runtime_files import NATS_USERNAME_PATTERN
+from app.infrastructure.runtime_files import NAME_PATTERN, NATS_USERNAME_PATTERN
+
+
+class SensorRecoveryIn(ApiModel):
+    transaction: str = Field(pattern=NAME_PATTERN.pattern)
 
 
 class ProbeSummaryOut(ApiModel):

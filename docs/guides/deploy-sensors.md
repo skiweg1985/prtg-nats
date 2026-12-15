@@ -1,7 +1,7 @@
 ---
 title: Deploy sensors
 role: deployer
-updated: 2026-11-09
+updated: 2026-12-15
 ---
 
 # Manage sensor scripts centrally
@@ -78,8 +78,14 @@ waiting for its final commit or rollback. The active marker deliberately
 blocks another deployment of the same sensor: starting over must not overwrite
 the snapshot needed to restore the earlier state.
 
-The failed job names the sensor, probe and exact transaction and prints the
-recovery command. Copy that command unchanged, for example:
+Open the failed deployment or reconciliation job and choose **Recover
+deployment** beside the affected probe. The recovery job checks only that
+sensor and transaction. If the probe already confirmed a rollback, you can
+retry the deployment directly. Also retry if the worker stopped before it
+could record the failure.
+The probe reports the blocking transaction if one is still active.
+
+From the shell, use the transaction id from the failure, for example:
 
 ```bash
 sudo ./prtg-nats sensor recover internet-speed mpp-probe-01 \
@@ -90,13 +96,20 @@ The transaction argument is required. Under the sensor lock, the probe checks
 that this exact transaction is still active. It then restores the previous
 sensor files and managed-tool link and removes the transaction. If the commit
 had already succeeded and only its answer was lost, recovery keeps the new
-installation and completes the central assignment instead. Repeating the same
-command is safe; a different active transaction is refused without touching
-it.
+installation and completes the central assignment instead. The recovery job
+checks that the sensor is still installed before recording the assignment,
+so opening an old job cannot undo a later removal. Recovery does not send
+iperf credentials or variants. Check these separately after a first deployment.
+A different active transaction is refused without touching it.
 
-After an `OK sensor-recovered` answer, run the deployment again. Do not delete
-files below `/var/lib/prtg-nats-probe-state` by hand: doing so discards the
-snapshot that makes the rollback safe.
+If the probe reports no active transaction, the assignment stays as it is. After
+a rollback or when nothing was active, fix the original error and choose
+**Retry failed probes** on the deployment job. If the recovery outcome is
+unknown, check the management connection and choose **Run again** on the
+recovery job instead. If another transaction is active, check the latest
+deployment job for that probe. Do not delete files below
+`/var/lib/prtg-nats-probe-state` by hand: doing so discards the snapshot
+that makes the rollback safe.
 
 Once the job is green, the job page says what remains: the sensor object in
 PRTG. Its page in the interface names the script as PRTG's Script v2 dropdown

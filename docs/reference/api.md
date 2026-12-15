@@ -615,6 +615,7 @@ which sets a fresh password.
 | `POST /sensors/{name}/render-parameters` | the line to paste into PRTG |
 | `GET`/`POST /deployments` | rollouts and their outcome per probe |
 | `GET /deployments/{id}` | one rollout with its per-probe result |
+| `POST /probes/{id}/sensors/{name}/recover` | recover one interrupted deployment → job |
 
 The sensor detail carries `installations`, one entry per probe reporting the
 sensor: `{"probe", "version", "current"}`. It replaced the bare
@@ -624,6 +625,28 @@ answers "was v3, is now v4" per probe. A failed target carries `error_code`,
 `error_params` and `error_details`. The corresponding entry in the job's
 `result.failed` uses `probe`, `code`, `params` and `details`. Older records
 may lack the parameters needed to interpolate a command name.
+
+#### Recover an interrupted deployment
+
+When a transaction may need recovery, the failed entry in the deployment
+job's `result.failed` includes a `recovery` object with `sensor`, `username`
+and `transaction`. A failed `probe.reconcile` job carries the same object in
+`error_params.recovery` for a single probe or `result.failed[].params.recovery`
+for a selection. Use the probe id for that NATS account and the sensor name
+in the path. Send the exact transaction id in the body:
+
+```json
+{"transaction": "01JEXAMPLETRANSACTION"}
+```
+
+The action requires `sensor.deploy` and returns `202` with a `sensor.recover`
+job. Its `result.outcome` is `already-committed`, `rolled-back` or `no-active`.
+Only `already-committed` records the assignment, and only if the probe still
+lists the sensor. A later removal leaves the assignment untouched and fails
+the job with `probe.recovery_removed`. A different active transaction fails
+the job with `probe.recovery_conflict` and stays untouched. If the probe
+does not confirm the result after a second request, the job fails with
+`probe.recovery_unknown`. Retry that job to check the same transaction again.
 
 #### Test interfaces
 

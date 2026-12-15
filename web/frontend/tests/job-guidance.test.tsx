@@ -64,7 +64,7 @@ const server = setupServer(
         username: 'admin',
         display_name: 'admin',
         roles: ['administrator'],
-        permissions: ['job.read', 'probe.read', 'job.retry', 'iperf.manage', 'deployment.create'],
+        permissions: ['job.read', 'probe.read', 'job.retry', 'iperf.manage', 'deployment.create', 'sensor.deploy'],
         locale: 'en',
         is_development: false,
         must_change_password: false,
@@ -133,9 +133,47 @@ describe('failed rollouts', () => {
     expect(screen.getByText(de.errors.probe['request_rejected.cause'])).toBeInTheDocument()
     expect(screen.getByText(de.errors.probe['request_rejected.action'])).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Fehlgeschlagene wiederholen' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: de.jobs.recover })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Erneut/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: de.common.showTechnicalDetails }))
     expect(screen.getByText(rejected.details)).toBeVisible()
+  })
+
+  it.each([false, true])('recovers just the selected transaction (multiple: %s)', async (multiple) => {
+    await changeLanguage('en')
+    let submitted: unknown
+    server.use(
+      http.post('/api/v1/probes/P1/sensors/aruba-uplink/recover', async ({ request }) => {
+        submitted = await request.json()
+        return HttpResponse.json({ job_id: 'J2' }, { status: 202 })
+      }),
+      http.get('/api/v1/jobs/J2', () => HttpResponse.json(job({ id: 'J2', type: 'sensor.recover' }))),
+      http.get('/api/v1/jobs/J2/log', () => HttpResponse.json([])),
+    )
+    const target = {
+      ...rejected, probe: 'mpp-berlin',
+      recovery: { username: 'mpp-berlin', sensor: 'aruba-uplink', transaction: 'tx-old' },
+    }
+    rollout(multiple ? [rejected, target] : [target])
+    const button = await screen.findByRole('button', { name: 'Recover deployment' })
+    if (multiple) expect(button.closest('li')).toHaveTextContent('Berlin')
+    expect(screen.getByRole('button', { name: 'Retry failed probes' })).toBeEnabled()
+    fireEvent.click(button)
+    expect(await screen.findByRole('heading', { name: 'Recover a sensor deployment' })).toBeVisible()
+    expect(submitted).toEqual({ transaction: 'tx-old' })
+  })
+
+  it('offers the failed sensor transaction from a reconciliation job', async () => {
+    await changeLanguage('en')
+    wrap(job({
+      type: 'probe.reconcile', status: 'failed', payload: { probe: 'mpp-berlin' },
+      error_code: 'probe.request_rejected',
+      error_params: {
+        probe: 'mpp-berlin', command: 'sensor-deploy',
+        recovery: { username: 'mpp-berlin', sensor: 'aruba-uplink', transaction: 'tx-old' },
+      },
+    }))
+    expect(await screen.findByRole('button', { name: 'Recover deployment' })).toBeEnabled()
   })
 
   it('keeps the cause and action together for each target', async () => {

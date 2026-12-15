@@ -57,6 +57,7 @@ import type {
   SensorProfile,
   SensorProfileDetail,
   SensorProfileFile,
+  SensorRecovery,
   SensorSummary,
   SystemStatus,
   WebUser,
@@ -508,6 +509,17 @@ export function useJobLog(id: string | undefined) {
     queryKey: keys.jobLog(id ?? ''),
     queryFn: () => api.get<JobEvent[]>(`/jobs/${id}/log`),
     enabled: Boolean(id),
+  })
+}
+
+export function useRecoverSensor() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ probeId, sensor, transaction }: SensorRecovery & { probeId: string }) =>
+      api.post<JobAccepted>(`/probes/${probeId}/sensors/${encodeURIComponent(sensor)}/recover`, {
+        transaction,
+      }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['jobs'] }),
   })
 }
 

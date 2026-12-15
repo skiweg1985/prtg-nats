@@ -330,8 +330,11 @@ async def reconcile_on(context: JobContext, username: str) -> dict[str, Any]:
                 dry_run=False,
             )
             if outcome is not None:
+                params: dict[str, Any] = {"probe": username, "command": "sensor-deploy"}
+                if "recovery" in outcome:
+                    params["recovery"] = outcome["recovery"]
                 raise ProbeRejectedError(
-                    params={"probe": username, "command": "sensor-deploy"},
+                    params=params,
                     details=outcome.get("details"),
                 )
         applied.append(action.kind)

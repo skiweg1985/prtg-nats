@@ -486,6 +486,12 @@ export interface JobSummary {
   error_code: string | null
 }
 
+export interface SensorRecovery {
+  username: string
+  sensor: string
+  transaction: string
+}
+
 export interface JobDetail extends JobSummary {
   steps: JobStep[]
   payload: Record<string, unknown>
