@@ -183,6 +183,8 @@ export interface PrtgName {
   object_id: string | null
   enrollment_name: string | null
   name_in_prtg: string | null
+  /** PRTG's own word for the probe's connection, e.g. CONNECTED. */
+  status_in_prtg: string | null
   differs: boolean
 }
 
@@ -1006,4 +1008,50 @@ export interface SensorLogFilters {
   since?: string
   until?: string
   q?: string
+}
+
+/** The probe page's live view: path, system and service, asked on opening. */
+export interface LiveStatus {
+  measured_at: string
+  path: {
+    kind: 'core' | 'nats' | null
+    host: string | null
+    port: number | null
+    protocol: string | null
+    reachable: boolean | null
+    rtt_ms: number | null
+    overlay_mode: string
+    overlay_address: string | null
+    overlay_endpoint: string | null
+    overlay_interface_up: boolean
+    handshake_age: number | null
+    via_hub: boolean
+    direct_ok: boolean | null
+    direct_checked_at: string | null
+  }
+  system: {
+    hostname: string | null
+    addresses: string[]
+    os: string | null
+    kernel: string | null
+    arch: string | null
+    cpus: number | null
+    uptime_seconds: number | null
+    load: number[]
+    memory_total_kb: number | null
+    memory_available_kb: number | null
+    disk_total_kb: number | null
+    disk_used_kb: number | null
+    temperature_celsius: number | null
+    time_synced: boolean | null
+  }
+  service: {
+    package_version: string | null
+    state: string | null
+    substate: string | null
+    active_seconds: number | null
+    restarts: number | null
+    memory_bytes: number | null
+    journal: { at: string; priority: number | null; message: string }[]
+  }
 }

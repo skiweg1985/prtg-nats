@@ -26,6 +26,7 @@ from app.domain.enums import (
     ProbeStatus,
     ServiceState,
 )
+from app.domain.live_status import LiveStatus, parse_live_status
 from app.domain.models import (
     DesiredProbeState,
     Deviation,
@@ -53,6 +54,7 @@ from app.domain.reconciliation import (
     find_deviations,
     needs_attention,
 )
+from app.infrastructure.overlay import CORE_ADAPTER_PORT, OverlayRuntime
 from app.infrastructure.probe_helper import ProbeConnection, ProbeHelperClient
 from app.infrastructure.runtime_files import ProbeInventory, RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog, SensorDefinition
@@ -489,6 +491,32 @@ class ProbeService:
             self.connection_for(inventory)
         )
         return parse_wireless_interfaces(response)
+
+    async def live_status(self, nats_username: str) -> LiveStatus:
+        """What the probe page shows under connection, system and service.
+
+        Asked live and never stored, for the reason the radio interfaces are:
+        it is read by somebody looking at the probe now, and the path it
+        reports changes within a minute when a site loses its uplink.
+
+        The probe is told both targets and measures the one its package
+        dials. Both come from the site settings: the platform is where the
+        NATS and core addresses are decided, and a probe without the overlay
+        has no other place to learn them from.
+        """
+        inventory = self._runtime.read_probe(nats_username)
+        site = self._runtime.site_settings()
+        nats = f"{site.nats_host_ip}:{site.nats_port}" if site.nats_host_ip else None
+        core_ip = OverlayRuntime(self._settings).core_host_ip()
+        core = f"{core_ip}:{CORE_ADAPTER_PORT}" if core_ip else None
+        response = await self._helper.probe_status(
+            self.connection_for(inventory), nats=nats, core=core
+        )
+        measured_at = datetime.now(UTC)
+        # The same overlay fields probe-info carries, so the overlay page's
+        # current path is renewed by every look at the probe page as well.
+        record_overlay_state(self._runtime, inventory, response.values, measured_at)
+        return parse_live_status(response, measured_at)
 
     async def sensor_jobs(
         self, nats_username: str, sensor: str

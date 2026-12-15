@@ -200,6 +200,13 @@ working - and it means that probe's ordinary route is down and the overlay is
 the only reason you are still getting measurements. Nothing else in the
 interface would have told you.
 
+For one probe, the **Connection** card at the top of its page asks it live
+when the page opens: the path from the probe through the hub to NATS or the
+PRTG core, the round trip over the path in use, whether the direct path
+answered at the watcher's last check, and PRTG's own status for the probe
+where it is linked. "Measure again" asks once more. The same answer renews
+the path on the overlay page.
+
 `Handshake stale` means the tunnel worked and has had no handshake for more
 than three minutes. The hub reports the same thing on its own, without asking
 the probe, and the dashboard shows it as an alert: critical for a probe in

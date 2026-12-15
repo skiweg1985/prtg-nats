@@ -355,6 +355,23 @@ class ProbeHelperClient:
         """Fails unless the MPP service is active - the cheapest liveness check."""
         return await self._call(connection, HelperCommand.STATUS, timeout=30)
 
+    async def probe_status(
+        self, connection: ProbeConnection, *, nats: str | None, core: str | None
+    ) -> HelperResponse:
+        """System, MPP service, journal and the measured path, asked live.
+
+        ``nats`` and ``core`` are ``address:port``. The probe measures the
+        one its installed package dials; "-" stands for one this site has
+        not configured.
+        """
+        return await self._call(
+            connection,
+            HelperCommand.PROBE_STATUS,
+            nats or "-",
+            core or "-",
+            timeout=30,
+        )
+
     async def sensor_list(self, connection: ProbeConnection) -> HelperResponse:
         """Installed sensors with version, checksum, interfaces and helper state."""
         return await self._call(connection, HelperCommand.SENSOR_LIST, timeout=30)

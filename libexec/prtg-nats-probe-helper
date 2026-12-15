@@ -42,7 +42,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=22
+HELPER_VERSION=23
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -727,6 +727,221 @@ probe_info() {
   printf 'access_key=%s\n' \
     "$(read_scalar "${config_path}" access_key || printf 'none')"
   printf 'name=%s\n' "$(read_scalar "${config_path}" name || printf 'none')"
+}
+
+# --- Status view ------------------------------------------------------------
+#
+# What the probe page shows under "Verbindung", "System" and "MPP-Dienst":
+# read-only, asked live when somebody opens the page, so nothing here may
+# take long or change anything.
+
+# The transport prtgmpprobe 4.x is configured with, read the way the overlay
+# watcher reads it: "protocol" under [transport], quoted either way TOML
+# allows, in any case. Anything else is QUIC, its default.
+status_mpp_protocol() {
+  local config="/etc/paessler/mpprobe/prtg-probe.toml"
+  local protocol=""
+
+  [[ -r "${config}" ]] || {
+    printf 'quic'
+    return 0
+  }
+  protocol="$(awk '
+    /^[[:space:]]*\[/ { section = ($0 ~ /^[[:space:]]*\[transport\][[:space:]]*(#.*)?$/) }
+    section && /^[[:space:]]*protocol[[:space:]]*=/ {
+      value = $0
+      sub(/^[^=]*=[[:space:]]*/, "", value)
+      gsub(/["\047]/, "", value)
+      sub(/[[:space:]#].*$/, "", value)
+      print tolower(value)
+      exit
+    }' "${config}" 2>/dev/null)" || protocol=""
+  [[ "${protocol}" == "tcp" ]] || protocol="quic"
+  printf '%s' "${protocol}"
+}
+
+# The target the probe on this system dials, from the two the platform
+# names: the core's adapter for 4.x, the NATS server for 3.x. The same choice
+# the overlay watcher makes, so the page and the fallback measure one thing.
+# Prints "kind host port protocol", or nothing where neither applies.
+status_target() {
+  local nats="$1" core="$2"
+  local version="" major=""
+
+  version="$(installed_package_version)"
+  [[ "${version}" =~ ^([0-9]+)\. ]] && major="${BASH_REMATCH[1]}"
+  if [[ "${core}" != "-" && -n "${major}" ]] && ((major >= 4)); then
+    printf 'core %s %s %s\n' "${core%:*}" "${core##*:}" "$(status_mpp_protocol)"
+  elif [[ "${nats}" != "-" ]]; then
+    printf 'nats %s %s tcp\n' "${nats%:*}" "${nats##*:}"
+  fi
+}
+
+# The system figures, each from where the kernel keeps it. Every one is
+# optional: a container has no thermal zone, a minimal system no timedatectl,
+# and a missing value is reported as missing rather than failing the rest.
+print_system_fields() {
+  local os="" value=""
+
+  os="$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | head -n 1)"
+  os="${os#\"}"
+  printf 'os=%s\n' "${os%\"}"
+  printf 'kernel=%s\n' "$(uname -r 2>/dev/null)"
+  printf 'arch=%s\n' "$(uname -m 2>/dev/null)"
+  printf 'cpus=%s\n' "$(nproc 2>/dev/null || printf '')"
+  printf 'uptime=%s\n' "$(awk '{ printf "%d", $1 }' /proc/uptime 2>/dev/null)"
+  printf 'load=%s\n' "$(awk '{ print $1, $2, $3 }' /proc/loadavg 2>/dev/null)"
+  printf 'memory_total_kb=%s\n' \
+    "$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo 2>/dev/null)"
+  printf 'memory_available_kb=%s\n' \
+    "$(awk '$1 == "MemAvailable:" { print $2 }' /proc/meminfo 2>/dev/null)"
+  read -r value < <(df -Pk / 2>/dev/null | awk 'NR == 2 { print $2, $3 }') ||
+    value=""
+  printf 'disk_total_kb=%s\n' "${value%% *}"
+  printf 'disk_used_kb=%s\n' "${value##* }"
+  value=""
+  [[ -r /sys/class/thermal/thermal_zone0/temp ]] &&
+    value="$(head -c 16 /sys/class/thermal/thermal_zone0/temp 2>/dev/null)"
+  printf 'temperature_millicelsius=%s\n' "${value//[^0-9-]/}"
+  value=""
+  command -v timedatectl >/dev/null 2>&1 &&
+    value="$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
+  printf 'time_synced=%s\n' "${value:-unknown}"
+}
+
+print_service_fields() {
+  local key="" value=""
+
+  printf 'package=%s\n' "$(installed_package_version)"
+  while IFS='=' read -r key value; do
+    case "${key}" in
+      ActiveState) printf 'service_state=%s\n' "${value}" ;;
+      SubState) printf 'service_substate=%s\n' "${value}" ;;
+      ActiveEnterTimestampMonotonic)
+        printf 'service_since_monotonic_us=%s\n' "${value}" ;;
+      NRestarts) printf 'service_restarts=%s\n' "${value}" ;;
+      MemoryCurrent) printf 'service_memory_bytes=%s\n' "${value}" ;;
+    esac
+  done < <(systemctl show "${MPP_SERVICE}" -p ActiveState -p SubState \
+    -p ActiveEnterTimestampMonotonic -p NRestarts -p MemoryCurrent \
+    2>/dev/null || true)
+  # Monotonic so the age does not depend on the probe's clock being right;
+  # the uptime above is on the same clock. "%.0f", not "%d": mawk's integers
+  # stop at 2^31, which is under 36 minutes in microseconds.
+  printf 'monotonic_now_us=%s\n' \
+    "$(awk '{ printf "%.0f", $1 * 1000000 }' /proc/uptime 2>/dev/null)"
+}
+
+# The active path's round trip to the target, and the last lines the MPP
+# service logged. One Python run for both: it measures without binding to an
+# interface, so the packet takes whatever route the overlay rules give it
+# right now - the path the probe itself uses.
+#
+# The measurement is the overlay watcher's: a TCP connect, or for QUIC a
+# packet with a reserved version that every QUIC server answers with a
+# Version Negotiation and nothing else - no TLS, no session on the core.
+print_measured_fields() {
+  local kind="$1" host="$2" port="$3" protocol="$4"
+
+  command -v python3 >/dev/null 2>&1 || {
+    printf 'target_reachable=unknown\n'
+    return 0
+  }
+  # A journal that cannot be read leaves the lines out, not the measurement.
+  { journalctl -u "${MPP_SERVICE}" -n 8 -o json --no-pager 2>/dev/null || true; } |
+    python3 -c '
+import json
+import os
+import socket
+import sys
+import time
+
+kind, host, port, protocol = sys.argv[1:5]
+
+
+def measure():
+    if kind == "none":
+        return "unknown", ""
+    sock = socket.socket(
+        socket.AF_INET,
+        socket.SOCK_DGRAM if protocol == "quic" else socket.SOCK_STREAM,
+    )
+    sock.settimeout(3)
+    started = time.monotonic()
+    try:
+        if protocol != "quic":
+            sock.connect((host, int(port)))
+        else:
+            destination, source = os.urandom(8), os.urandom(8)
+            packet = b"\xc0" + bytes.fromhex("1a2a3a4a") + b"\x08" + destination
+            packet += b"\x08" + source
+            sock.sendto(packet.ljust(1200, b"\0"), (host, int(port)))
+            answer, _ = sock.recvfrom(2048)
+            if (
+                len(answer) < 23
+                or not answer[0] & 0x80
+                or answer[1:5] != b"\0\0\0\0"
+                or answer[6:14] != source
+                or answer[15:23] != destination
+            ):
+                return "false", ""
+    except OSError:
+        return "false", ""
+    finally:
+        sock.close()
+    return "true", str(round((time.monotonic() - started) * 1000))
+
+
+reachable, rtt = measure()
+print("target_reachable=" + reachable)
+print("target_rtt_ms=" + rtt)
+
+
+def clean(value, limit):
+    if isinstance(value, list):
+        value = bytes(value).decode("utf-8", "replace")
+    text = str(value or "")
+    # One record per line, fields split by tabs: neither may survive.
+    text = "".join(" " if ord(c) < 32 or c == "\x7f" else c for c in text)
+    return text[:limit].strip()
+
+
+for line in sys.stdin:
+    try:
+        entry = json.loads(line)
+        at = int(entry.get("__REALTIME_TIMESTAMP", "0")) // 1000000
+    except (ValueError, TypeError):
+        continue
+    print(
+        "journal\tat=%d\tpriority=%s\tmessage=%s"
+        % (at, clean(entry.get("PRIORITY"), 1), clean(entry.get("MESSAGE"), 240))
+    )
+' "${kind}" "${host}" "${port}" "${protocol}" 2>/dev/null ||
+    printf 'target_reachable=unknown\n'
+}
+
+probe_status() {
+  local nats="$1" core="$2"
+  local kind="none" host="" port="" protocol=""
+  local pattern='^([0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]{1,5}|-)$'
+
+  [[ "${nats}" =~ ${pattern} ]] || die "Invalid NATS address"
+  [[ "${core}" =~ ${pattern} ]] || die "Invalid core address"
+  read -r kind host port protocol < <(status_target "${nats}" "${core}") ||
+    kind="none"
+
+  printf 'OK probe-status\n'
+  print_overlay_fields
+  printf 'overlay_checked=%s\n' "$(overlay_state_value CHECKED)"
+  printf 'target_kind=%s\n' "${kind}"
+  printf 'target_host=%s\n' "${host}"
+  printf 'target_port=%s\n' "${port}"
+  printf 'target_protocol=%s\n' "${protocol}"
+  printf 'addresses=%s\n' "$(own_addresses)"
+  printf 'hostname=%s\n' "$(hostname 2>/dev/null || printf 'none')"
+  print_system_fields
+  print_service_fields
+  print_measured_fields "${kind}" "${host}" "${port}" "${protocol}"
 }
 
 install_ca() {
@@ -5477,6 +5692,12 @@ case "${command_name}" in
   probe-info)
     [[ -z "${argument_one:-}" ]] || die "probe-info takes no arguments"
     probe_info
+    ;;
+  probe-status)
+    [[ -n "${argument_one:-}" && -n "${argument_two:-}" &&
+      -z "${argument_three:-}" ]] ||
+      die "probe-status requires a NATS and a core address, or - for none"
+    probe_status "${argument_one}" "${argument_two}"
     ;;
   stage)
     [[ -n "${argument_one:-}" && -n "${argument_two:-}" &&

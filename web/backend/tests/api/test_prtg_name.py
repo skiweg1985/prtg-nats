@@ -516,6 +516,9 @@ async def test_the_current_name_is_read_by_object_id(
         "object_id": "2041",
         "enrollment_name": "berlin-01",
         "name_in_prtg": "Berlin Office",
+        # PRTG's word for the connection, shown on the probe page's
+        # connection card beside the path the probe measured.
+        "status_in_prtg": "CONNECTED",
         "differs": True,
     }
     (request,) = prtg.requests

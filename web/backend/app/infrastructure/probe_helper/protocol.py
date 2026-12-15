@@ -131,7 +131,17 @@ FIELD_SEPARATOR = "\t"
 # handshakes stop. overlay-remove no longer leaves the NATS rule of a probe in
 # mode "on" behind, and the watcher is no longer replaced by a truncated copy
 # when the disk is full.
-CURRENT_HELPER_VERSION = 22
+#
+# Version 22 routes prtgmpprobe 4.x to the PRTG core's probe adapter over the
+# overlay: overlay-configure takes the core's address, and the watcher
+# measures whichever of NATS and the core the installed package dials.
+#
+# Version 23 adds probe-status, the live view on the probe page: the system
+# figures, the MPP service with its last journal lines, and the round trip
+# to NATS or the core over the path the probe uses right now. A probe below
+# 23 refuses it as unknown, which the page reports as the helper being
+# behind.
+CURRENT_HELPER_VERSION = 23
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
 # current version so a probe that is merely a version or two behind is not
@@ -140,6 +150,8 @@ OVERLAY_HELPER_VERSION = 9
 # The return channel requests arrived with version 11, its service with 12
 # and the heartbeat with 13, asked for separately for the same reason.
 RETURN_CHANNEL_HELPER_VERSION = 13
+# probe-status, the live view on the probe page.
+STATUS_HELPER_VERSION = 23
 
 # Where a variant's files land on the probe. The helper builds the same path
 # from its own validated tokens - this side only needs to know it, because the
@@ -176,6 +188,7 @@ class HelperCommand(StrEnum):
 
     STATUS = "status"
     PROBE_INFO = "probe-info"
+    PROBE_STATUS = "probe-status"
     STAGE = "stage"
     WRITE_CONFIG = "write-config"
     INSTALL_CA = "install-ca"

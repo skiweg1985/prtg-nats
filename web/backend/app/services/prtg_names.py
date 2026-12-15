@@ -34,6 +34,9 @@ class PrtgName:
     object_id: str | None
     enrollment_name: str | None
     name_in_prtg: str | None = None
+    # What PRTG says about the probe's connection - CONNECTED,
+    # PENDING_APPROVAL, PROBE_DISCONNECTED - as PRTG spells it.
+    status_in_prtg: str | None = None
 
     @property
     def differs(self) -> bool:
@@ -87,7 +90,7 @@ class PrtgNameService:
             return PrtgName("unreachable", object_id, enrollment)
         if probe is None:
             return PrtgName("not_found", object_id, enrollment)
-        return PrtgName("ok", object_id, enrollment, probe.name)
+        return PrtgName("ok", object_id, enrollment, probe.name, probe.status)
 
     async def names_for_all(
         self, inventories: list[ProbeInventory]
