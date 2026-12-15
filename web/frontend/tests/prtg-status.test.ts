@@ -23,7 +23,7 @@ describe('PRTG status in the fleet', () => {
     ['disconnected', 'danger', true],
     ['not_found', 'warn', true],
     ['ambiguous', 'warn', true],
-    ['unknown', 'neutral', true],
+    ['unknown', 'neutral', false],
     ['registered', 'ok', false],
     ['not_registered', 'warn', true],
   ] as const)('presents %s and matches the dashboard count', (state, tone, attention) => {

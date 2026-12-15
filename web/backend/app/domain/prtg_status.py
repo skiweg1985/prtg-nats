@@ -34,7 +34,7 @@ class PrtgStatus:
 
     @property
     def needs_attention(self) -> bool:
-        return self.state not in ("connected", "registered")
+        return self.state not in ("connected", "registered", "unknown")
 
 
 def normalise_prtg_status(raw: str | None) -> PrtgObservation:

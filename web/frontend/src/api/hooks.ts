@@ -2,6 +2,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseQueryOptions,
 } from '@tanstack/react-query'
 
@@ -192,10 +193,29 @@ export function useSystemStatus() {
   })
 }
 
+// Polling refreshes just the list or detail, unlike a mutation that invalidates
+// the whole probes key. A link made by the worker also changes the page title.
+function refreshPrtgNames(client: QueryClient, rows: ProbeSummary[], previous: ProbeSummary[]) {
+  const before = new Map(previous.map((row) => [row.id, row.prtg]))
+  let changed = false
+  for (const { id, prtg } of rows) {
+    const old = before.get(id)
+    if (!old || (old.object_id === prtg?.object_id && old.state === prtg?.state)) continue
+    void client.invalidateQueries({ queryKey: keys.probePrtgName(id) })
+    changed = true
+  }
+  if (changed) void client.invalidateQueries({ queryKey: keys.prtgNames })
+}
+
 export function useProbes() {
   return useQuery({
     queryKey: keys.probes,
-    queryFn: () => api.get<ProbeSummary[]>('/probes'),
+    queryFn: async ({ client, queryKey }) => {
+      const rows = await api.get<ProbeSummary[]>('/probes')
+      const previous = client.getQueryData<ProbeSummary[]>(queryKey)
+      if (previous) refreshPrtgNames(client, rows, previous)
+      return rows
+    },
     refetchInterval: LIVE_REFETCH_MS,
   })
 }
@@ -203,13 +223,19 @@ export function useProbes() {
 /** PRTG can approve or disconnect a probe even when no job is running. */
 export function probeRefetchInterval(detail: ProbeDetail | undefined) {
   if (detail?.summary.running_job_id) return LIVE_REFETCH_MS
+  // Match the worker's default cadence; its configured interval is server-only.
   return detail?.prtg?.source === 'api' ? 60_000 : (false as const)
 }
 
 export function useProbe(id: string | undefined) {
   return useQuery({
     queryKey: keys.probe(id ?? ''),
-    queryFn: () => api.get<ProbeDetail>(`/probes/${id}`),
+    queryFn: async ({ client, queryKey }) => {
+      const detail = await api.get<ProbeDetail>(`/probes/${id}`)
+      const previous = client.getQueryData<ProbeDetail>(queryKey)
+      if (previous) refreshPrtgNames(client, [detail.summary], [previous.summary])
+      return detail
+    },
     enabled: Boolean(id),
     refetchInterval: (query) => probeRefetchInterval(query.state.data),
   })

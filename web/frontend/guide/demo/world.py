@@ -50,7 +50,7 @@ class ProbeSpec:
     platform: str
     hostname: str
     package: str
-    # Explicit links only. The sync discovers Hamburg by its enrolment name.
+    # Explicit links only. The sync discovers Hamburg by its enrollment name.
     prtg_object_id: str | None
     # Some probes were registered before the API was configured.
     prtg_registered: bool = False

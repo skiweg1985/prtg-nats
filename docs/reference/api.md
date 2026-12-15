@@ -1,7 +1,7 @@
 ---
 title: REST API
 role: developer
-updated: 2026-12-15T07:50:10Z
+updated: 2026-12-15
 ---
 
 # REST API
@@ -170,8 +170,8 @@ A failed read leaves `state` and `checked_at` intact. Only `CONNECTED` and
 `PENDING_APPROVAL` map to `connected` and `pending_approval`; other connection
 states, including `PROBE_DISCONNECTED`, count as `disconnected`. The dashboard
 excludes platform states `pending` and `enrolled` from `probe_prtg_missing`.
-It counts the remaining probes unless they are `connected` or, in manual
-mode, `registered`.
+It counts the remaining probes unless their PRTG state is `unknown`,
+`connected` or, in manual mode, `registered`.
 
 `PATCH /probes/{id}` still accepts `prtg_registered`. `true` records who
 marked the probe and when, `false` clears the registration and omitting it
@@ -375,16 +375,25 @@ core directly. The periodic status sync reads the list once for all probes.
 | `PUT /probes/{id}/prtg-link` | `probe.update` | `{"object_id": "2041"}` - checked against PRTG and against the other links, then stored in the inventory. Audited as `probe.prtg_link` |
 | `DELETE /probes/{id}/prtg-link` | `probe.update` | remove the link. Audited as `probe.prtg_unlink` |
 
-`web_url` defaults to the HTTPS address of the core host without its API port
-or path. Send `null` or an empty string to reset an override. Changing
-`core_url` clears the cached observations.
+`core_url` requires HTTPS. `web_url` accepts HTTP or HTTPS and is used only
+for browser links. It defaults to the HTTPS address of the core host without
+its API port or path. Send `null` or an empty string to reset an override.
 
-The sync links a probe automatically if exactly one available PRTG object
-matches its enrolment name. It records `probe.prtg_link` as `system`. More
-than one match gives `ambiguous`; no match gives `not_found`. A linked id
-missing from PRTG also gives `not_found` and stays linked. A manual link
-updates the cached status immediately. Unlinking clears it to `unknown` until
-the next sync, when the same name matching rules apply again.
+Changing `core_url` clears cached observations. Changing the host or port of
+an existing core also clears all links and previously declined object ids.
+Each removed link generates a `probe.prtg_unlink` audit event. The next sync
+matches probes by name on the new core. Changing only the token, CA bundle
+or `web_url` preserves links and declined ids.
+
+The sync links a probe automatically when its enrollment name identifies one
+unlinked probe here and one available object in PRTG. It records
+`probe.prtg_link` as `system`. Duplicate names on either side give
+`ambiguous`. No match gives `not_found`. A linked id missing from PRTG also
+gives `not_found` and stays linked.
+
+`DELETE` resets the status to `unknown` until the next sync and prevents
+automatic linking to that object for this probe. A manual `PUT` clears the
+declined id and updates the cached status immediately.
 
 A name answer carries `state`, `object_id`, `enrollment_name`, `name_in_prtg`,
 `status_in_prtg` (PRTG's own word for the probe's connection, such as

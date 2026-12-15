@@ -455,7 +455,7 @@
         "unreachable": "PRTG ist gerade nicht erreichbar.",
         "rejected": "PRTG hat das API-Token abgelehnt."
       },
-      "unlinkConfirm": "Die Verknüpfung mit dem PRTG-Objekt {{id}} wird gelöst. Stimmt der Name nur bei dieser Probe überein, wird sie automatisch wieder verknüpft."
+      "unlinkConfirm": "Du löst die Verknüpfung mit dem PRTG-Objekt {{id}}. Du kannst die Probe später wieder manuell mit diesem Objekt verknüpfen."
     },
     "removeSensorConfirm": "{{sensor}} wird von dieser Probe entfernt. Der Sensor in PRTG meldet danach einen Fehler, bis er gelöscht oder neu ausgerollt ist.",
     "removeSensorTitle": "{{sensor}} von der Probe entfernen?",

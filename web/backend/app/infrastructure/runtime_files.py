@@ -573,7 +573,7 @@ class RuntimeFileStore:
 
         write_probe_inventory() rewrites the whole file, and these are written
         by other paths: the overlay peer by its own job, the host override at
-        enrolment, the PRTG object id when the probe is linked. Losing the
+        enrollment, the PRTG object id when the probe is linked. Losing the
         first two would strand the probe behind its own tunnel, or point it
         at a name its site cannot resolve; losing the link would make a
         renamed PRTG object impossible to find by name.

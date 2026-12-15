@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 
 import httpx
@@ -62,8 +62,14 @@ class PrtgStatusSync:
             self.last_attempt = PrtgAttempt("not_configured", datetime.now(UTC), None)
             return
 
+        links = {
+            entry.nats_username: entry.prtg_object_id
+            for entry in self._runtime.read_all_probes()
+        }
         try:
-            client = PrtgCoreClient(core, transport=self._transport)
+            client = PrtgCoreClient(
+                core, transport=self._transport, warn_on_failure=False
+            )
             probes = await client.list_probes()
         except (PrtgRejectedError, PrtgUnreachableError, OSError) as exc:
             failure = PrtgAttempt(
@@ -77,67 +83,84 @@ class PrtgStatusSync:
                 or previous.outcome != failure.outcome
                 or previous.core_url != core.core_url
             ):
+                reason = str(exc) if isinstance(exc, OSError) else exc.details
+                if exc.__cause__ is not None:
+                    reason = str(exc.__cause__) or reason
                 logger.warning(
                     "PRTG status sync: %s",
                     failure.outcome,
-                    extra={
-                        "reason": type(exc).__name__
-                        if isinstance(exc, OSError)
-                        else exc.details
-                    },
+                    extra={"reason": reason or str(exc)},
                 )
             self.last_attempt = failure
             return
 
-        # A settings change during a slow request must not link objects from
-        # the previous core into the new one.
-        if self._store.read() != core:
-            return
         checked_at = datetime.now(UTC)
-        await self._cache(probes, checked_at)
+        # A probe retired while the core was answering must stay retired.
+        usernames = links.keys() & self._runtime.list_probe_usernames()
+        claimed: dict[str, str] = {}
+        try:
+            async with session_scope() as db:
+                records = await inventory_records(db, usernames) if usernames else {}
+                # Check both the core and the links after the last await. A
+                # manual change during the read must win over the old result.
+                if self._store.read() != core:
+                    return
+                audit = AuditWriter(db, AuditContext(principal=None, source_ip=None))
+                self._cache(probes, checked_at, links, records, audit, claimed)
+        except Exception:
+            # SQLite can roll back observations and audit events, not files.
+            for username, object_id in claimed.items():
+                logger.error(
+                    "Failed to commit audit for automatic PRTG link: %s -> %s",
+                    username,
+                    object_id,
+                )
+            raise
         self.last_attempt = PrtgAttempt("ok", checked_at, core.core_url)
 
-    async def _cache(self, probes: list[PrtgProbe], checked_at: datetime) -> None:
-        usernames = self._runtime.list_probe_usernames()
-        if not usernames:
-            return
+    def _cache(
+        self,
+        probes: list[PrtgProbe],
+        checked_at: datetime,
+        links: dict[str, str | None],
+        records: dict[str, ProbeRecord],
+        audit: AuditWriter,
+        claimed: dict[str, str],
+    ) -> None:
         by_id = {probe.object_id: probe for probe in probes}
+        inventories = self._runtime.read_all_probes()
+        unlinked = Counter(
+            entry.probe_name for entry in inventories if not entry.prtg_object_id
+        )
+        taken = {entry.prtg_object_id for entry in inventories}
+        available: dict[str, list[PrtgProbe]] = defaultdict(list)
+        for probe in probes:
+            if probe.object_id not in taken:
+                available[probe.name].append(probe)
 
-        async with session_scope() as db:
-            records = await inventory_records(db, usernames)
-            # Read links after the last await so a manual choice made while
-            # waiting for SQLite wins over the automatic match.
-            inventories = self._runtime.read_all_probes()
-            taken = {entry.prtg_object_id for entry in inventories}
-            available: dict[str, list[PrtgProbe]] = defaultdict(list)
-            for probe in probes:
-                if probe.object_id not in taken:
-                    available[probe.name].append(probe)
-
-            audit = AuditWriter(db, AuditContext(principal=None, source_ip=None))
-            for entry in inventories:
-                record = records.get(entry.nats_username)
-                if record is None:
-                    continue  # enrolled during this pass
-                if entry.prtg_object_id:
-                    # A deleted object stays linked. A namesake must never
-                    # silently replace the object an operator chose.
-                    found = by_id.get(entry.prtg_object_id)
-                elif entry.probe_name and (matches := available.get(entry.probe_name)):
-                    if len(matches) > 1:
-                        record.prtg_status = "ambiguous"
-                        record.prtg_status_checked_at = checked_at
-                        continue
+        for entry in inventories:
+            username = entry.nats_username
+            record = records.get(username)
+            if record is None or links[username] != entry.prtg_object_id:
+                continue
+            # A deleted object stays linked. A namesake must never silently
+            # replace the object an operator chose.
+            found = by_id.get(entry.prtg_object_id) if entry.prtg_object_id else None
+            if not entry.prtg_object_id and entry.probe_name:
+                matches = available[entry.probe_name]
+                if unlinked[entry.probe_name] > 1 or len(matches) > 1:
+                    record.prtg_status = "ambiguous"
+                    record.prtg_status_checked_at = checked_at
+                    continue
+                if matches and matches[0].object_id != record.prtg_declined_object_id:
                     found = matches[0]
                     if not self._claim(record, found, audit):
                         continue
-                    del available[found.name]
-                else:
-                    found = None
-                record.prtg_status = (
-                    normalise_prtg_status(found.status) if found else "not_found"
-                )
-                record.prtg_status_checked_at = checked_at
+                    claimed[username] = found.object_id
+            record.prtg_status = (
+                normalise_prtg_status(found.status) if found else "not_found"
+            )
+            record.prtg_status_checked_at = checked_at
 
     def _claim(self, record: ProbeRecord, match: PrtgProbe, audit: AuditWriter) -> bool:
         try:

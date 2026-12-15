@@ -82,12 +82,14 @@ class PrtgProbe:
     status: str | None
 
 
-def _https_base(value: str, field_name: str) -> str:
+def _base_url(value: str, field_name: str) -> str:
     candidate = value.strip().rstrip("/")
+    # Only core_url receives the API token. web_url is a browser link.
+    schemes = ("http", "https") if field_name == "web_url" else ("https",)
     try:
         parts = urlsplit(candidate)
         if (
-            parts.scheme == "https"
+            parts.scheme in schemes
             and parts.hostname
             and parts.port != 0
             and parts.username is None
@@ -95,18 +97,19 @@ def _https_base(value: str, field_name: str) -> str:
             and not parts.fragment
             and not any(char.isspace() for char in candidate)
         ):
-            return f"https://{parts.netloc}{parts.path}"
+            return f"{parts.scheme}://{parts.netloc}{parts.path}"
     except ValueError:
         # urlsplit and parts.port reject malformed IPv6 addresses and ports.
         pass
+    expected = " or ".join(scheme.upper() for scheme in schemes)
     raise ValidationFailedError(
-        fields=[field_name], details="expected an HTTPS base URL for PRTG"
+        fields=[field_name], details=f"expected an {expected} base URL for PRTG"
     )
 
 
 def normalise_core_url(value: str) -> str:
     """Remove any ``/api/v2`` an operator pasted along with the address."""
-    return _https_base(value, "core_url").removesuffix(API_PREFIX)
+    return _base_url(value, "core_url").removesuffix(API_PREFIX)
 
 
 def _default_web_url(core_url: str | None) -> str | None:
@@ -201,7 +204,7 @@ class PrtgCoreStore:
             # Older clients omit this field. Keep an override, not a computed
             # default that would pin the previous core's host.
             web_url = read_env_file(self.settings_path).get("WEB_URL")
-        web = _https_base(web_url, "web_url") if web_url else ""
+        web = _base_url(web_url, "web_url") if web_url else ""
         bundle = (
             validate_ca_bundle(ca_bundle) if ca_bundle and not clear_ca_bundle else None
         )
@@ -236,12 +239,14 @@ class PrtgCoreClient:
         settings: PrtgCoreSettings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        warn_on_failure: bool = True,
     ) -> None:
         if not settings.core_url or not settings.token:
             raise PrtgNotConfiguredError()
         self._base_url = settings.core_url + API_PREFIX
         self._token = settings.token
         self._transport = transport
+        self._warn_on_failure = warn_on_failure
         # Built eagerly so a broken bundle fails here, not on the first read.
         self._verify: ssl.SSLContext | bool = (
             ssl.create_default_context(cafile=str(settings.ca_bundle_path))
@@ -315,14 +320,15 @@ class PrtgCoreClient:
             # the network behind this platform. It stays in the server log;
             # clients, jobs and the audit trail get the kind of failure.
             # The periodic sync warns on transitions, not every failed read.
-            logger.debug(
-                "PRTG core unreachable",
-                extra={
-                    "error": type(exc).__name__,
-                    "reason": str(exc),
-                    "path": path,
-                },
-            )
+            if self._warn_on_failure:
+                logger.warning(
+                    "PRTG core unreachable",
+                    extra={
+                        "error": type(exc).__name__,
+                        "reason": str(exc),
+                        "path": path,
+                    },
+                )
             raise PrtgUnreachableError(
                 details=f"the PRTG core did not answer ({type(exc).__name__})"
             ) from exc

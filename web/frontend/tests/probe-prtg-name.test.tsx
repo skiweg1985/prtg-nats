@@ -1,6 +1,6 @@
 import { FIELD } from './field-query'
 import { QueryClient } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
@@ -8,6 +8,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { AppProviders } from '@/app/providers'
+import { keys } from '@/api/hooks'
 import type { PrtgStatus } from '@/api/types'
 import { SettingsPage } from '@/features/misc/Pages'
 import { ProbeDetailPage } from '@/features/probes/ProbeDetailPage'
@@ -157,7 +158,7 @@ function wrap(path: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
+  render(
     <AppProviders client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
@@ -168,6 +169,7 @@ function wrap(path: string) {
       </MemoryRouter>
     </AppProviders>,
   )
+  return client
 }
 
 async function prtgRow() {
@@ -176,6 +178,27 @@ async function prtgRow() {
 }
 
 describe('the name in PRTG on the probe page', () => {
+  it('updates the title when a detail poll discovers an automatic link', async () => {
+    prtg = { ...CONNECTED, state: 'unknown', object_id: null, object_url: null }
+    server.use(
+      http.get('/api/v1/probes/P1/prtg-name', () => {
+        const answer = prtg.object_id
+          ? { name_in_prtg: 'Berlin Office', differs: true }
+          : { state: 'not_linked', object_id: null, name_in_prtg: null }
+        return HttpResponse.json(nameAnswer(answer))
+      }),
+    )
+    const client = wrap('/probes/P1')
+    await screen.findByRole('heading', { name: 'berlin-01' })
+    await waitFor(() => {
+      expect(client.getQueryData(keys.probePrtgName('P1'))).toMatchObject({ state: 'not_linked' })
+    })
+
+    prtg = CONNECTED
+    await act(() => client.refetchQueries({ queryKey: keys.probe('P1'), exact: true }))
+    expect(await screen.findByRole('heading', { name: 'Berlin Office' })).toBeInTheDocument()
+  })
+
   it('is the one name the page shows once the probe is linked', async () => {
     server.use(
       http.get('/api/v1/probes/P1/prtg-name', () =>

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Request, status
@@ -33,7 +34,7 @@ from app.infrastructure.prtg_core import PrtgCoreStore
 from app.infrastructure.runtime_files import ProbeInventory, RuntimeFileStore
 from app.persistence.models.inventory import ProbeRecord
 from app.services.audit import AuditWriter
-from app.services.probes import ProbeService
+from app.services.probes import ProbeService, inventory_records
 from app.services.prtg_names import NameState, PrtgName, PrtgNameService
 
 router = APIRouter(prefix="/prtg", tags=["prtg"])
@@ -94,6 +95,11 @@ def _settings_out(store: PrtgCoreStore) -> PrtgSettingsOut:
     )
 
 
+def _core_address(url: str | None) -> tuple[str | None, int]:
+    parts = urlsplit(url or "")
+    return parts.hostname, parts.port or 443
+
+
 @router.get("/settings", response_model=PrtgSettingsOut)
 async def read_prtg_settings(
     store: PrtgStoreDep,
@@ -106,6 +112,7 @@ async def read_prtg_settings(
 async def write_prtg_settings(
     payload: PrtgSettingsIn,
     store: PrtgStoreDep,
+    runtime: RuntimeDep,
     db: DbSession,
     audit: AuditDep,
     _: Annotated[PrincipalDep, Depends(require_permission(Permission.SYSTEM_SETTINGS))],
@@ -125,12 +132,31 @@ async def write_prtg_settings(
     )
     after = _settings_out(store)
     if before.core_url != after.core_url:
-        # An object id on a different core says nothing about this probe.
-        await db.execute(
-            update(ProbeRecord)
-            .where(ProbeRecord.prtg_status.is_not(None))
-            .values(prtg_status=None, prtg_status_checked_at=None)
+        reset = update(ProbeRecord).values(
+            prtg_status=None, prtg_status_checked_at=None
         )
+        # Object ids belong to one core. Keep inventory links on initial
+        # setup, but never carry them over to another host or port.
+        if before.core_url and _core_address(before.core_url) != _core_address(
+            after.core_url
+        ):
+            links = {
+                entry.nats_username: entry.prtg_object_id
+                for entry in runtime.read_all_probes()
+                if entry.prtg_object_id
+            }
+            for username in links:
+                runtime.write_probe_prtg_object_id(username, "")
+            if links:
+                records = await inventory_records(db, links)
+                for username, object_id in links.items():
+                    _audit_link(
+                        audit, "probe.prtg_unlink", records[username], object_id, None
+                    )
+            reset = reset.values(prtg_declined_object_id=None)
+        else:
+            reset = reset.where(ProbeRecord.prtg_status.is_not(None))
+        await db.execute(reset)
     # Audit URLs and flags only. The token must never enter the audit trail.
     audit.record(
         action="prtg.settings.update",
@@ -291,6 +317,7 @@ async def link_prtg_object(
     """Link the probe to its PRTG object, after PRTG confirmed the id."""
     record, inventory = await _probe(probe_id, probes, runtime)
     linked = await names.link(inventory, payload.object_id)
+    record.prtg_declined_object_id = None
     record.prtg_status = normalise_prtg_status(linked.status_in_prtg)
     record.prtg_status_checked_at = datetime.now(UTC)
     _audit_link(
@@ -309,7 +336,10 @@ async def unlink_prtg_object(
     _: Annotated[PrincipalDep, Depends(require_permission(Permission.PROBE_UPDATE))],
 ) -> None:
     record, inventory = await _probe(probe_id, probes, runtime)
+    if not inventory.prtg_object_id:
+        return  # A repeated DELETE must not forget a previous unlink.
     names.unlink(inventory)
+    record.prtg_declined_object_id = inventory.prtg_object_id
     record.prtg_status = None
     record.prtg_status_checked_at = None
     _audit_link(audit, "probe.prtg_unlink", record, inventory.prtg_object_id, None)

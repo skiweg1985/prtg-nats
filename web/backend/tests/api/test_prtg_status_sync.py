@@ -18,7 +18,14 @@ from app.persistence.models.audit import AuditEvent
 from app.persistence.models.inventory import ProbeObservedState, ProbeRecord
 from app.workers.prtg_status_sync import PrtgStatusSync
 from tests.api.test_probe_access_key import sign_in
-from tests.api.test_prtg_name import FakePrtg, configure, prtg_item
+from tests.api.test_prtg_name import (
+    FakePrtg,
+    configure,
+    link,
+    probe_ids,
+    prtg_item,
+    self_signed_pem,
+)
 from tests.conftest import write_probe_inventory
 
 
@@ -59,12 +66,14 @@ async def test_one_read_matches_ids_then_free_exact_names_and_audits_once(
 ) -> None:
     runtime = RuntimeFileStore(settings)
     cases = [
-        # username, enrolment name, stored object id, expected state
+        # username, enrollment name, stored object id, expected state
         ("north", "North", "101", "connected"),
         ("east", "East", "102", "pending_approval"),
         ("south", "South", "103", "disconnected"),
         ("west", "West", None, "connected"),
         ("centre", "Central", None, "ambiguous"),
+        ("old-a", "Old", None, "ambiguous"),
+        ("old-b", "Old", None, "ambiguous"),
         ("new", "New", None, "not_found"),
         ("deleted", "Old", "999", "not_found"),
         ("claimed", "Renamed", None, "not_found"),
@@ -115,6 +124,135 @@ async def test_one_read_matches_ids_then_free_exact_names_and_audits_once(
     assert event.after_state == {"prtg_object_id": "104"}
 
 
+async def test_unlink_survives_sync_until_an_operator_links_again(
+    client: AsyncClient,
+    settings: Settings,
+    sync: PrtgStatusSync,
+    db: AsyncSession,
+) -> None:
+    write_probe_inventory(settings.project_dir, "west", probe_name="West")
+    await sign_in(client)
+    await configure(client)
+    await sync.run_once()
+    probe_id = (await probe_ids(client))["west"]
+    url = f"/api/v1/probes/{probe_id}"
+    for _ in range(2):
+        assert (await client.delete(f"{url}/prtg-link")).status_code == 204
+    await sync.run_once()
+    status = (await client.get(url)).json()["prtg"]
+    assert status["object_id"] is None
+    assert status["state"] == "not_found"
+    assert await db.scalar(select(ProbeRecord.prtg_declined_object_id)) == "104"
+
+    await link(client, probe_id, "104")
+    assert await db.scalar(select(ProbeRecord.prtg_declined_object_id)) is None
+    assert (await client.get(url)).json()["prtg"]["object_id"] == "104"
+
+
+@pytest.mark.parametrize(
+    "new_core", ["https://other.example.test:1616", "https://prtg.example.test:8443"]
+)
+async def test_only_switching_cores_forgets_links_and_declines(
+    client: AsyncClient,
+    settings: Settings,
+    sync: PrtgStatusSync,
+    core: FakePrtg,
+    db: AsyncSession,
+    new_core: str,
+) -> None:
+    for name in ("West", "East", "South"):
+        write_probe_inventory(settings.project_dir, name.lower(), probe_name=name)
+    await sign_in(client)
+    await configure(client)
+    await sync.run_once()
+    ids = await probe_ids(client)
+    removed = await client.delete(f"/api/v1/probes/{ids['east']}/prtg-link")
+    assert removed.status_code == 204
+    runtime = RuntimeFileStore(settings)
+
+    await configure(client, token="replacement", ca_bundle=self_signed_pem())
+    assert runtime.read_probe("west").prtg_object_id == "104"
+    assert runtime.read_probe("south").prtg_object_id == "103"
+    decline = select(ProbeRecord.prtg_declined_object_id).where(
+        ProbeRecord.nats_username == "east"
+    )
+    assert await db.scalar(decline) == "102"
+
+    await configure(client, core_url=new_core, clear_ca_bundle=True)
+    assert all(entry.prtg_object_id is None for entry in runtime.read_all_probes())
+    assert await db.scalar(decline) is None
+    rows = (await client.get("/api/v1/probes")).json()
+    assert all(row["prtg"]["state"] == "unknown" for row in rows)
+    events = await db.scalars(
+        select(AuditEvent).where(AuditEvent.action == "probe.prtg_unlink")
+    )
+    assert {event.object_id for event in events} == set(ids.values())
+
+    # One old id now belongs to a different probe; another was declined here.
+    core.probes = [
+        prtg_item("104", "Elsewhere"),
+        prtg_item("201", "West"),
+        prtg_item("102", "East"),
+    ]
+    await sync.run_once()
+    assert runtime.read_probe("west").prtg_object_id == "201"
+    assert runtime.read_probe("east").prtg_object_id == "102"
+    assert runtime.read_probe("south").prtg_object_id is None
+
+
+async def test_manual_changes_during_a_slow_read_win_over_its_result(
+    client: AsyncClient, settings: Settings, sync: PrtgStatusSync
+) -> None:
+    write_probe_inventory(settings.project_dir, "west", probe_name="West")
+    write_probe_inventory(settings.project_dir, "east", probe_name="East")
+    await sign_in(client)
+    await configure(client)
+    await sync.run_once()
+    ids = await probe_ids(client)
+
+    async def slow_read(_: httpx.Request) -> httpx.Response:
+        await link(client, ids["west"], "103")
+        removed = await client.delete(f"/api/v1/probes/{ids['east']}/prtg-link")
+        assert removed.status_code == 204
+        return httpx.Response(200, json=[])
+
+    worker = PrtgStatusSync(
+        settings=settings,
+        runtime=RuntimeFileStore(settings),
+        transport=httpx.MockTransport(slow_read),
+    )
+    await worker.run_once()
+    rows = (await client.get("/api/v1/probes")).json()
+    assert {row["nats_username"]: row["prtg"]["state"] for row in rows} == {
+        "west": "disconnected",
+        "east": "unknown",
+    }
+
+
+async def test_failed_commit_logs_the_link_that_survived_in_the_inventory(
+    client: AsyncClient,
+    settings: Settings,
+    sync: PrtgStatusSync,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_probe_inventory(settings.project_dir, "west", probe_name="West")
+    await sign_in(client)
+    await configure(client)
+
+    async def fail(_: AsyncSession) -> None:
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(AsyncSession, "commit", fail)
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await sync.run_once()
+    assert RuntimeFileStore(settings).read_probe("west").prtg_object_id == "104"
+    assert any(
+        level == logging.ERROR and "west" in message and "104" in message
+        for _, level, message in caplog.record_tuples
+    )
+
+
 async def test_an_outage_ages_the_cache_and_only_warns_on_transition(
     client: AsyncClient,
     settings: Settings,
@@ -163,10 +301,13 @@ async def test_an_outage_ages_the_cache_and_only_warns_on_transition(
                 assert status["stale"]
                 assert status["last_attempt"] == outcome
                 assert status["last_attempt_at"] != old["last_attempt_at"]
-    assert [r.getMessage() for r in caplog.records if "prtg" in r.name] == [
+    warnings = [r for r in caplog.records if "prtg" in r.name]
+    assert [r.getMessage() for r in warnings] == [
         "PRTG status sync: unreachable",
         "PRTG status sync: rejected",
     ]
+    assert warnings[0].reason == "connection refused"
+    assert warnings[1].reason == "HTTP 403"
     core.fail = None
     await sync.run_once()
     recovered = await read()
@@ -213,5 +354,5 @@ async def test_overview_uses_the_same_source_as_the_list(
     assert east["prtg"]["registered_by"] == "admin"
     assert east["prtg"]["object_url"] is None
     await configure(client, core_url="https://other.example.test:1616")
-    assert await count() == 5  # all unknown until the new core has answered
+    assert await count() == 0  # all unknown until the new core has answered
     assert len(core.requests) == 1

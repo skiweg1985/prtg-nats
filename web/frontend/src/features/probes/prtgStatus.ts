@@ -25,7 +25,7 @@ export function prtgPresentation(status: PrtgStatus) {
 /** Match the dashboard: enrollment has to finish before PRTG needs attention. */
 export function needsPrtgAttention({ status, prtg }: Pick<ProbeSummary, 'status' | 'prtg'>) {
   if (status === 'pending' || status === 'enrolled' || !prtg) return false
-  return prtg.state !== 'connected' && prtg.state !== 'registered'
+  return prtg.state !== 'unknown' && prtg.state !== 'connected' && prtg.state !== 'registered'
 }
 
 /** Candidates carry the core's raw connection state, unlike linked probes. */

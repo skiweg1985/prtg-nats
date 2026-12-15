@@ -85,8 +85,9 @@ are the same.
 
 PRTG has no GID to look the probe id up by, so the name in PRTG is read by the
 **Objekt-Id** / **object id**, the number PRTG shows in the probe's address.
-The platform links a probe automatically if exactly one available object
-matches its enrollment name. Otherwise an operator can choose the object.
+Automatic linking requires a unique enrollment name among unlinked probes
+here and one available object with that name in PRTG. Otherwise an operator
+can choose the object.
 The **PRTG status** row shows the connection and the linked object id. If
 PRTG cannot be reached, show the last reading and its age. Only installations
 without API access use **Mark as registered**.

@@ -132,11 +132,11 @@ connection settings and restart `prtg.mpprobe.service` on the host.
 
 With [PRTG API access](../reference/configuration.md#prtg-core), check
 **PRTG status** under **Identity**. After approval, look for **Connected**.
-The platform links a probe automatically if exactly one available object
-matches its enrollment name. For **Multiple matches** or **Not found**, use
-**Link** to choose the right probe. If the previous object has disappeared,
-choose **More actions** > **Change link** instead. **Open** takes you to the
-linked object in PRTG.
+The platform links a probe automatically when its enrollment name matches
+one unlinked probe here and one available object in PRTG. If you see
+**Multiple matches** or **Not found**, use **Link** to choose the right
+probe. If the previous object has disappeared, choose **More actions** >
+**Change link** instead. **Open** takes you to the linked object in PRTG.
 
 Without API access, choose **Mark as registered** on the probe page or in
 the access key dialog after approval. A `prtgmpprobe` 4.x probe reports its

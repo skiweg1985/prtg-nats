@@ -1,7 +1,7 @@
 ---
 title: Configuration reference
 role: operator
-updated: 2026-12-15T07:50:10Z
+updated: 2026-12-15
 ---
 
 # Configuration reference
@@ -140,13 +140,13 @@ without it means every probe has to be put on the overlay again.
 
 Set up the optional read-only API under **Settings → PRTG core**. With a
 core URL and token, the platform reads probe names and connection states from
-PRTG. Without them, it uses the enrolment name and the registration recorded
+PRTG. Without them, it uses the enrollment name and the registration recorded
 here. The connection settings live in the runtime, outside `.env`.
 
 | Setting | Description | Default |
 | --- | --- | --- |
 | core URL | The PRTG API v2 address, `https://` only, e.g. `https://prtg.example.test:1616`. A trailing `/api/v2` is removed | – |
-| web URL (`web_url`) | HTTPS base address of the classic PRTG interface for links to `probe.htm`, e.g. `https://ui.example.test:8443`. Clear it to use the default | `https://` and the core host, without its API port or path |
+| web URL (`web_url`) | HTTP or HTTPS base address of the classic PRTG interface for links to `probe.htm`, e.g. `https://ui.example.test:8443`. Clear it to use the default | `https://` and the core host, without its API port or path |
 | API token | An API key created in PRTG; read access is enough. Sent as `Authorization: Bearer` | – |
 | CA bundle | PEM certificates that issued the core's certificate, for a core with an internal CA | system trust store |
 
@@ -157,21 +157,28 @@ checked as a whole before anything is written: a refused URL or CA bundle
 leaves the stored settings as they were. Changing the settings needs
 `system.settings`.
 
-TLS is always verified. A core whose certificate comes from an internal CA
-needs that CA as the bundle, and the URL has to name the host the certificate
-was issued for - an address is refused by the verification when the
-certificate names only a host.
+The platform sends the token only to the API and always verifies its TLS
+certificate. If an internal CA issued the certificate, supply that CA in the
+bundle. Use the host name on the certificate in the core URL. An IP address
+will fail verification if the certificate lists only a host name.
 
 **How probes are linked.** PRTG does not expose the probe GUID. Every minute
 by default, the platform reads the list of PRTG probes, following all pages.
-For each unlinked probe it looks for an exact match for the enrolment name
-among objects not already linked here. A single match links automatically.
-If several match, choose one on the probe page. You can also enter the
+It links probes automatically when an enrollment name matches exactly one
+unlinked probe here and one available object in PRTG. If several match on
+either side, choose the object on the probe page. You can also enter the
 object id, the number after `id=` in the PRTG address.
 
 The link lives in the probe inventory as `PRTG_OBJECT_ID`. It survives a
 rename in PRTG. If the object disappears, the platform keeps the link until
-you change or remove it. The next sync checks unlinked probes by name again.
+you change or remove it. When you remove a link, the platform skips that
+object for this probe on subsequent checks. Linking the probe manually clears
+that choice.
+
+Object ids are specific to a core. Changing the host or port of the configured
+core removes all links, records each removal in the audit and clears all
+declined ids. The next sync matches probes by name on the new core. Changing
+only the API token, CA bundle or web URL preserves links and declined ids.
 
 If the core stops answering or rejects the token, the last observation stays
 visible with its original timestamp. After three sync intervals it counts as

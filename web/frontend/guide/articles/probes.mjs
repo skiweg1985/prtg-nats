@@ -355,8 +355,8 @@ export const probes = {
         'Check the PRTG status and choose the right probe when several names match.',
       ),
       lead: L(
-        'Hat genau eine freie Probe in PRTG denselben Namen wie bei der Einbindung, verknüpft die Plattform sie automatisch. Die Verknüpfung gilt für die Objekt-Id und bleibt erhalten, wenn du die Probe in PRTG umbenennst.',
-        'If exactly one available probe in PRTG matches the enrollment name, the platform links it automatically. The link uses the object id and survives a rename in PRTG.',
+        'Die Plattform verknüpft Probes automatisch, wenn der Name bei der Einbindung hier und in PRTG auf jeweils genau eine freie Probe passt. Die Verknüpfung gilt für die Objekt-Id und bleibt erhalten, wenn du die Probe in PRTG umbenennst.',
+        'The platform links probes automatically when the enrollment name matches exactly one unlinked probe here and one available probe in PRTG. The link uses the object id and survives a rename in PRTG.',
       ),
       role: 'operator',
       keywords: L(
@@ -427,8 +427,8 @@ export const probes = {
           'The link changes nothing in PRTG. The platform only reads there.',
         ),
         L(
-          'Mit {ui:common.moreActions} › {ui:probes.prtgName.unlink} löst du die Verknüpfung. Passt der Name weiterhin zu genau einer freien Probe, verknüpft die Plattform sie beim nächsten Abgleich erneut.',
-          'Choose {ui:common.moreActions} › {ui:probes.prtgName.unlink} to remove the link. If the name still matches exactly one available probe, the platform links it again on the next check.',
+          'Mit {ui:common.moreActions} › {ui:probes.prtgName.unlink} löst du die Verknüpfung. Die Plattform verknüpft diese Probe nicht mehr automatisch mit demselben Objekt. Du kannst es jederzeit wieder auswählen.',
+          'Choose {ui:common.moreActions} › {ui:probes.prtgName.unlink} to remove the link. The platform will no longer link this probe to the same object automatically. You can still select it manually.',
         ),
         L(
           '{ui:probes.prtg.unknown} heißt, dass die Plattform noch keinen Status aus PRTG lesen konnte. Ist PRTG später nicht erreichbar oder lehnt das API-Token ab, siehst du den letzten bekannten Status und wie alt er ist.',

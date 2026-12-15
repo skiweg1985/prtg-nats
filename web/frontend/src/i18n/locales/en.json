@@ -455,7 +455,7 @@
         "unreachable": "PRTG cannot be reached right now.",
         "rejected": "PRTG refused the API token."
       },
-      "unlinkConfirm": "This removes the link to PRTG object {{id}}. If only this probe matches the enrollment name, the platform will link it again automatically."
+      "unlinkConfirm": "This removes the link to PRTG object {{id}}. You can link the probe to this object again manually."
     },
     "removeSensorConfirm": "{{sensor}} is removed from this probe. The sensor in PRTG reports an error until it is deleted or rolled out again.",
     "removeSensorTitle": "Remove {{sensor}} from the probe?",

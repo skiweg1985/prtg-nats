@@ -857,8 +857,8 @@ show_probe() {
     "$(read_optional_env_value "${inventory}" PROBE_ID)"
   printf 'Access key:      %s\n' \
     "$(read_optional_env_value "${inventory}" ACCESS_KEY)"
-  # The link a person confirmed in the web interface. The name PRTG shows
-  # for it is read there; the shell holds no PRTG token and does not ask.
+  # The web platform links probes by name or by manual selection. Only it
+  # reads the current name from PRTG; the shell holds no PRTG token.
   prtg_object_id="$(read_optional_env_value "${inventory}" PRTG_OBJECT_ID)"
   [[ -z "${prtg_object_id}" ]] ||
     printf 'PRTG object id:  %s\n' "${prtg_object_id}"

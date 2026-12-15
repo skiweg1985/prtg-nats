@@ -930,7 +930,7 @@ def backdate(database: Path, timeline: Timeline) -> None:
     a deployment's targets with the deployment - so a job never starts before
     it was created.
     """
-    connection = sqlite3.connect(database)
+    connection = sqlite3.connect(database, timeout=30)
     connection.row_factory = sqlite3.Row
     try:
         tables = [

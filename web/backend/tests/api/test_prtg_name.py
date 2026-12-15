@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import logging
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -179,15 +180,17 @@ async def test_the_token_is_kept_private_and_never_returned(
     assert TOKEN not in events.text
 
 
+@pytest.mark.parametrize(
+    "ui", ["https://ui.example.test:8443/prtg", "http://ui.example.test"]
+)
 async def test_web_url_follows_the_core_unless_overridden(
-    client: AsyncClient, settings: Settings
+    client: AsyncClient, settings: Settings, ui: str
 ) -> None:
     await sign_in(client)
     await configure(client, core_url="https://[2001:db8::1]:1616/api/v2")
     assert (await client.get("/api/v1/prtg/settings")).json()[
         "web_url"
     ] == "https://[2001:db8::1]"
-    ui = "https://ui.example.test:8443/prtg"
     saved = await client.put("/api/v1/prtg/settings", json={"web_url": ui + "/"})
     assert saved.json()["web_url"] == ui
     assert f"WEB_URL={ui}\n" in PrtgCoreStore(settings).settings_path.read_text()
@@ -640,6 +643,7 @@ async def test_why_the_core_is_unreachable_stays_in_the_server_log(
     session_factory: async_sessionmaker[AsyncSession],
     project_dir: Path,
     prtg: FakePrtg,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The exception text names hosts, addresses and paths of the network
     behind the platform. Clients, jobs and the audit trail get the kind of
@@ -662,6 +666,11 @@ async def test_why_the_core_is_unreachable_stays_in_the_server_log(
     assert "ConnectError" in answer.text
     assert "192.0.2.77" not in answer.text
     assert "internal-proxy" not in answer.text
+    assert any(
+        event.levelno == logging.WARNING
+        and "internal-proxy" in getattr(event, "reason", "")
+        for event in caplog.records
+    )
 
 
 async def test_a_refused_token_is_its_own_reason(
