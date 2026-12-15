@@ -3,6 +3,29 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.5 - test version (2026-12-15)
+
+This test version on `dev` lets you install `prtgmpprobe` 4.x directly on a
+new probe. Existing 3.x probes stay on 3.x until you choose to migrate them.
+
+- The enrollment wizard checks the PRTG probe adapter before suggesting 4.x.
+  The new probe needs a supported OS and a route to the adapter, directly or
+  through the overlay. Helper 28 provisions it without a NATS account. Use
+  the 3.x filter in the probe list to plan migrations.
+- For 3.x, the platform verifies that the new configuration has connected to
+  NATS before committing it. An old connection no longer counts as success.
+- The dashboard guides you through setup until the first probe connects to
+  PRTG. You can reopen the checklist from the guide.
+- After a sensor rollout, the job links to any remaining setup steps. You
+  can assign or remove measurement endpoints on the probe and update outdated
+  helpers from the rollout dialog.
+- Cancelling a job as a worker starts it no longer overwrites the running
+  job's status. The result reflects whether the worker actually stopped.
+- Probe deviations show actual and expected values separately. Informational
+  hints no longer inflate the count of problems on the probe page.
+
+There is no database migration from `v0.2.0-dev.4`.
+
 ## 0.2.0-dev.4 - test version (2026-12-15)
 
 This test version on `dev` lets you choose which versions an installation
