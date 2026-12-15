@@ -1729,7 +1729,28 @@
     "running": "Running",
     "running_unknown": "unknown - built without a version stamp; the next ./prtg-nats update fills it in",
     "checkout": "Code on the host",
-    "branch": "Update channel",
+    "channel": "Update channel",
+    "offered": "Latest version in the channel",
+    "channel_change": "Change channel",
+    "channels": {
+      "stable": {
+        "name": "Stable",
+        "hint": "Released versions only. For production installations."
+      },
+      "preview": {
+        "name": "Preview",
+        "hint": "Test versions ahead of a release, and every release. For test installations."
+      },
+      "development": {
+        "name": "Development",
+        "hint": "Every new state of development, without a release. For development and test systems."
+      }
+    },
+    "channel_dialog": {
+      "title": "Choose the update channel",
+      "legend": "Which versions should this installation get?",
+      "note": "Nothing is installed now. If the new channel has an older version than the one installed, the next update comes once the channel has caught up."
+    },
     "checkout_dir": "Installation directory",
     "checked_at": "Last checked",
     "dirty": "modified",
@@ -1743,11 +1764,16 @@
       "update_available": "Update available",
       "rebuild_pending": "Rebuild pending",
       "unreachable": "Repository unreachable",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "channel_behind": "Channel catching up"
     },
     "rebuild_pending": {
       "title": "The host holds newer code than is running",
       "body": "Somebody has pulled on this host without rebuilding, so the stack still runs the older code. Rebuilding installs what the installation directory already holds; nothing is fetched or moved."
+    },
+    "channel_behind": {
+      "title": "The channel has no newer version yet",
+      "body": "What is installed is newer than the latest version in the {{channel}} channel. Once the channel catches up, the update appears here."
     },
     "dirty_blocks": {
       "title": "The installation directory has uncommitted changes",

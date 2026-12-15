@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -23,6 +24,11 @@ from app.persistence.session import session_scope
 from app.services.stack_update import StackUpdateService
 
 logger = get_logger(__name__)
+
+# Retired: the channel chosen on the Updates page decides now. Still looked
+# for, so an installation that set it learns why it no longer has an effect
+# instead of wondering.
+_RETIRED_BRANCH_VARIABLE = "PRTG_NATS_WEB_UPDATE_BRANCH"
 
 
 class UpdateCheck:
@@ -37,6 +43,14 @@ class UpdateCheck:
         return self._settings.update_check_interval_seconds > 0
 
     async def start(self) -> None:
+        if os.environ.get(_RETIRED_BRANCH_VARIABLE):
+            logger.warning(
+                "update branch variable ignored",
+                extra={
+                    "variable": _RETIRED_BRANCH_VARIABLE,
+                    "hint": "choose the update channel on the Updates page",
+                },
+            )
         if not self.enabled:
             logger.info("update check disabled")
             return
@@ -81,13 +95,16 @@ class UpdateCheck:
             logger.debug("update check skipped", extra={"reason": readiness.reason})
             return
 
-        result = await service.probe()
+        async with session_scope() as db:
+            channel = await service.channel(db)
+        result = await service.probe(channel=channel)
         async with session_scope() as db:
             await service.record(db, result)
 
         logger.info(
             "update check completed",
             extra={
+                "channel": result.channel,
                 "branch": result.branch,
                 "reachable": result.reachable,
                 "behind": len(result.commits),

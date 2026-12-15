@@ -29,7 +29,9 @@ const BASE = {
   running_version: '',
   checkout_commit: 'aaaaaaaaaaaa1111',
   checkout_dirty: false,
+  channel: 'stable',
   remote_commit: 'aaaaaaaaaaaa1111',
+  remote_version: 'v0.1.0',
   branch: 'main',
   state: 'current',
   reachable: true,
@@ -490,5 +492,64 @@ describe('UpdatesPage', () => {
 
     expect(await screen.findByText('Up to date')).toBeInTheDocument()
     expect(screen.queryByText('Last updated from here')).not.toBeInTheDocument()
+  })
+})
+
+describe('UpdatesPage update channel', () => {
+  it('names the channel and the version it offers', async () => {
+    await changeLanguage('en')
+    renderPage()
+
+    expect(await screen.findByText('Stable')).toBeInTheDocument()
+    expect(screen.getByText('v0.1.0')).toBeInTheDocument()
+  })
+
+  it('does not offer a channel that is behind as an update', async () => {
+    /**
+     * Switched from development to stable: the newest release is older than
+     * what is installed. Installing it would be a downgrade, so the page says
+     * the channel is catching up and offers no button.
+     */
+    await changeLanguage('en')
+    version = {
+      ...BASE,
+      state: 'channel_behind',
+      remote_commit: 'cccccccccccc3333',
+    }
+    renderPage()
+
+    expect(await screen.findByText('Channel catching up')).toBeInTheDocument()
+    expect(screen.getByText('The channel has no newer version yet')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /install/i })).not.toBeInTheDocument()
+  })
+
+  it('saves another channel and shows what it offers', async () => {
+    await changeLanguage('en')
+    let sent: unknown = null
+    server.use(
+      http.put('/api/v1/system/update/channel', async ({ request }) => {
+        sent = await request.json()
+        version = { ...BASE, channel: 'preview', remote_version: 'v0.2.0-dev.2' }
+        return HttpResponse.json(version)
+      }),
+    )
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change channel' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByLabelText(/Preview/))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => expect(sent).toEqual({ channel: 'preview' }))
+    expect(await screen.findByText('v0.2.0-dev.2')).toBeInTheDocument()
+  })
+
+  it('hides the channel choice from someone who may not update', async () => {
+    await changeLanguage('en')
+    permissions = ['system.read']
+    renderPage()
+
+    expect(await screen.findByText('Stable')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change channel' })).not.toBeInTheDocument()
   })
 })

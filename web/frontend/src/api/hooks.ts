@@ -15,6 +15,7 @@ import type {
   BackupFile,
   Capabilities,
   StackVersion,
+  UpdateChannel,
   Certificate,
   Dashboard,
   Deployment,
@@ -156,6 +157,18 @@ export function useCheckForUpdate() {
     onSuccess: (data) => {
       client.setQueryData(keys.stackVersion, data)
       void client.invalidateQueries({ queryKey: keys.capabilities })
+    },
+  })
+}
+
+/** Choose the update channel. Answers with what the new channel offers. */
+export function useSetUpdateChannel() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (channel: UpdateChannel) =>
+      api.put<StackVersion>('/system/update/channel', { channel }),
+    onSuccess: (data) => {
+      client.setQueryData(keys.stackVersion, data)
     },
   })
 }

@@ -1,7 +1,7 @@
 ---
 title: The stack updates itself from a container that outlives it
 role: developer
-updated: 2026-11-08
+updated: 2026-12-15
 status: accepted
 ---
 
@@ -151,3 +151,19 @@ proxy. The updater therefore compares what the proxy reads with the file bound
 into it after the recreate, and recreates the proxy alone when they differ.
 For those few seconds the page is not served at all; every update that leaves
 the configuration alone keeps the waiting page.
+
+## Addendum 2026-12-15: update channels
+
+This addendum supersedes "updates to the tip of the branch" in
+[Decision](#decision). An installation follows an update channel instead of a
+branch: *Stable* takes the newest release tag on `main`, *Preview* the newest
+tag including test versions, *Development* the tip of `dev`. The operator
+chooses it on the *Updates* page; `PRTG_NATS_WEB_UPDATE_BRANCH` is retired.
+
+The mechanics above stay. The checkout still moves on its branch with
+`--ff-only`, now to the tag's commit rather than the tip, which works because
+release tags sit on `main` and `main` is merged back into `dev`. An update
+never goes back: a channel whose newest version does not contain the checkout
+offers nothing until it has caught up, and the updater refuses such a target
+before it moves anything. Running migrations backwards is not something the
+rollback in [Where the rollback stops](#where-the-rollback-stops) can do.

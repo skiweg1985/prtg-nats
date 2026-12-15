@@ -142,3 +142,11 @@ class AlertSeverity(StrEnum):
     INFO = "info"
     WARNING = "warning"
     CRITICAL = "critical"
+
+
+class UpdateChannel(StrEnum):
+    """Which versions this installation takes when it updates itself."""
+
+    STABLE = "stable"  # release tags on main
+    PREVIEW = "preview"  # test version tags on dev, and releases
+    DEVELOPMENT = "development"  # the tip of dev, commit by commit

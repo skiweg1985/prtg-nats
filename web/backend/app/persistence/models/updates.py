@@ -33,15 +33,23 @@ class StackVersion(Base, IdMixin, TimestampMixin):
 
     __tablename__ = "stack_version"
 
-    # Which branch this installation follows.
+    # The channel the check looked at, and the branch that channel moves.
+    channel: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     # What the checkout on the host is at.
     checkout_commit: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     # Whether that checkout has uncommitted changes. An update refuses to run
     # over them, so this decides whether the button is offered at all.
     checkout_dirty: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    # What the branch has at its tip.
+    # What the channel offers: the branch tip, or the commit of its newest tag
+    # together with the tag's name.
     remote_commit: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    remote_version: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # How that commit relates to the checkout: newer, same, behind, unknown,
+    # or empty when the channel offers nothing. Only newer (or unknown, which
+    # the update settles once it has fetched) is an update; behind is a
+    # channel that has not caught up with what is installed.
+    remote_relation: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     # Whether the repository answered at all. False with an empty error never
     # happens; false with a reason is a deploy key that no longer works, and
     # the interface has to say so rather than show "up to date".
