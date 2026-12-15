@@ -159,7 +159,7 @@
     "mpp3": {
       "title_one": "{{count}} Probe läuft noch mit Probe-Software 3.x",
       "title_other": "{{count}} Probes laufen noch mit Probe-Software 3.x",
-      "body": "Ab Version 128 nimmt PRTG keine Probes über NATS mehr an. Wähle die Probes aus und stelle sie über die Aktionen auf 4.x um – einzeln oder mehrere auf einmal. Die Probe-Id bleibt dabei erhalten.",
+      "body": "Ab Version 128 nimmt PRTG keine Probes über NATS mehr an. Wähle die Probes aus und stelle sie über die Aktionen auf 4.x um; die Probe-Id bleibt erhalten.",
       "show": "Nur diese zeigen",
       "showAll": "Alle zeigen"
     },
@@ -263,6 +263,7 @@
       "step1": {
         "title": "1. Was aus dieser Probe wird",
         "intro": "Auf der Probe passiert hier noch nichts, es geht nur um ihren Namen und ihr NATS-Konto.",
+        "introMpp4": "Auf der Probe passiert hier noch nichts, es geht nur um ihren Namen und ihre Probe-Software.",
         "submit": "Befehl erzeugen",
         "creating": "Wird erzeugt…"
       },

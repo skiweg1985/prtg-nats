@@ -353,7 +353,11 @@ function InvitationForm({
           })
         }}
       >
-        <p className="text-ink-2 text-sm">{t('probes.enroll.step1.intro')}</p>
+        <p className="text-ink-2 text-sm">
+          {mppMajor === 4
+            ? t('probes.enroll.step1.introMpp4')
+            : t('probes.enroll.step1.intro')}
+        </p>
 
         <Field
           label={t('probes.enroll.fields.account')}

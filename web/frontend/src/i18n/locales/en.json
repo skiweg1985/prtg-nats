@@ -159,7 +159,7 @@
     "mpp3": {
       "title_one": "{{count}} probe still runs probe software 3.x",
       "title_other": "{{count}} probes still run probe software 3.x",
-      "body": "From release 128 on, PRTG no longer accepts probes over NATS. Select the probes and move them to 4.x from the actions - one at a time or several at once. The probe id is kept.",
+      "body": "From release 128 on, PRTG no longer accepts probes over NATS. Select the probes and move them to 4.x from the actions; the probe id is kept.",
       "show": "Show only these",
       "showAll": "Show all"
     },
@@ -263,6 +263,7 @@
       "step1": {
         "title": "1. What this probe becomes",
         "intro": "Nothing reaches the probe yet; this only decides its name and its NATS account.",
+        "introMpp4": "Nothing reaches the probe yet; this only decides its name and its probe software.",
         "submit": "Create the command",
         "creating": "Creating…"
       },
