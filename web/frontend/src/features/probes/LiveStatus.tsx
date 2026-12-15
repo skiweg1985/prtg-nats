@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Network, Radio, RefreshCw, ScrollText, Server, type LucideIcon } from 'lucide-react'
 
-import { useProbeLiveStatus, useProbePrtgName } from '@/api/hooks'
-import type { LiveStatus, PrtgName } from '@/api/types'
+import { useProbeLiveStatus } from '@/api/hooks'
+import type { LiveStatus } from '@/api/types'
 import { ApiError } from '@/api/client'
 import {
   Button,
@@ -45,7 +45,6 @@ export function LiveStatusCards({
 }) {
   const { t } = useTranslation()
   const status = useProbeLiveStatus(probeId)
-  const prtg = useProbePrtgName(probeId)
 
   const action = (
     <span className="flex items-center gap-3">
@@ -104,7 +103,6 @@ export function LiveStatusCards({
         <PathLine status={status.data} />
         <dl className="px-4 pb-1">
           <PathRows status={status.data} />
-          <PrtgStatusRow name={prtg.data} />
         </dl>
       </Card>
       <SystemCard system={system} />
@@ -297,32 +295,6 @@ function PathRows({ status }: { status: LiveStatus }) {
         </>
       )}
     </>
-  )
-}
-
-/** PRTG's own word for the connection, read through the probe's PRTG link. */
-function PrtgStatusRow({ name }: { name: PrtgName | undefined }) {
-  const { t } = useTranslation()
-  if (!name || name.state !== 'ok' || !name.status_in_prtg) return null
-  const known: Record<string, Tone> = {
-    CONNECTED: 'ok',
-    PENDING_APPROVAL: 'warn',
-    PROBE_DISCONNECTED: 'danger',
-  }
-  const tone = known[name.status_in_prtg] ?? 'neutral'
-  return (
-    <DetailRow label={t('probes.live.inPrtg')}>
-      <span className="flex flex-wrap items-center gap-x-2">
-        <StatusText tone={tone}>
-          {t(`probes.live.prtgStates.${name.status_in_prtg}`, {
-            defaultValue: name.status_in_prtg,
-          })}
-        </StatusText>
-        {name.object_id && (
-          <Mono className="text-ink-3">{t('probes.live.objectId', { id: name.object_id })}</Mono>
-        )}
-      </span>
-    </DetailRow>
   )
 }
 

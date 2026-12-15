@@ -91,16 +91,6 @@ const server = setupServer(
     }),
   ),
   http.get('/api/v1/probes/P1/status', () => HttpResponse.json(STATUS)),
-  http.get('/api/v1/probes/P1/prtg-name', () =>
-    HttpResponse.json({
-      state: 'ok',
-      object_id: '30899',
-      enrollment_name: 'berlin-01',
-      name_in_prtg: 'Berlin',
-      status_in_prtg: 'CONNECTED',
-      differs: true,
-    }),
-  ),
 )
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'bypass' }))
@@ -133,9 +123,6 @@ describe('the live status of a probe', () => {
     expect(screen.getByText('Via the tunnel')).toBeInTheDocument()
     expect(screen.getByText('Signed in')).toBeInTheDocument()
     expect(screen.getByText('Unreachable')).toBeInTheDocument()
-    // PRTG's own word, beside the tunnel's: both say connected here.
-    const inPrtg = (await screen.findByText('Status in PRTG')).parentElement
-    expect(within(inPrtg as HTMLElement).getByText('Connected')).toBeInTheDocument()
   })
 
   it('leaves the hub out when the probe goes direct', async () => {

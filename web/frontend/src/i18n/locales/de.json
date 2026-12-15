@@ -513,13 +513,6 @@
       "unreachable": "Nicht erreichbar",
       "unknown": "Unbekannt",
       "checked": "geprüft {{time}}",
-      "inPrtg": "Status in PRTG",
-      "objectId": "Objekt-Id {{id}}",
-      "prtgStates": {
-        "CONNECTED": "Verbunden",
-        "PENDING_APPROVAL": "Wartet auf Freigabe",
-        "PROBE_DISCONNECTED": "Getrennt"
-      },
       "os": "Betriebssystem",
       "uptime": "Laufzeit",
       "load": "Last",
