@@ -126,6 +126,27 @@ class AlertOut(ApiModel):
     acknowledged_at: datetime | None = None
 
 
+class SetupStepOut(ApiModel):
+    key: str
+    state: Literal["done", "open", "unknown"]
+    optional: bool
+    detail: str | None
+    probe_id: str | None
+    object_url: str | None
+
+
+class SetupChecklistOut(ApiModel):
+    """How far the first setup has come; see app/domain/setup_checklist.py.
+
+    ``completed_at`` is set once, when the first probe PRTG really sees was
+    noticed, and never cleared: the interface hides the checklist from then
+    on, whatever happens to that probe later.
+    """
+
+    completed_at: datetime | None
+    steps: list[SetupStepOut]
+
+
 class DashboardOut(ApiModel):
     """Everything the landing page needs, in one request.
 
@@ -147,6 +168,7 @@ class DashboardOut(ApiModel):
     alerts: list[AlertOut]
     recent_jobs: list[JobSummaryOut]
     recent_audit: list[AuditEventOut]
+    setup: SetupChecklistOut
 
 
 # --- Sensors ----------------------------------------------------------------

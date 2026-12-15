@@ -744,6 +744,37 @@ export interface Dashboard {
   alerts: Alert[]
   recent_jobs: JobSummary[]
   recent_audit: AuditEvent[]
+  /** Absent from a backend older than the checklist, as during a stack update. */
+  setup?: SetupChecklist
+}
+
+export type SetupStepKey =
+  | 'sign_in'
+  | 'stack'
+  | 'prtg_core'
+  | 'probe_enrolled'
+  | 'probe_connected'
+  | 'first_sensor'
+
+/** One step of the first-setup checklist. "unknown" means the evidence is
+    missing or too old to say - neither done nor left undone. */
+export interface SetupStep {
+  key: SetupStepKey
+  state: 'done' | 'open' | 'unknown'
+  optional: boolean
+  /** Why the step stands where it does, as a code the interface words. */
+  detail: string | null
+  /** The probe the step is about, whose page is where to carry on. */
+  probe_id: string | null
+  /** PRTG's own page for that probe, when the API knows it. */
+  object_url: string | null
+}
+
+export interface SetupChecklist {
+  /** Set once, when the first probe PRTG really sees was noticed; never
+      cleared, so a later outage does not bring the checklist back. */
+  completed_at: string | null
+  steps: SetupStep[]
 }
 
 /**

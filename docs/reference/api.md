@@ -93,6 +93,16 @@ with a backoff rather than leaving the log where it stopped.
 `GET /dashboard` is one call on purpose. A dashboard assembled from eight
 parallel requests is eight chances to show a half-drawn page.
 
+Its `setup` field is the first-setup checklist: `steps`, each with a `key`
+(`sign_in`, `stack`, `prtg_core`, `probe_enrolled`, `probe_connected`,
+`first_sensor`), a `state` of `done`, `open` or `unknown`, an `optional` flag,
+a `detail` code saying why, and where it applies the `probe_id` and PRTG's
+`object_url`. `completed_at` is set the first time a probe counts as
+connected - `CONNECTED` in PRTG with an API token, otherwise confirmed as
+registered and currently working - and is never cleared, so the milestone
+steps stay `done` after a later outage. The answer to the first request that
+sees the milestone writes it, in the `setting` table under `setup_checklist`.
+
 The JetStream backup and the runtime export cover different things, and the
 second one matters more: message data can be lost, a CA key cannot. The export
 holds the CA and its key, the certificates, the accounts, the inventory, the

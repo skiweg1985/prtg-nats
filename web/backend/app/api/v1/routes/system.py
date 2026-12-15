@@ -32,6 +32,8 @@ from app.api.schemas.system import (
     JetStreamOut,
     JobSummaryOut,
     NatsStateOut,
+    SetupChecklistOut,
+    SetupStepOut,
     SiteSettingsOut,
     StackChannelRequest,
     StackCommitOut,
@@ -48,12 +50,15 @@ from app.core.errors import (
 from app.core.logging import get_logger
 from app.core.permissions import Permission
 from app.domain.enums import JobStatus
+from app.domain.setup_checklist import SetupInputs
 from app.infrastructure.certificates import CertificateInfo
 from app.infrastructure.nats import NatsServerState
+from app.infrastructure.prtg_core import PrtgCoreStore
 from app.persistence.models.jobs import Job
 from app.services.auth import Principal
 from app.services.jobs import JobRequest, ResourceRef
 from app.services.provisioning import ProvisioningService
+from app.services.setup_checklist import setup_checklist
 from app.services.stack_update import (
     StackUpdateService,
     installed_release_note,
@@ -193,6 +198,7 @@ async def dashboard(
     probes: ProbeServiceDep,
     nats: NatsDep,
     settings: SettingsDep,
+    db: DbSession,
     _: Annotated[object, Depends(require_permission(Permission.SYSTEM_READ))],
 ) -> DashboardOut:
     connected = await nats.connected_users()
@@ -200,6 +206,18 @@ async def dashboard(
         connected, expected_ca_sha256=service.expected_ca_fingerprint()
     )
     data = await service.dashboard(summaries)
+    core = PrtgCoreStore(settings).read()
+    setup = await setup_checklist(
+        db,
+        SetupInputs(
+            site_configured=data.system.site.is_configured,
+            runtime_state=data.system.runtime_state,
+            nats_available=data.system.nats.available,
+            prtg_core_url=core.core_url,
+            prtg_api=core.usable,
+            probes=summaries,
+        ),
+    )
     return DashboardOut(
         system=_status_out(data.system, settings.dev_auth_enabled),
         probe_total=data.probe_total,
@@ -217,6 +235,20 @@ async def dashboard(
         recent_audit=[
             AuditEventOut.model_validate(event) for event in data.recent_audit
         ],
+        setup=SetupChecklistOut(
+            completed_at=setup.completed_at,
+            steps=[
+                SetupStepOut(
+                    key=step.key,
+                    state=step.state,
+                    optional=step.optional,
+                    detail=step.detail,
+                    probe_id=step.probe_id,
+                    object_url=step.object_url,
+                )
+                for step in setup.steps
+            ],
+        ),
     )
 
 

@@ -98,6 +98,13 @@ export const start = {
           alt: L('Die Übersicht mit der Liste der offenen Punkte, NATS-Server und Probes', 'The dashboard with the attention list, NATS server and probes'),
         },
         {
+          title: L('Checkliste zur Ersteinrichtung', 'The first-setup checklist'),
+          text: L(
+            '<p>Bis die erste Probe in PRTG verbunden ist, steht oben die Checkliste {ui:dashboard.setup.title}: von der ersten Anmeldung über den NATS-Server, den PRTG-Core und die erste Einbindung bis zur ersten Probe, die PRTG als verbunden meldet. Ohne API-Token zählt die Probe, sobald du sie auf ihrer Seite als eingetragen bestätigt hast und sie eine Verbindung meldet. Jeder Schritt führt zu der Seite, auf der du ihn erledigst; der erste Sensor ist optional.</p><p>Ist die erste Probe verbunden, verschwindet die Checkliste von selbst und kommt auch nicht zurück, wenn die Probe später ausfällt. Ausblenden kannst du sie auch vorher, für deinen Browser. Zurück holst du sie hier: <a href="/?checklist=open">Checkliste öffnen</a>.</p>',
+            '<p>Until the first probe is connected in PRTG, the {ui:dashboard.setup.title} checklist is at the top: from the first sign-in through the NATS server, the PRTG core and the first enrollment to the first probe PRTG reports as connected. Without an API token, the probe counts once you have confirmed it as registered on its page and it reports a connection. Each step leads to the page where you do it; the first sensor is optional.</p><p>Once the first probe is connected, the checklist disappears on its own and does not come back when the probe fails later. You can also hide it before that, for your browser. To bring it back: <a href="/?checklist=open">Open the checklist</a>.</p>',
+          ),
+        },
+        {
           title: L('NATS-Server, Probes und Jobs', 'NATS server, probes and jobs'),
           text: L(
             '<p>Darunter stehen der Zustand des NATS-Servers mit seinen Verbindungen und dem Speicher von JetStream, die Probes nach Zustand und die Jobs. Die zuletzt gelaufenen Jobs öffnest du direkt aus der Liste.</p>',
