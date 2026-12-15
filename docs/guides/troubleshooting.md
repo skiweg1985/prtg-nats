@@ -18,6 +18,7 @@ the probe's own words behind a disclosure control. See
 
 | Message | Usual cause | What to do |
 | --- | --- | --- |
+| No administrator can sign in | forgotten password, locked or disabled account, or no administrator left | [Recover web access on the server](#locked-out-of-the-web-interface) |
 | `service "check-runtime-or-run-prtg-nats-setup" didn't complete successfully` | the stack was started before `setup`, or a runtime file is missing or empty | new installation: `sudo ./prtg-nats setup`; existing one: `docker logs prtg-nats-runtime-check` names the file, restore the runtime volume from a backup |
 | CA download unreachable | port `80`, DNS, or the proxy is not running | copy the PEM with `./prtg-nats ca-show`, or check `prtg-nats-web-proxy` |
 | `tls: unknown certificate authority` | wrong or missing CA, or a wrong `server_ca` path | `./prtg-nats probe install-ca USER`, then `probe configure USER` |
@@ -46,6 +47,28 @@ The official installation and wizard details are in the
 [Paessler MPP manual](https://manuals.paessler.com/multiplatformprobemanual.pdf).
 
 ## In detail
+
+### Locked out of the web interface
+
+On the NATS host, list the web administrators and check which accounts are
+active or locked. The command prints usage and exits with status 2 when you
+omit the username:
+
+```bash
+sudo ./prtg-nats admin-reset
+```
+
+Run it again with your administrator username in place of `admin`. If no
+active administrator remains, you can use a new username instead.
+
+```bash
+sudo ./prtg-nats admin-reset admin
+```
+
+This unlocks and reactivates the account and ends its sessions. Sign in with
+the one-time password shown in the terminal, then change it when prompted.
+`setup-code` is for the first sign-in on a new installation. `user` manages
+NATS accounts, which are separate from web accounts.
 
 ### Test the endpoint the way the probe uses it
 

@@ -9,7 +9,7 @@
 # go stale. The directory belongs to root with 0700; without root
 # privileges the name completion therefore stays empty.
 
-_prtg_nats_commands='backup ca-info ca-path ca-show completion config help init
+_prtg_nats_commands='admin-reset backup ca-info ca-path ca-show completion config help init
 install-mpp iperf-server logs mpp-info overlay probe renew-certificate restart
 self sensor setup setup-code ssh-key start status stop update user verify'
 

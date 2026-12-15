@@ -50,8 +50,8 @@ In a terminal, `setup` offers to install the command and tab completion.
 fingerprint (SHA-256 of the DER certificate), the four configured firewall
 ports and the [PRTG core guide](../getting-started/connect-prtg-core.md).
 
-The web interface creates its first administrator only with the setup code
-`setup` prints at the end. Without it, whoever reached the page first on a
+The web interface asks for the setup code printed by `setup` when creating
+the first administrator. Without it, whoever reached the page first on a
 fresh installation would own it. The code is valid for 24 hours and for one
 account; `setup-code` issues a new one at any time and voids the previous one.
 Only its hash is kept, in the runtime's `private/` directory, and it is gone
@@ -319,13 +319,14 @@ end-to-end test uses.
 | Command | What it does |
 | --- | --- |
 | `init` | initialise `runtime/`: CA, server certificate, management key, shared account |
+| `admin-reset USER` | recover a web administrator account; omit `USER` to list administrators and their status |
 | `user add/list/show/rotate/delete` | NATS accounts |
 | `verify [--offline]` | the stack checks, ending in an authenticated NATS login |
 | `renew-certificate` | renew the server certificate and restart NATS |
 | `backup` | consistent JetStream backup with checksum |
 | `return-channel USER [--if-missing]` | issue a probe's return channel certificate; what `probe return-channel` calls |
 
-The delegation needs the backend installed once:
+For the local fallback, install the backend once:
 
 ```bash
 python3 -m venv web/backend/.venv
@@ -333,8 +334,19 @@ web/backend/.venv/bin/pip install --require-hashes -r web/backend/requirements.l
 web/backend/.venv/bin/pip install --no-deps -e web/backend
 ```
 
-Without it, every recovery command explains exactly that instead of failing
-cryptically.
+### Web administrator recovery
+
+`admin-reset` without a username lists each administrator's active and locked
+status, prints usage and exits with status 2. With a username, it reactivates
+the account, clears failed sign-ins and any lock, and ends all its sessions.
+The terminal shows the password only once. The audit log records the recovery
+without the password. You must change it when you sign in.
+
+If no active administrator remains, `admin-reset` can create one under a new
+username. A temporarily locked account still counts as active. The command
+never promotes an existing non-administrator. If it refuses a username, it
+lists the administrator usernames. See
+[Locked out of the web interface](../guides/troubleshooting.md#locked-out-of-the-web-interface).
 
 ## Shell integration
 
