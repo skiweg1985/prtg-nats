@@ -32,15 +32,28 @@ export const ENDPOINTS_ANCHOR = 'endpoints'
  * links to a card that is not there.
  */
 export function useProbeEndpoints(detail: ProbeDetail) {
-  const { data: catalogue } = useSensors()
+  const catalogue = useSensors()
   const held = detail.inventory.known_iperf_endpoints
   const iperfSensors = new Set(
-    (catalogue ?? []).filter((entry) => entry.iperf_kind).map((entry) => entry.name),
+    (catalogue.data ?? []).filter((entry) => entry.iperf_kind).map((entry) => entry.name),
   )
   const hasIperfSensor = detail.sensors.some(
     (entry) => entry.status !== 'absent' && iperfSensors.has(entry.name),
   )
-  return { held, hasIperfSensor, shown: held.length > 0 || hasIperfSensor }
+  // Without the catalogue there is no telling whether an installed sensor
+  // measures against an endpoint - and a card left out for that reason hides
+  // exactly the warning it exists for. Shown, then, with the failure in it.
+  const catalogueError =
+    catalogue.error && detail.sensors.some((entry) => entry.status !== 'absent')
+      ? catalogue.error
+      : null
+  return {
+    held,
+    hasIperfSensor,
+    catalogueError,
+    retryCatalogue: () => void catalogue.refetch(),
+    shown: held.length > 0 || hasIperfSensor || catalogueError !== null,
+  }
 }
 
 /**
@@ -56,8 +69,12 @@ export function ProbeEndpointsCard({ detail }: { detail: ProbeDetail }) {
   const { can } = useAuth()
   const navigate = useNavigate()
   const mayRead = can('iperf.read')
-  const { data: endpoints } = useIperfEndpoints(mayRead)
-  const { held, shown } = useProbeEndpoints(detail)
+  const {
+    data: endpoints,
+    error: endpointsError,
+    refetch: refetchEndpoints,
+  } = useIperfEndpoints(mayRead)
+  const { held, hasIperfSensor, shown, catalogueError, retryCatalogue } = useProbeEndpoints(detail)
   const revoke = useEndpointDeployment('revoke')
   const [assigning, setAssigning] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -79,9 +96,30 @@ export function ProbeEndpointsCard({ detail }: { detail: ProbeDetail }) {
 
   const known = new Map((endpoints ?? []).map((entry) => [entry.name, entry]))
 
+  // A failed list leaves the button greyed out for a reason the reader has to
+  // see, and the rows without their address - so the failure is said here,
+  // with the way to ask again.
+  const failures = (
+    <>
+      {catalogueError && <ErrorDetails error={catalogueError} onRetry={retryCatalogue} />}
+      {mayRead && endpointsError && (
+        <ErrorDetails error={endpointsError} onRetry={() => void refetchEndpoints()} />
+      )}
+    </>
+  )
+
   return (
     <div id={ENDPOINTS_ANCHOR} className="scroll-mt-4">
-      {held.length === 0 ? (
+      {held.length === 0 && !hasIperfSensor ? (
+        // Here only because the catalogue failed: no claim about the sensor,
+        // only that it could not be checked.
+        <Card title={t('probes.iperf.title')}>
+          <div className="space-y-2">
+            <p className="text-ink-2 text-sm">{t('probes.iperf.catalogueFailed')}</p>
+            {failures}
+          </div>
+        </Card>
+      ) : held.length === 0 ? (
         // An iperf sensor with nothing to measure against is exactly the
         // state the rollout dialog warns about - but the warning has to live
         // where the state does, not only in the dialog that caused it.
@@ -97,10 +135,14 @@ export function ProbeEndpointsCard({ detail }: { detail: ProbeDetail }) {
             ))
           }
         >
-          {t('probes.iperf.noneHeldBody')}
+          <div className="space-y-2">
+            <p>{t('probes.iperf.noneHeldBody')}</p>
+            {failures}
+          </div>
         </Banner>
       ) : (
         <Card title={t('probes.iperf.title')} action={assignButton}>
+          {failures}
           <ul className="divide-rule divide-y">
             {held.map((name) => {
               const endpoint = known.get(name)

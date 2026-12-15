@@ -105,6 +105,7 @@ const SENSORS = [
 ]
 
 let permissions: string[] = []
+const FAILURE = { error: { code: 'internal.unexpected', message_key: 'errors.internal.unexpected' } }
 let posted: { url: string; body: unknown }[] = []
 
 const server = setupServer(
@@ -152,14 +153,18 @@ function Where() {
 
 function wrap(
   probe: ReturnType<typeof detail>,
-  endpoints: ReturnType<typeof endpoint>[],
+  endpoints: ReturnType<typeof endpoint>[] | 'fail',
   granted: string[],
   entry = '/probes/P1?tab=sensors',
 ) {
   permissions = granted
   server.use(
     http.get('/api/v1/probes/P1', () => HttpResponse.json(probe)),
-    http.get('/api/v1/iperf-endpoints', () => HttpResponse.json(endpoints)),
+    http.get('/api/v1/iperf-endpoints', () =>
+      endpoints === 'fail'
+        ? HttpResponse.json(FAILURE, { status: 500 })
+        : HttpResponse.json(endpoints),
+    ),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -234,6 +239,96 @@ describe('assigning an endpoint from the probe', () => {
 
     expect(await screen.findByTestId('where')).toHaveTextContent('/jobs/J9')
     expect(posted).toEqual([{ url: '/hamburg/revoke', body: { probes: ['mpp-berlin-01'] } }])
+  })
+
+  it('says nothing about the default profile while two endpoints stay', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    const holders = [{ probe: 'mpp-berlin-01', endpoints_held: 3 }]
+    wrap(
+      detail(['berlin', 'hamburg', 'kiel'], [{ name: 'iperf-throughput' }]),
+      [endpoint('berlin', holders), endpoint('hamburg', holders), endpoint('kiel', holders)],
+      DEPLOYER,
+    )
+
+    const row = (await screen.findByRole('link', { name: 'kiel' })).closest('li')!
+    await user.click(within(row).getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove assignment' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Remove the assignment of kiel?' })
+    expect(within(dialog).queryByText(/"default" profile/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the removal open with the reason when the server refuses', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    wrap(
+      detail(['berlin', 'hamburg'], [{ name: 'iperf-throughput' }]),
+      [
+        endpoint('berlin', [{ probe: 'mpp-berlin-01', endpoints_held: 2 }]),
+        endpoint('hamburg', [{ probe: 'mpp-berlin-01', endpoints_held: 2 }]),
+      ],
+      DEPLOYER,
+    )
+    server.use(
+      http.post('/api/v1/iperf-endpoints/:name/revoke', () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: 'probe.unreachable',
+              message_key: 'errors.probe.unreachable',
+              params: { probe: 'mpp-berlin-01' },
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+
+    const row = (await screen.findByRole('link', { name: 'hamburg' })).closest('li')!
+    await user.click(within(row).getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove assignment' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Remove the assignment of hamburg?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Remove assignment' }))
+
+    // The reason under the question, and the question still open.
+    expect(await within(dialog).findByText(/did not answer over the management channel/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Remove assignment' })).toBeEnabled()
+    expect(screen.queryByTestId('where')).not.toBeInTheDocument()
+  })
+
+  it('says why it cannot assign when the endpoint list fails, and asks again', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    wrap(detail(['berlin'], [{ name: 'iperf-throughput' }]), 'fail', DEPLOYER)
+
+    const button = await screen.findByRole('button', { name: 'Assign endpoint' })
+    expect(button).toBeDisabled()
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+
+    server.use(
+      http.get('/api/v1/iperf-endpoints', () =>
+        HttpResponse.json([endpoint('berlin', [{ probe: 'mpp-berlin-01', endpoints_held: 1 }])]),
+      ),
+    )
+    await user.click(retry)
+    expect(await screen.findByRole('link', { name: 'berlin' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Assign endpoint' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the card when the sensor catalogue fails, rather than dropping it', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    server.use(http.get('/api/v1/sensors', () => HttpResponse.json(FAILURE, { status: 500 })))
+    wrap(detail([], [{ name: 'iperf-throughput' }]), [], DEPLOYER)
+
+    expect(await screen.findByText(/sensor catalogue could not be loaded/)).toBeInTheDocument()
+    server.use(http.get('/api/v1/sensors', () => HttpResponse.json(SENSORS)))
+    await user.click(screen.getAllByRole('button', { name: 'Retry' })[0]!)
+    expect(
+      await screen.findByText('The sensor has nothing to measure against'),
+    ).toBeInTheDocument()
   })
 
   it('keeps the dialog open with the reason when the server refuses', async () => {

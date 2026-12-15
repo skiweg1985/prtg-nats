@@ -261,11 +261,26 @@ export function useProbe(id: string | undefined) {
  * probe page and this share one cache. For the step after a rollout, which
  * needs to know per probe whether it is still open.
  */
-export function useProbeDetails(ids: string[]) {
+/**
+ * Several probes' details at once.
+ *
+ * `refetchInterval` decides per probe whether to ask again; the first answer
+ * is always fetched on mount, because a cached detail may predate whatever
+ * the caller is about to judge.
+ */
+export function useProbeDetails(
+  ids: string[],
+  refetchInterval?: (detail: ProbeDetail | undefined) => number | false,
+) {
   return useQueries({
     queries: ids.map((id) => ({
       queryKey: keys.probe(id),
       queryFn: () => api.get<ProbeDetail>(`/probes/${id}`),
+      refetchOnMount: 'always' as const,
+      refetchInterval: refetchInterval
+        ? (query: { state: { data: ProbeDetail | undefined } }) =>
+            refetchInterval(query.state.data)
+        : undefined,
     })),
   })
 }

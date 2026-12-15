@@ -441,7 +441,8 @@
       "noneToAssign": "Diese Probe hält bereits jeden eingerichteten Messpunkt.",
       "unassign": "Zuweisung aufheben",
       "unassignTitle": "Zuweisung von {{name}} aufheben?",
-      "unassignBody": "Die Probe verliert die Zugangsdaten von {{name}}. Sensorobjekte in PRTG, die gegen diesen Messpunkt messen, schlagen danach fehl. Ein neuer Rollout des Sensors gibt sie nicht zurück."
+      "unassignBody": "Die Probe verliert die Zugangsdaten von {{name}}. Sensorobjekte in PRTG, die gegen diesen Messpunkt messen, schlagen danach fehl. Ein neuer Rollout des Sensors gibt sie nicht zurück.",
+      "catalogueFailed": "Der Sensorkatalog ließ sich nicht laden. Ob hier ein Sensor einen Messpunkt braucht, ist deshalb offen."
     },
     "accessKeyPrtgPath": "Setup > System Administration > Probes > Probe Connection Settings > Access Keys",
     "sensorsEmpty": "Auf dieser Probe ist kein Sensor installiert.",
@@ -765,12 +766,12 @@
       "deselect_one": "Diese Probe abwählen",
       "deselect_other": "Diese {{count}} Probes abwählen",
       "running": "Der Helper wird aktualisiert, der Rollout wartet so lange.",
-      "partly_one": "Auf {{count}} Probe aktualisiert, auf den übrigen nicht.",
-      "partly_other": "Auf {{count}} Probes aktualisiert, auf den übrigen nicht.",
-      "failed": "Die Aktualisierung ist gescheitert.",
       "renewed_one": "Der Helper ist auf {{count}} Probe aktualisiert.",
       "renewed_other": "Der Helper ist auf {{count}} Probes aktualisiert.",
-      "toJob": "Zum Job"
+      "toJob": "Zum Job",
+      "notRenewed": "Nicht aktualisiert: {{probes}}.",
+      "cancelled": "Die Aktualisierung wurde abgebrochen.",
+      "cancelledMissed": "Die Aktualisierung wurde abgebrochen, nicht aktualisiert: {{probes}}."
     }
   },
   "jobs": {
@@ -1079,7 +1080,17 @@
           "body_other": "{{sensor}} misst auf diesen {{count}} Probes erst, wenn sie einen Messpunkt halten:",
           "action": "Messpunkt zuweisen"
         },
-        "toProbe": "Zur Probe"
+        "toProbe": "Zur Probe",
+        "unchecked": {
+          "title": "Folgeschritte nicht geprüft",
+          "body": "Ob {{sensor}} noch ein Schritt fehlt, ließ sich nicht abrufen.",
+          "bodyProbes": "Ob {{sensor}} auf {{probes}} noch ein Schritt fehlt, ließ sich nicht abrufen."
+        },
+        "unconfirmed": {
+          "title": "Stand nach dem Rollout fehlt",
+          "body_one": "Diese Probe hat ihren Stand nach dem Rollout noch nicht gemeldet. Ob dort noch ein Interface fehlt, zeigt sich erst danach.",
+          "body_other": "Diese Probes haben ihren Stand nach dem Rollout noch nicht gemeldet. Ob dort noch ein Interface fehlt, zeigt sich erst danach."
+        }
       }
     },
     "rawResult": "Rohdaten des Ergebnisses",

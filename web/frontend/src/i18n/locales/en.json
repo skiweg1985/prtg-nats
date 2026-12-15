@@ -441,7 +441,8 @@
       "noneToAssign": "This probe already holds every endpoint that is set up.",
       "unassign": "Remove assignment",
       "unassignTitle": "Remove the assignment of {{name}}?",
-      "unassignBody": "The probe loses the credentials of {{name}}. Sensor objects in PRTG measuring against this endpoint fail from then on. Deploying the sensor again does not bring them back."
+      "unassignBody": "The probe loses the credentials of {{name}}. Sensor objects in PRTG measuring against this endpoint fail from then on. Deploying the sensor again does not bring them back.",
+      "catalogueFailed": "The sensor catalogue could not be loaded, so whether a sensor here needs an endpoint is open."
     },
     "accessKeyPrtgPath": "Setup > System Administration > Probes > Probe Connection Settings > Access Keys",
     "sensorsEmpty": "No sensor is installed on this probe.",
@@ -765,12 +766,12 @@
       "deselect_one": "Deselect this probe",
       "deselect_other": "Deselect these {{count}} probes",
       "running": "The helper is being updated; the rollout waits until it is done.",
-      "partly_one": "Updated on {{count}} probe, not on the others.",
-      "partly_other": "Updated on {{count}} probes, not on the others.",
-      "failed": "The update failed.",
       "renewed_one": "The helper is updated on {{count}} probe.",
       "renewed_other": "The helper is updated on {{count}} probes.",
-      "toJob": "To the job"
+      "toJob": "To the job",
+      "notRenewed": "Not updated: {{probes}}.",
+      "cancelled": "The update was cancelled.",
+      "cancelledMissed": "The update was cancelled, not updated: {{probes}}."
     }
   },
   "jobs": {
@@ -1079,7 +1080,17 @@
           "body_other": "{{sensor}} does not measure on these {{count}} probes until they hold an endpoint:",
           "action": "Assign endpoint"
         },
-        "toProbe": "To the probe"
+        "toProbe": "To the probe",
+        "unchecked": {
+          "title": "Next steps not checked",
+          "body": "Whether {{sensor}} still needs a step could not be read.",
+          "bodyProbes": "Whether {{sensor}} still needs a step on {{probes}} could not be read."
+        },
+        "unconfirmed": {
+          "title": "No state since the rollout",
+          "body_one": "This probe has not reported its state since the rollout yet. Whether an interface is still missing there shows only then.",
+          "body_other": "These probes have not reported their state since the rollout yet. Whether an interface is still missing there shows only then."
+        }
       }
     },
     "rawResult": "Raw result",

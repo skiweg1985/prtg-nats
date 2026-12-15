@@ -62,6 +62,9 @@ export function OutdatedHelpers({
   const client = useQueryClient()
   const update = useFleetAction()
   const [jobId, setJobId] = useState<string | null>(null)
+  // The probes the job was started for. A probe ticked after it ended was
+  // never its target, and must not read as one it failed on.
+  const [targets, setTargets] = useState<string[]>([])
   // Renewed by an earlier run of this dialog's button, for a second run on
   // probes ticked after the first one ended.
   const [earlier, setEarlier] = useState<Set<string>>(new Set())
@@ -89,6 +92,9 @@ export function OutdatedHelpers({
   const updatable = remaining.filter((probe) => probe.helper_version != null)
   const unsigned = remaining.filter((probe) => probe.helper_version == null)
   const names = (list: ProbeSummary[]) => list.map((probe) => probeName(probe)).join(', ')
+  // Targets of the finished job still in the selection and not renewed -
+  // failed, or never reached because the job was cancelled.
+  const missed = finished ? remaining.filter((probe) => targets.includes(probe.nats_username)) : []
 
   // Once started, the update stays in view whatever the box says.
   if (dryRun && jobId === null) return null
@@ -103,7 +109,12 @@ export function OutdatedHelpers({
     setEarlier(renewed)
     update.mutate(
       { action: 'helper-update', probeIds: updatable.map((probe) => probe.id) },
-      { onSuccess: (accepted) => setJobId(accepted.job_id) },
+      {
+        onSuccess: (accepted) => {
+          setTargets(updatable.map((probe) => probe.nats_username))
+          setJobId(accepted.job_id)
+        },
+      },
     )
   }
 
@@ -130,13 +141,21 @@ export function OutdatedHelpers({
             {t('deployments.helper.running')} {jobLink}
           </p>
         )}
-        {/* Mixed outcomes stay in the list above: what renewed has left it,
-            what did not is still named - the job says why. */}
-        {finished && renewed.size > 0 && (
-          <p>{t('deployments.helper.partly', { count: renewed.size })} {jobLink}</p>
-        )}
-        {finished && renewed.size === 0 && (
-          <p>{t('deployments.helper.failed')} {jobLink}</p>
+        {/* What renewed has left the list above; what the job was meant to
+            renew and did not is named here - the job says why. */}
+        {job?.status === 'cancelled' ? (
+          <p>
+            {missed.length > 0
+              ? t('deployments.helper.cancelledMissed', { probes: names(missed) })
+              : t('deployments.helper.cancelled')}{' '}
+            {jobLink}
+          </p>
+        ) : (
+          missed.length > 0 && (
+            <p>
+              {t('deployments.helper.notRenewed', { probes: names(missed) })} {jobLink}
+            </p>
+          )
         )}
         {update.error != null && <ErrorDetails error={update.error} />}
         {/* Under the text rather than beside it: two buttons with these

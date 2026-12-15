@@ -41,7 +41,10 @@ would show the refusal. The platform now says it first: the probe's sensor tab
 warns while the reservation is missing, the rollout dialog announces the step,
 and the configuration tab reports it as a deviation. Once the rollout is done,
 its job page names the probes that still lack the reservation or a measurement
-endpoint and links straight to that spot on their sensor tab.
+endpoint and links straight to that spot on their sensor tab. It judges the
+reservation only by what the probe reported after the job, and names a probe
+it could not read, or that has not reported within a minute and a half, as
+unchecked rather than as done.
 
 Sensors that measure against a self-operated endpoint additionally need
 `./prtg-nats iperf-server` - see

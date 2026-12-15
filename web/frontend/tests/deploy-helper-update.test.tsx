@@ -206,7 +206,7 @@ describe('outdated helpers in the rollout dialog', () => {
     )
 
     const banner = await warning()
-    expect(await within(banner).findByText(/Updated on 1 probe, not on the others/)).toBeInTheDocument()
+    expect(await within(banner).findByText(/Not updated: mpp-old-b\./)).toBeInTheDocument()
     expect(within(banner).getByText(/renews the probe helper here: mpp-old-b\./)).toBeInTheDocument()
     expect(within(banner).getByText(/cannot renew this helper: mpp-unsigned/)).toBeInTheDocument()
     expect(banner).not.toHaveTextContent('mpp-old-a')
@@ -214,6 +214,79 @@ describe('outdated helpers in the rollout dialog', () => {
     // What failed can be tried again, on what is left.
     expect(
       within(banner).getByRole('button', { name: 'Update the helper on this probe first' }),
+    ).toBeEnabled()
+  })
+
+  it('does not count a probe ticked after the job as one it failed on', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    wrap()
+
+    await user.click(await screen.findByLabelText(/mpp-old-b/, FIELD))
+    helperJob = job('successful', {
+      probes: ['mpp-old-a'],
+      succeeded: ['mpp-old-a'],
+      failed: [],
+    })
+    await user.click(
+      within(await warning()).getByRole('button', {
+        name: 'Update the helper on this probe first',
+      }),
+    )
+    await waitFor(() => expect(started).toEqual([{ probe_ids: ['P2'] }]))
+    expect(await screen.findByRole('button', { name: 'Start deployment' })).toBeEnabled()
+
+    // Ticked again after the job ended: outdated, offered, but not failed.
+    await user.click(screen.getByLabelText(/mpp-old-b/, FIELD))
+    const banner = await warning()
+    expect(within(banner).getByText(/renews the probe helper here: mpp-old-b\./)).toBeInTheDocument()
+    expect(within(banner).queryByText(/Not updated/)).not.toBeInTheDocument()
+    // Nor the unsigned one, which the job was never started for.
+    expect(banner).not.toHaveTextContent(/Not updated: .*mpp-unsigned/)
+  })
+
+  it('names what a cancelled update left out', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    wrap()
+
+    helperJob = job('cancelled', {
+      probes: ['mpp-old-a', 'mpp-old-b'],
+      succeeded: ['mpp-old-a'],
+      failed: [],
+    })
+    await user.click(
+      within(await warning()).getByRole('button', {
+        name: 'Update the helper on these 2 probes first',
+      }),
+    )
+
+    const banner = await warning()
+    expect(
+      await within(banner).findByText(/The update was cancelled, not updated: mpp-old-b\./),
+    ).toBeInTheDocument()
+    expect(banner).not.toHaveTextContent('mpp-old-a')
+    expect(screen.getByRole('button', { name: 'Start deployment' })).toBeEnabled()
+  })
+
+  it('names every target of a job that failed outright', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    wrap()
+
+    helperJob = job('failed', null)
+    await user.click(
+      within(await warning()).getByRole('button', {
+        name: 'Update the helper on these 2 probes first',
+      }),
+    )
+
+    const banner = await warning()
+    expect(
+      await within(banner).findByText(/Not updated: mpp-old-a, mpp-old-b\./),
+    ).toBeInTheDocument()
+    expect(
+      within(banner).getByRole('button', { name: 'Update the helper on these 2 probes first' }),
     ).toBeEnabled()
   })
 
