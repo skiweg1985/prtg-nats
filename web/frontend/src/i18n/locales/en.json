@@ -211,6 +211,14 @@
       }
     }
   },
+  "topology": {
+    "trace": "Trace path", "pause": "Pause animation", "resume": "Resume animation", "toHub": "To NATS (messages/s)", "fromHub": "From NATS (messages/s)",
+    "title": "Topology", "list": "List", "nats": "NATS Hub", "core": "PRTG Core",
+    "count_one": "{{count}} probe", "count_other": "{{count}} probes",
+    "allStates": "All states", "zoomIn": "Zoom in", "zoomOut": "Zoom out", "fit": "Fit to view", "reset": "Reset view", "fullscreen": "Full screen",
+    "openProbe": "View probe", "rtt": "Path latency", "addresses": "IP addresses", "contact": "Last delivery", "history": "{{sensor}} · last 24 hours",
+    "directProbes": "Probes targeting the core", "noMeasurement": "Live measurement unavailable.", "fallback": "3D is unavailable in this browser. Your probes are shown in the list."
+  },
   "probes": {
     "title": "Probes",
     "subtitle": "The systems that run the monitoring scripts",

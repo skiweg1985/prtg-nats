@@ -200,9 +200,10 @@ export function useDashboard() {
   })
 }
 
-export function useSystemStatus() {
+export function useSystemStatus(enabled = true) {
   return useQuery({
     queryKey: keys.system,
+    enabled,
     queryFn: () => api.get<SystemStatus>('/system'),
     refetchInterval: LIVE_REFETCH_MS,
   })

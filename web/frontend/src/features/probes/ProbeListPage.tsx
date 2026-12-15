@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Plus, Upload } from 'lucide-react'
+import { List, Network, Plus, Upload } from 'lucide-react'
 
 import { useInvitations, useProbes, usePrtgProbeNames } from '@/api/hooks'
 import type { ApiError } from '@/api/client'
@@ -17,6 +17,7 @@ import {
   FilterChip,
   Mono,
   PageHeader,
+  Skeleton,
 } from '@/components/ui/primitives'
 import { ProbeStatusText } from '@/components/ui/status'
 import { formatRelative } from '@/utils/format'
@@ -28,6 +29,8 @@ import { canMoveToMpp4 } from './packageMajor'
 import { PackageUpdateBadge } from './PackageUpdateBadge'
 import { probeName } from './probeName'
 import { needsPrtgAttention, prtgPresentation } from './prtgStatus'
+
+const TopologyView = lazy(() => import('./topology/TopologyView'))
 
 /**
  * The fleet, one row per probe.
@@ -85,6 +88,7 @@ function isProbeStatus(value: string): value is ProbeStatus {
 
 export function ProbeListPage() {
   const { t } = useTranslation()
+  const { principal } = useAuth()
   const navigate = useNavigate()
   const { data, isLoading, error, refetch } = useProbes()
   // Asked beside the list, not with it: a slow PRTG core must not hold up
@@ -111,6 +115,16 @@ export function ProbeListPage() {
   // label - and so the filtered list survives a reload and can be sent to a
   // colleague.
   const { params, update } = useUrlState()
+  const preference = `prtg-nats.probes.view.${principal?.user_id ?? ''}`
+  let saved: string | null = null
+  try { saved = localStorage.getItem(preference) } catch { /* Storage is optional. */ }
+  const [unavailable, setUnavailable] = useState(false)
+  const topology = !unavailable && (params.get('view') ?? saved) === 'topology'
+  function chooseView(view: 'list' | 'topology') {
+    setUnavailable(false)
+    update({ view })
+    try { localStorage.setItem(preference, view) } catch { /* The URL still records the choice. */ }
+  }
   const active = new Set(params.getAll('filter'))
   const onlyHelperOutdated = active.has('helper')
   const onlyDeviations = active.has('deviations')
@@ -300,7 +314,12 @@ export function ProbeListPage() {
           clears itself when the next one starts. */}
       {actionError && <ErrorDetails error={actionError} />}
 
-      {mpp3Count > 0 && (
+      <div className="border-rule inline-flex gap-1 rounded-control border p-0.5">
+        <Button size="sm" variant="ghost" icon={List} aria-pressed={!topology} className={!topology ? 'bg-surface-2 !text-ink' : ''} onClick={() => chooseView('list')}>{t('topology.list')}</Button>
+        <Button size="sm" variant="ghost" icon={Network} aria-pressed={topology} className={topology ? 'bg-accent-soft !text-accent' : ''} onClick={() => chooseView('topology')}>{t('topology.title')}</Button>
+      </div>
+      {unavailable && <Banner tone="neutral">{t('topology.fallback')}</Banner>}
+      {!topology && mpp3Count > 0 && (
         <Banner
           tone="neutral"
           title={t('probes.mpp3.title', { count: mpp3Count })}
@@ -322,7 +341,9 @@ export function ProbeListPage() {
         </p>
       )}
 
-      <DataTable
+      {topology ? <Suspense fallback={<Skeleton className="h-96" />}>
+        {isLoading ? <Skeleton className="h-96" /> : <TopologyView fleet={data ?? []} filtered={rows} nameOf={nameOf} onFailure={() => setUnavailable(true)} />}
+      </Suspense> : <DataTable
         rows={data ? rows : undefined}
         columns={columns}
         rowKey={(row) => row.id}
@@ -440,7 +461,7 @@ export function ProbeListPage() {
             </>
           ),
         }}
-      />
+      />}
 
       {deploying && (
         <DeployDialog

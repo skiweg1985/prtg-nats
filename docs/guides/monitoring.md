@@ -136,6 +136,35 @@ block the run; it appears as its own line with the reason.
 If the NATS monitoring is not reachable, the output says so explicitly instead
 of falsely reporting the whole fleet as disconnected.
 
+### Follow a probe connection
+
+Under **Probes**, switch from **List** to **Topology** to see the fleet as a
+graph. Each probe lies around the target it talks to: a 3.x probe around the
+NATS hub, a 4.x probe around the PRTG core. The colour of a probe is its
+status, and a probe with more sensors is drawn slightly larger. Select a probe
+to see its status and measure its current path. **Trace path** sends a marker
+along its link, and a confirmed break stops the marker. Double-click a probe
+to move the view to it, and use **Fit to view** to bring the fleet back into
+view. Without WebGL 2 the list stays available.
+
+### Topology data sources and gaps
+
+The graph uses cached observations and connection states from `GET /probes`.
+A grey dashed link has an unconfirmed state; a red dashed link with a gap
+marks a reported disconnection. The dashed line between the core and NATS
+represents the 3.x architecture and has no independent session measurement. A
+probe warning alone does not mean that a link is down. Live path latency,
+system load and memory are read only for the selected probe. The history in
+its panel comes from recorded sensor runs, not from samples of the path
+latency.
+
+The graph samples NATS session counters every three seconds. Moving dots
+summarise message activity in each direction, rather than depicting
+individual network packets. A new session needs a second sample. There are no
+equivalent counters for a direct 4.x connection, so its link can be traced
+but shows no moving dots. Latency history would need stored path samples; CPU
+utilisation would need CPU-time deltas rather than the load average.
+
 ### What makes a probe degraded
 
 The interface shows the same fleet as one badge per probe. It reads

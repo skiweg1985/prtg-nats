@@ -127,6 +127,11 @@ class NatsMonitoringClient:
             connz = await self._get(client, "/connz?auth=1&state=open")
         return _parse_connected_users(connz)
 
+    async def probe_traffic(self, accounts: set[str]) -> list[TrafficCounter]:
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            data = await self._get(client, "/connz?state=open&auth=1&limit=4096")
+        return _traffic_counters(data, accounts)
+
     async def wait_for_probe(self, username: str, *, client_name: str) -> None:
         """Wait for the staged configuration, not an earlier login to the account."""
         # Ask for just this account before NATS paginates the result.
@@ -204,3 +209,34 @@ def _parse_connected_users(connz: dict[str, Any] | None) -> frozenset[str]:
         if isinstance(user, str) and user:
             users.add(user)
     return frozenset(users)
+
+
+@dataclass(frozen=True, slots=True)
+class TrafficCounter:
+    account: str
+    session: str
+    to_hub: int
+    from_hub: int
+
+
+def _traffic_counters(
+    data: dict[str, Any] | None, accounts: set[str]
+) -> list[TrafficCounter]:
+    if not data or not isinstance(data.get("connections"), list):
+        return []
+    result = []
+    for row in data["connections"]:
+        if not isinstance(row, dict):
+            continue
+        user = row.get("authorized_user")
+        if not isinstance(user, str) or user not in accounts:
+            continue
+        cid, start = row.get("cid"), row.get("start")
+        incoming, outgoing = row.get("in_msgs"), row.get("out_msgs")
+        if type(cid) is not int or not isinstance(start, str) or not start:
+            continue
+        if type(incoming) is not int or type(outgoing) is not int:
+            continue
+        if incoming >= 0 and outgoing >= 0:
+            result.append(TrafficCounter(user, f"{cid}/{start}", incoming, outgoing))
+    return result
