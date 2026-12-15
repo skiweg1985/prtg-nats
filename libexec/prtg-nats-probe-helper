@@ -858,7 +858,9 @@ print_service_fields() {
 print_core_session_fields() {
   local major="" invocation=""
 
-  major="$(package_major "$(installed_package_version)")"
+  # package_major fails without a version to read, and under set -e that
+  # would end probe-info on a probe whose package is not installed yet.
+  major="$(package_major "$(installed_package_version)")" || major=""
   [[ -n "${major}" ]] && (( major >= 4 )) || return 0
   invocation="$(systemctl show -p InvocationID --value "${MPP_SERVICE}" 2>/dev/null)" ||
     invocation=""

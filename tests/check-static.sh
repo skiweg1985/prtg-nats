@@ -1936,13 +1936,16 @@ core_session_scenario() {
       "$(print_core_session_fields | sed -n 's/^core_session_at=//p')"
     lines=""; printf 'quiet=%s ' "$(state)"
     installed="3.11.0-1"; lines="${up}"
-    printf '3x=%s' "$(print_core_session_fields | wc -l | tr -d ' ')"
+    printf '3x=%s ' "$(print_core_session_fields | wc -l | tr -d ' ')"
+    # No package yet, as before enrollment: nothing to say, and no exit.
+    installed=""
+    (set -Eeuo pipefail; print_core_session_fields; printf 'none-rc=0')
   )
 }
 
 check "the probe helper reads the PRTG session of a 4.x probe from its journal" \
   "$(core_session_scenario)" \
-  "refused=refused approved=up lost=down back=up gone=down at=20 quiet=none 3x=0"
+  "refused=refused approved=up lost=down back=up gone=down at=20 quiet=none 3x=0 none-rc=0"
 
 # The access token prtgmpprobe 4.x logs at start must not leave the probe with
 # the journal lines probe-status forwards.
