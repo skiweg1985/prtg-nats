@@ -145,16 +145,16 @@ export const sensors = {
           'With {ui:deployments.dryRun} you see what would happen without changing a probe. After a successful dry run, {ui:jobs.deploy.runForReal} on the job’s page starts the real rollout with the same probes.',
         ),
         L(
-          '<code>wlan-auth</code> misst erst, wenn auf der Probe ein Funk-Interface für ihn reserviert ist. Das erledigst du nach dem Rollout auf der <a href="@probe-details">Seite der Probe</a> im Reiter {ui:probes.tabs.sensors} unter {ui:probes.interfaces.title}.',
-          '<code>wlan-auth</code> does not measure until a radio interface is reserved for it on the probe. You do that after the rollout on the <a href="@probe-details">probe’s page</a> in the {ui:probes.tabs.sensors} tab under {ui:probes.interfaces.title}.',
+          '<code>wlan-auth</code> misst erst, wenn auf der Probe ein Funk-Interface für ihn reserviert ist, <code>iperf-throughput</code> erst, wenn die Probe einen Messpunkt hält. Fehlt das nach dem Rollout noch, nennt die Seite des Jobs die betroffenen Probes und führt mit {ui:jobs.deploy.followUp.interface.action} oder {ui:jobs.deploy.followUp.endpoint.action} direkt auf der <a href="@probe-details">Seite der Probe</a> in den Reiter {ui:probes.tabs.sensors}.',
+          '<code>wlan-auth</code> does not measure until a radio interface is reserved for it on the probe, <code>iperf-throughput</code> not until the probe holds an endpoint. When that is still missing after the rollout, the job’s page names the probes concerned, and {ui:jobs.deploy.followUp.interface.action} or {ui:jobs.deploy.followUp.endpoint.action} leads straight to the {ui:probes.tabs.sensors} tab on the <a href="@probe-details">probe’s page</a>.',
         ),
         L(
           'Steht ein Sensor auf einer Probe auf {ui:status.sensor.outdated} oder {ui:status.sensor.drifted}, rollst du ihn im Reiter {ui:probes.tabs.sensors} der Probe mit {ui:sensors.updateOnProbe} erneut aus.',
           'When a sensor on a probe shows {ui:status.sensor.outdated} or {ui:status.sensor.drifted}, roll it out again with {ui:sensors.updateOnProbe} in the probe’s {ui:probes.tabs.sensors} tab.',
         ),
         L(
-          'Warnt der Dialog vor einem veralteten Verwaltungshelfer, aktualisiere ihn zuerst auf der Seite der Probe mit {ui:probes.updateHelper}.',
-          'If the dialog warns about an outdated management helper, update it first on the probe’s page with {ui:probes.updateHelper}.',
+          'Zeigt der Dialog {ui:deployments.helper.title}, erneuert der Rollout den Helper auf diesen Probes zuerst selbst. Du kannst ihn auch vorab als eigenen Job aktualisieren, ohne den Dialog zu verlassen (Operator); bis der Job durch ist, wartet der Rollout. Meldet ein Helper keine Version, kann die Plattform ihn nicht erneuern und der Rollout scheitert dort: Binde die Probe einmal neu ein oder wähle sie für diesen Rollout ab.',
+          'When the dialog shows {ui:deployments.helper.title}, the rollout renews the helper on those probes itself first. You can also update it beforehand as a job of its own without leaving the dialog (operator); the rollout waits until that job is done. If a helper reports no version, the platform cannot renew it and the rollout fails there: enroll the probe again once, or deselect it for this rollout.',
         ),
       ],
       related: ['follow-jobs', 'sensor-variants', 'available-sensors'],

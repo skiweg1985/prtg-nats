@@ -13,7 +13,8 @@ import {
   useRecoverSensor,
   useRetryJob,
 } from '@/api/hooks'
-import type { JobDetail, JobSummary, SensorRecovery } from '@/api/types'
+import type { JobDetail, JobSummary, ProbeSummary, SensorRecovery } from '@/api/types'
+import { useOriginChain, type CrumbState, type Visit } from '@/app/navigation'
 import { PermissionGate, useAuth } from '@/app/providers'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Breadcrumb } from '@/components/ui/Breadcrumb'
@@ -36,6 +37,7 @@ import {
 import { ProbeLink } from '@/components/ui/ProbeLink'
 import { EnrollmentResult } from '@/features/probes/PrtgHandoff'
 import { RolloutsView } from '@/features/deployments/RolloutsView'
+import { DeployFollowUp } from '@/features/jobs/DeployFollowUp'
 import { JobStatusBadge, JobStatusText } from '@/components/ui/status'
 import {
   formatDateTime,
@@ -245,6 +247,7 @@ export function JobDetailPage() {
   // id; the fleet listing answers for both, and a name it cannot place stays
   // plain text rather than becoming a link to nothing.
   const { data: probes } = useProbes({ enabled: can('probe.read') })
+  const origin = useOriginChain()[0]
 
   if (isLoading) return <Skeleton className="h-64" />
   if (error) return <ErrorDetails error={error} onRetry={() => void refetch()} />
@@ -260,6 +263,7 @@ export function JobDetailPage() {
 
   const running = !isTerminal(job.status)
   const targetLabel = formatJobTarget(job.target_label)
+  const target = targetLink(job, probe, origin, can)
   const failed = Array.isArray(job.result?.failed)
     ? job.result.failed.map((entry) => failedProbe(entry, job))
     : []
@@ -306,15 +310,8 @@ export function JobDetailPage() {
               to the job list - not to the probe somebody was looking at when
               they pressed the button. */}
           {targetLabel &&
-            (probe ? (
-              <Link
-                to={`/probes/${probe.id}`}
-                className="text-accent text-sm hover:underline"
-              >
-                {targetLabel}
-              </Link>
-            ) : job.target_type === 'deployment' ? (
-              <Link to="/jobs?view=rollouts" className="text-accent text-sm hover:underline">
+            (target ? (
+              <Link to={target.to} state={target.state} className="text-accent text-sm hover:underline">
                 {targetLabel}
               </Link>
             ) : (
@@ -445,6 +442,40 @@ export function JobDetailPage() {
   )
 }
 
+/**
+ * Where the target under the heading leads.
+ *
+ * A probe opens on the tab the action was started from, when the job was
+ * opened from that probe: the action ran from the sensors tab, and the link
+ * back used to put the overview in front of the reader. A rollout opens
+ * unfolded in the rollout history rather than as the bare list, and an
+ * endpoint on its own page.
+ */
+export function targetLink(
+  job: Pick<JobSummary, 'target_type' | 'target_id'>,
+  probe: Pick<ProbeSummary, 'id'> | undefined,
+  origin: Visit | undefined,
+  can: (permission: string) => boolean,
+): { to: string; state?: CrumbState } | null {
+  if (probe) {
+    const path = `/probes/${probe.id}`
+    // Back to the entry it came from, as a breadcrumb would: that entry keeps
+    // its own origin instead of gaining this job as one.
+    return origin?.pathname === path
+      ? { to: `${path}${origin.search}`, state: { crumb: origin.key } }
+      : { to: path }
+  }
+  if (job.target_type === 'deployment') {
+    return job.target_id
+      ? { to: `/jobs?${new URLSearchParams({ view: 'rollouts', open: job.target_id })}` }
+      : { to: '/jobs?view=rollouts' }
+  }
+  if (job.target_type === 'iperf_endpoint' && job.target_id && can('iperf.read')) {
+    return { to: `/infrastructure/iperf/${encodeURIComponent(job.target_id)}` }
+  }
+  return null
+}
+
 /** A job opened from history needs the same next step as the wizard. */
 function NextSteps({ job }: { job: JobDetail }) {
   const { t } = useTranslation()
@@ -462,19 +493,22 @@ function NextSteps({ job }: { job: JobDetail }) {
       return <DryRunFollowUp job={job} sensor={sensor} />
     }
     return (
-      <Banner
-        tone="ok"
-        title={t('jobs.deploy.prtgNextTitle')}
-        action={
-          sensor && (
-            <ButtonLink to={`/sensors/${sensor}`} size="sm" variant="primary">
-              {t('jobs.deploy.toSensor')}
-            </ButtonLink>
-          )
-        }
-      >
-        {t('jobs.deploy.prtgNextBody')}
-      </Banner>
+      <>
+        {sensor && <DeployFollowUp job={job} sensor={sensor} />}
+        <Banner
+          tone="ok"
+          title={t('jobs.deploy.prtgNextTitle')}
+          action={
+            sensor && (
+              <ButtonLink to={`/sensors/${sensor}`} size="sm" variant="primary">
+                {t('jobs.deploy.toSensor')}
+              </ButtonLink>
+            )
+          }
+        >
+          {t('jobs.deploy.prtgNextBody')}
+        </Banner>
+      </>
     )
   }
 

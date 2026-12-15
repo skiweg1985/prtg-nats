@@ -1,5 +1,6 @@
 import {
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -252,6 +253,20 @@ export function useProbe(id: string | undefined) {
     },
     enabled: Boolean(id),
     refetchInterval: (query) => probeRefetchInterval(query.state.data),
+  })
+}
+
+/**
+ * Several probes' details at once, under the same keys as useProbe so the
+ * probe page and this share one cache. For the step after a rollout, which
+ * needs to know per probe whether it is still open.
+ */
+export function useProbeDetails(ids: string[]) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: keys.probe(id),
+      queryFn: () => api.get<ProbeDetail>(`/probes/${id}`),
+    })),
   })
 }
 

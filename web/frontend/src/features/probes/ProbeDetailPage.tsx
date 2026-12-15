@@ -9,7 +9,6 @@ import {
   useOverlayMode,
   useConfigureProbe,
   useExecuteReconcile,
-  useIperfEndpoints,
   useProbe,
   useMppMigrate,
   useMppUpgrade,
@@ -70,6 +69,11 @@ import { PrtgHandoff } from '@/features/probes/PrtgHandoff'
 import { PackageUpdateBadge } from '@/features/probes/PackageUpdateBadge'
 import { canMoveToMpp4 } from '@/features/probes/packageMajor'
 import { probeName } from '@/features/probes/probeName'
+import {
+  ENDPOINTS_ANCHOR,
+  ProbeEndpointsCard,
+  useProbeEndpoints,
+} from '@/features/probes/ProbeEndpointsCard'
 import { ReturnChannelRow } from '@/features/probes/ReturnChannelRow'
 import { MiniTimeline } from '@/features/sensorLogs/SensorTimeline'
 import { DataTable, type Column } from '@/components/ui/DataTable'
@@ -101,6 +105,7 @@ import { usePopover } from '@/components/ui/Popover'
 import { ProbeStatusBadge, SensorStatusText, StateCell } from '@/components/ui/status'
 import { formatRelative, shortFingerprint } from '@/utils/format'
 import { useUrlChoice } from '@/utils/urlState'
+import { INTERFACES_ANCHOR, useScrollToAnchor } from '@/utils/anchor'
 
 // Deviations are a section of the overview, not a tab: they are empty most
 // of the time, and a tab that is usually empty is a click to learn nothing.
@@ -592,6 +597,7 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
   const { can } = useAuth()
   const [revealingPassword, setRevealingPassword] = useState(false)
   const [rotating, setRotating] = useState(false)
+  const endpoints = useProbeEndpoints(detail)
 
   return (
     <>
@@ -733,18 +739,22 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
                 count: inventory.assigned_sensors.length,
               })}
             </DetailRow>
+            {/* A count and the way to the card, not the names a second time:
+                the sensors tab lists them, with what PRTG needs for each. */}
             <DetailRow
               label={t('probes.atAGlance.endpoints')}
               actions={
-                <RowActions>
-                  <ButtonLink to="/infrastructure/iperf" icon={ArrowRight}>
-                    {t('probes.atAGlance.manage')}
-                  </ButtonLink>
-                </RowActions>
+                endpoints.shown && (
+                  <RowActions>
+                    <ButtonLink to={`?tab=sensors#${ENDPOINTS_ANCHOR}`} icon={ArrowRight}>
+                      {t('probes.atAGlance.manage')}
+                    </ButtonLink>
+                  </RowActions>
+                )
               }
             >
-              {inventory.known_iperf_endpoints.length > 0
-                ? inventory.known_iperf_endpoints.join(', ')
+              {endpoints.held.length > 0
+                ? t('probes.atAGlance.endpointsValue', { count: endpoints.held.length })
                 : t('probes.atAGlance.none')}
             </DetailRow>
           </dl>
@@ -910,6 +920,7 @@ function InterfacesCard({
   const { data, isLoading, error } = useWirelessInterfaces(probeId, candidates.length > 0)
   const [sensorName, setSensorName] = useState('')
   const target = sensorName || candidates[0]?.name || ''
+  useScrollToAnchor(INTERFACES_ANCHOR, candidates.length > 0)
 
   if (!candidates.length) return null
 
@@ -1011,50 +1022,52 @@ function InterfacesCard({
   ]
 
   return (
-    <Card
-      title={t('probes.interfaces.title')}
-      action={
-        candidates.length > 1 ? (
-          <label className="flex items-center gap-2 text-sm">
-            <span className="text-ink-3">{t('probes.interfaces.forSensor')}</span>
-            <Select className="rounded"
-              value={target}
-              onChange={(event) => setSensorName(event.target.value)}
-            >
-              {candidates.map((entry) => (
-                <option key={entry.name} value={entry.name}>
-                  {entry.name}
-                </option>
-              ))}
-            </Select>
-          </label>
-        ) : null
-      }
-    >
-      <p className="text-ink-3 mb-3 text-sm">{t('probes.interfaces.hint')}</p>
-      {unserved.length > 0 && (
-        <div className="mb-3">
-          <Banner tone="warn" title={t('probes.interfaces.neededTitle')}>
-            {t('probes.interfaces.neededBody', {
-              sensors: unserved.map((entry) => entry.name).join(', '),
-            })}
-          </Banner>
-        </div>
-      )}
-      {error ? (
-        <ErrorDetails error={error} />
-      ) : isLoading ? (
-        <Skeleton />
-      ) : (
-        <DataTable
-          rows={data ?? []}
-          columns={columns}
-          rowKey={(row) => row.name}
-          emptyTitle={t('probes.interfaces.empty')}
-          urlKey="interfaces"
-        />
-      )}
-    </Card>
+    <div id={INTERFACES_ANCHOR} className="scroll-mt-4">
+      <Card
+        title={t('probes.interfaces.title')}
+        action={
+          candidates.length > 1 ? (
+            <label className="flex items-center gap-2 text-sm">
+              <span className="text-ink-3">{t('probes.interfaces.forSensor')}</span>
+              <Select className="rounded"
+                value={target}
+                onChange={(event) => setSensorName(event.target.value)}
+              >
+                {candidates.map((entry) => (
+                  <option key={entry.name} value={entry.name}>
+                    {entry.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          ) : null
+        }
+      >
+        <p className="text-ink-3 mb-3 text-sm">{t('probes.interfaces.hint')}</p>
+        {unserved.length > 0 && (
+          <div className="mb-3">
+            <Banner tone="warn" title={t('probes.interfaces.neededTitle')}>
+              {t('probes.interfaces.neededBody', {
+                sensors: unserved.map((entry) => entry.name).join(', '),
+              })}
+            </Banner>
+          </div>
+        )}
+        {error ? (
+          <ErrorDetails error={error} />
+        ) : isLoading ? (
+          <Skeleton />
+        ) : (
+          <DataTable
+            rows={data ?? []}
+            columns={columns}
+            rowKey={(row) => row.name}
+            emptyTitle={t('probes.interfaces.empty')}
+            urlKey="interfaces"
+          />
+        )}
+      </Card>
+    </div>
   )
 }
 
@@ -1282,7 +1295,7 @@ function SensorsTab({ probeId, detail }: { probeId: string; detail: ProbeDetail 
         }
       />
       <VariantsCard detail={detail} />
-      <EndpointsCard detail={detail} />
+      <ProbeEndpointsCard detail={detail} />
       <InterfacesCard probeId={probeId} sensors={sensors} />
       {deploying !== null && (
         <DeployDialog
@@ -1649,95 +1662,6 @@ function SensorVariantRows({
         </ul>
       )}
     </div>
-  )
-}
-
-function EndpointsCard({ detail }: { detail: ProbeDetail }) {
-  const { t } = useTranslation()
-  const { can } = useAuth()
-  const { data: endpoints } = useIperfEndpoints(can('iperf.read'))
-  const { data: catalogue } = useSensors()
-
-  const held = detail.inventory.known_iperf_endpoints
-  // An iperf sensor with nothing to measure against is exactly the state the
-  // rollout dialog warns about - but the warning has to live where the state
-  // does, not only in the dialog that caused it.
-  const iperfSensors = new Set(
-    (catalogue ?? [])
-      .filter((entry) => entry.iperf_kind)
-      .map((entry) => entry.name),
-  )
-  const hasIperfSensor = detail.sensors.some(
-    (entry) => entry.status !== 'absent' && iperfSensors.has(entry.name),
-  )
-  if (held.length === 0) {
-    if (!hasIperfSensor) return null
-    return (
-      <Banner
-        tone="warn"
-        title={t('probes.iperf.noneHeldTitle')}
-        action={
-          <ButtonLink to="/infrastructure/iperf" size="sm" variant="primary">
-              {t('probes.iperf.toEndpoints')}
-          </ButtonLink>
-        }
-      >
-        {t('probes.iperf.noneHeldBody')}
-      </Banner>
-    )
-  }
-
-  const known = new Map((endpoints ?? []).map((entry) => [entry.name, entry]))
-
-  return (
-    <Card title={t('probes.iperf.title')}>
-      <ul className="divide-rule divide-y">
-        {held.map((name) => {
-          const endpoint = known.get(name)
-          const holder = endpoint?.holders.find(
-            (entry) => entry.probe === detail.summary.nats_username,
-          )
-          return (
-            <li
-              key={name}
-              className="flex flex-wrap items-center justify-between gap-2 py-2"
-            >
-              <span className="flex min-w-0 flex-wrap items-center gap-2">
-                {endpoint ? (
-                  <Link
-                    to={`/infrastructure/iperf/${name}`}
-                    className="text-ink hover:underline"
-                  >
-                    <Mono>{name}</Mono>
-                  </Link>
-                ) : (
-                  <Mono>{name}</Mono>
-                )}
-                {endpoint ? (
-                  <span className="text-ink-3 text-xs">
-                    {endpoint.host}:{endpoint.port}
-                  </span>
-                ) : (
-                  <Badge tone="warn">
-                    {t('infrastructure.iperf.unknownEndpoint')}
-                  </Badge>
-                )}
-              </span>
-              {holder &&
-                (holder.uses_default_alias ? (
-                  <Badge tone="ok">
-                    {t('infrastructure.iperf.noParameterNeeded')}
-                  </Badge>
-                ) : (
-                  <InlineCode>
-                    {holder.parameter_line}
-                  </InlineCode>
-                ))}
-            </li>
-          )
-        })}
-      </ul>
-    </Card>
   )
 }
 

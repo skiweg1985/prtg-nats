@@ -39,7 +39,9 @@ A sensor that needs a wireless interface does not measure until one is
 reserved for it on the probe - the rollout is green regardless, and only PRTG
 would show the refusal. The platform now says it first: the probe's sensor tab
 warns while the reservation is missing, the rollout dialog announces the step,
-and the configuration tab reports it as a deviation.
+and the configuration tab reports it as a deviation. Once the rollout is done,
+its job page names the probes that still lack the reservation or a measurement
+endpoint and links straight to that spot on their sensor tab.
 
 Sensors that measure against a self-operated endpoint additionally need
 `./prtg-nats iperf-server` - see
@@ -700,7 +702,11 @@ to be copied off the screen. Created centrally, it lives under
 the row in *Infrastructure → iperf* leads there, and *Assign probes* takes
 probes in or out. Until that existed, widening what a probe held meant rolling
 the whole sensor out again and narrowing it meant a terminal - which made
-`revoke` the one operation the interface could not perform.
+`revoke` the one operation the interface could not perform. The probe's
+sensor tab runs the same two operations from the other side: *Assign endpoint*
+hands that one probe an endpoint it does not hold yet, and the row menu takes
+one away again. Both need `sensor.deploy`, and both start the same job as the
+endpoint's page.
 
 That page states, per probe, whether a PRTG object needs `--profile` at all -
 the answer belongs to the pair, not to the endpoint. It also names the probes

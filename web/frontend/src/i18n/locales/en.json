@@ -431,8 +431,17 @@
     "iperf": {
       "title": "Endpoints held",
       "noneHeldTitle": "The sensor has nothing to measure against",
-      "noneHeldBody": "An iperf sensor is installed, but this probe holds no measurement endpoint. The assignment happens on the endpoint page.",
-      "toEndpoints": "To the endpoints"
+      "noneHeldBody": "An iperf sensor is installed, but this probe holds no measurement endpoint.",
+      "toEndpoints": "To the endpoints",
+      "assign": "Assign endpoint",
+      "assignTitle": "Assign an endpoint",
+      "assignBody": "The probe receives the credentials of the chosen endpoint and measures against it from then on.",
+      "assignSubmit": "Assign",
+      "noneRegistered": "No endpoint is set up yet.",
+      "noneToAssign": "This probe already holds every endpoint that is set up.",
+      "unassign": "Remove assignment",
+      "unassignTitle": "Remove the assignment of {{name}}?",
+      "unassignBody": "The probe loses the credentials of {{name}}. Sensor objects in PRTG measuring against this endpoint fail from then on. Deploying the sensor again does not bring them back."
     },
     "accessKeyPrtgPath": "Setup > System Administration > Probes > Probe Connection Settings > Access Keys",
     "sensorsEmpty": "No sensor is installed on this probe.",
@@ -497,7 +506,9 @@
       "sensorsValue_other": "{{count}} deployed",
       "endpoints": "iperf endpoints",
       "none": "none",
-      "manage": "Manage"
+      "manage": "Manage",
+      "endpointsValue_one": "{{count}} assigned",
+      "endpointsValue_other": "{{count}} assigned"
     },
     "account": {
       "showPassword": "Show password"
@@ -739,13 +750,28 @@
     "summary": "{{succeeded}} of {{total}} probes succeeded",
     "iperf": {
       "noEndpoints": "No endpoint is registered for this sensor. It will be installed, but measures nothing until one is set up and assigned.",
-      "probesWithout": "These probes already have the sensor but hold no endpoint: {{probes}}. Deploying again changes nothing - the assignment happens on the endpoint page."
+      "probesWithout": "These probes already have the sensor but hold no endpoint: {{probes}}. Deploying again changes nothing - an endpoint is assigned on the probe’s page, Sensors tab."
     },
     "toSensor": "To sensor {{sensor}}",
     "versionChange": "v{{from}} → v{{to}}",
     "dryRunBadge": "Dry run",
-    "helperOutdatedWarning": "The management helper is outdated on these probes and the rollout would fail there: {{probes}}. Update the helper first (probe page or fleet action).",
-    "needsInterfaceHint": "After the rollout this sensor needs a reserved wireless interface per probe. The reservation happens on the probe page, Sensors tab - it does not measure before."
+    "needsInterfaceHint": "After the rollout this sensor needs a reserved radio interface per probe - it does not measure before. The job page leads there after the rollout.",
+    "helper": {
+      "title": "Probe helper outdated",
+      "body": "The rollout first renews the probe helper here: {{probes}}.",
+      "unsigned": "The rollout would fail here, because the platform cannot renew this helper: {{probes}}. Enroll the probe again once.",
+      "update_one": "Update the helper on this probe first",
+      "update_other": "Update the helper on these {{count}} probes first",
+      "deselect_one": "Deselect this probe",
+      "deselect_other": "Deselect these {{count}} probes",
+      "running": "The helper is being updated; the rollout waits until it is done.",
+      "partly_one": "Updated on {{count}} probe, not on the others.",
+      "partly_other": "Updated on {{count}} probes, not on the others.",
+      "failed": "The update failed.",
+      "renewed_one": "The helper is updated on {{count}} probe.",
+      "renewed_other": "The helper is updated on {{count}} probes.",
+      "toJob": "To the job"
+    }
   },
   "jobs": {
     "title": "Jobs",
@@ -1039,7 +1065,22 @@
       "succeededList_other": "{{count}} probes succeeded",
       "failedList_one": "{{count}} probe failed",
       "failedList_other": "{{count}} probes failed",
-      "runForReal": "Deploy for real"
+      "runForReal": "Deploy for real",
+      "followUp": {
+        "interface": {
+          "title": "One more step: reserve a radio interface",
+          "body_one": "{{sensor}} does not measure on {{probe}} until a radio interface is reserved for it there.",
+          "body_other": "{{sensor}} does not measure on these {{count}} probes until a radio interface is reserved for it there:",
+          "action": "Reserve interface"
+        },
+        "endpoint": {
+          "title": "One more step: assign an endpoint",
+          "body_one": "{{sensor}} does not measure on {{probe}} until the probe holds an endpoint.",
+          "body_other": "{{sensor}} does not measure on these {{count}} probes until they hold an endpoint:",
+          "action": "Assign endpoint"
+        },
+        "toProbe": "To the probe"
+      }
     },
     "rawResult": "Raw result",
     "types": {

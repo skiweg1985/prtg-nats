@@ -24,3 +24,22 @@ export function endpointsHeldByProbe(
   }
   return held
 }
+
+/**
+ * Which probes cross the alias threshold if the change goes through.
+ *
+ * Shared by both ways of changing an assignment - from the endpoint, many
+ * probes at once, and from the probe, one endpoint at a time - so the warning
+ * cannot say one thing on one page and another on the other. A probe at zero
+ * is not affected: it is about to receive the alias, not lose it.
+ */
+export function aliasChanges(
+  adding: string[],
+  removing: string[],
+  heldByProbe: Map<string, number>,
+): { losingAlias: string[]; regainingAlias: string[] } {
+  return {
+    losingAlias: adding.filter((name) => (heldByProbe.get(name) ?? 0) === 1),
+    regainingAlias: removing.filter((name) => (heldByProbe.get(name) ?? 0) === 2),
+  }
+}

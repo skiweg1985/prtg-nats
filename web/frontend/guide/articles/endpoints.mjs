@@ -226,8 +226,8 @@ export const endpoints = {
         'Decide which probes measure against an endpoint – and what happens to the default credential profile.',
       ),
       lead: L(
-        'Ein Messpunkt nützt einer Probe erst, wenn sie seine Zugangsdaten hält. Welche Probes das sind, legst du auf der Seite des Messpunkts fest.',
-        'An endpoint is of use to a probe only once the probe holds its credentials. You decide which probes those are on the endpoint’s page.',
+        'Ein Messpunkt nützt einer Probe erst, wenn sie seine Zugangsdaten hält. Welche Probes das sind, legst du auf der Seite des Messpunkts fest – oder für eine einzelne Probe auf deren Seite.',
+        'An endpoint is of use to a probe only once the probe holds its credentials. You decide which probes those are on the endpoint’s page – or, for a single probe, on the probe’s page.',
       ),
       role: 'operator',
       keywords: L(
@@ -275,6 +275,10 @@ export const endpoints = {
 <p>The dialog warns about this with {ui:infrastructure.iperf.aliasLostTitle} before you deploy. Add <code>--profile</code> with the endpoint’s name to every affected sensor object first; the matching line is on the endpoint’s page under {ui:infrastructure.iperf.prtgTitle}. When a probe is back to one endpoint, it gets <code>default</code> back; a <code>--profile</code> already entered stays correct.</p>`,
       ),
       notes: [
+        L(
+          'Für eine einzelne Probe geht es auch von ihrer Seite aus: Im Reiter {ui:probes.tabs.sensors} öffnet {ui:probes.iperf.assign} unter {ui:probes.iperf.title} die Auswahl der Messpunkte, die sie noch nicht hält. {ui:probes.iperf.unassign} unter {ui:common.moreActions} neben einem Messpunkt nimmt ihr die Zugangsdaten wieder. Beides startet denselben Job wie auf der Seite des Messpunkts, und die Warnung zum Profil <code>default</code> erscheint auch hier.',
+          'For a single probe this also works from its page: in the {ui:probes.tabs.sensors} tab, {ui:probes.iperf.assign} under {ui:probes.iperf.title} lists the endpoints it does not hold yet. {ui:probes.iperf.unassign} under {ui:common.moreActions} beside an endpoint takes the credentials back. Both start the same job as on the endpoint’s page, and the warning about the <code>default</code> profile shows here too.',
+        ),
         L(
           'Zuweisen und Entziehen braucht die Rolle Operator, wie das Einrichten des Messpunkts. Ein Betrachter sieht, welche Probes die Zugangsdaten halten, kann es aber nicht ändern.',
           'Assigning and revoking need the operator role, as setting up the endpoint does. A viewer sees which probes hold the credentials but cannot change it.',
