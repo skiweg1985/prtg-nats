@@ -50,6 +50,19 @@ resolve_runtime_dir() {
 }
 
 RUNTIME_DIR="$(resolve_runtime_dir)"
+
+# The fallback above suits help and "config", never a command that changes the
+# installation's accounts or replaces its state: acting on a stale checkout
+# directory would report success on an installation nothing serves. Those
+# commands call this and stop instead.
+require_installation_runtime_dir() {
+  [[ -n "${PRTG_NATS_RUNTIME_DIR:-}" ]] && return 0
+  [[ "${RUNTIME_DIR}" != "${RUNTIME_DIR_PROJECT_DIR}/runtime" ]] && return 0
+  printf 'ERROR: the %s volume was not found.\n' "${RUNTIME_VOLUME}" >&2
+  printf 'Refusing to act on %s instead.\n' "${RUNTIME_DIR}" >&2
+  printf 'Check "docker volume ls", or set PRTG_NATS_RUNTIME_DIR.\n' >&2
+  return 1
+}
 CERT_DIR="${RUNTIME_DIR}/certs"
 PRIVATE_DIR="${RUNTIME_DIR}/private"
 CREDENTIAL_DIR="${RUNTIME_DIR}/credentials"

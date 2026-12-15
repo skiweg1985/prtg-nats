@@ -95,8 +95,16 @@ async def test_reset_restores_access_and_ends_only_this_users_sessions(
     assert recovered is not None
     assert recovered.username == "Admin"
     assert not verify_password(OLD_PASSWORD, recovered.password_hash)
+    output = capsys.readouterr()
+    assert ("disabled and is active again" in output.out) == (state == "disabled")
+    print(output.out, end="")
     password = await _check_password_and_audit(db, capsys, recovered, created=False)
     assert password not in caplog.text
+    event = (await db.scalars(select(AuditEvent))).one()
+    assert event.before_state == {
+        "is_active": state != "disabled",
+        "locked": state == "locked",
+    }
     assert await auth.resolve_session(first.token) is None
     assert await auth.resolve_session(second.token) is None
     assert await auth.resolve_session(unaffected.token) is not None
@@ -200,3 +208,19 @@ async def test_failed_audit_rolls_back_reset_before_printing_password(
     assert not capsys.readouterr().out
     assert await auth.resolve_session(session.token) is not None
     assert (await auth.authenticate("admin", OLD_PASSWORD)).id == admin.id
+
+
+async def test_refuses_to_create_a_database_that_does_not_exist(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    without_url = settings.model_copy(update={"database_url": ""})
+    monkeypatch.setattr(ops, "_settings", lambda: without_url)
+
+    with pytest.raises(SystemExit) as exit_info:
+        await ops._cmd_admin_reset(argparse.Namespace(username="admin"))
+
+    assert exit_info.value.code == 1
+    assert "no web database yet" in capsys.readouterr().err
+    assert not (without_url.runtime_dir / "web.db").exists()

@@ -148,16 +148,20 @@ async def _cmd_admin_reset(args: argparse.Namespace) -> None:
     import secrets
 
     from sqlalchemy import text
-    from sqlalchemy.exc import SQLAlchemyError
+    from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
     from app.core.permissions import RoleName
-    from app.core.security import hash_password, password_problems
+    from app.core.security import hash_password
     from app.persistence.session import dispose_engine, init_engine, session_scope
     from app.services.audit import AuditContext, AuditWriter
     from app.services.auth import AuthService
 
     settings = _settings()
     username = (args.username or "").strip()
+    if not settings.database_url and not (settings.runtime_dir / "web.db").is_file():
+        # SQLite would create an empty file here; refusing keeps the runtime as
+        # it was until the API has created and migrated the database itself.
+        _fail("There is no web database yet. Start the stack first.")
     engine = init_engine(settings)
     try:
         async with session_scope() as db:
@@ -167,7 +171,9 @@ async def _cmd_admin_reset(args: argparse.Namespace) -> None:
             user = await _admin_reset_target(db, username)
             created = user is None
             auth = AuthService(db, settings)
+            # 192 bits from token_urlsafe always passes the password policy.
             password = secrets.token_urlsafe(24)
+            before: dict[str, bool] | None = None
             if user is None:
                 user = await auth.create_user(
                     username=username,
@@ -176,8 +182,13 @@ async def _cmd_admin_reset(args: argparse.Namespace) -> None:
                     must_change_password=True,
                 )
             else:
-                if password_problems(password):
-                    _fail("The generated password does not meet the password policy.")
+                # Reactivating a disabled account is part of the recovery, but
+                # it must not go unnoticed: another administrator may have
+                # disabled it on purpose.
+                before = {
+                    "is_active": user.is_active,
+                    "locked": user.locked_until is not None,
+                }
                 user.password_hash = hash_password(password)
                 user.must_change_password = True
                 user.failed_login_count = 0
@@ -191,8 +202,17 @@ async def _cmd_admin_reset(args: argparse.Namespace) -> None:
                 object_type="web_user",
                 object_id=user.id,
                 object_label=user.username,
+                before=before,
                 after={"created": created},
             )
+    except OperationalError as exc:
+        if "locked" in str(exc).lower():
+            raise RuntimeError(
+                "The web database is busy. Nothing was changed; try again."
+            ) from exc
+        raise RuntimeError(
+            "Cannot recover access. Check the web database and its migrations."
+        ) from exc
     except SQLAlchemyError as exc:
         raise RuntimeError(
             "Cannot recover access. Check the web database and its migrations."
@@ -201,6 +221,8 @@ async def _cmd_admin_reset(args: argparse.Namespace) -> None:
         await dispose_engine()
 
     print(f"Web administrator {user.username!r} {'created' if created else 'reset'}.")
+    if before is not None and not before["is_active"]:
+        print("The account was disabled and is active again.")
     print(f"One-time password: {password}")
     print("This password is shown only once. Sign in and change it now.")
 

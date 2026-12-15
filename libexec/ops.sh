@@ -78,6 +78,9 @@ run_ops() {
   # same value in its image; here it is whatever runtime-dir.sh resolved.
   # shellcheck source=libexec/runtime-dir.sh
   source "${LIBEXEC_DIR}/runtime-dir.sh"
+  case "${1:-}" in
+    admin-reset | restore) require_installation_runtime_dir || return 1 ;;
+  esac
   PRTG_NATS_WEB_PROJECT_DIR="${PROJECT_DIR}" \
     PRTG_NATS_WEB_RUNTIME_DIR="${RUNTIME_DIR}" \
     PYTHONPATH="${PROJECT_DIR}/web/backend" \
