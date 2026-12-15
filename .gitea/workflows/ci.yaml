@@ -27,10 +27,12 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v4
 
+      # whiptail carries the TUI; without the package check-static.sh skips
+      # the pass through the dialog layer silently.
       - name: Install tools
         run: |
           apt-get update -qq
-          apt-get install -y -qq shellcheck openssl expect >/dev/null
+          apt-get install -y -qq shellcheck openssl expect whiptail >/dev/null
 
       - name: Check shell syntax, templates and rendering
         run: ./tests/check-static.sh
