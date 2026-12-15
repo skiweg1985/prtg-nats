@@ -9,8 +9,9 @@
 # generated configuration, service start, NATS connection, a repeat run
 # without bootstrap, the return channel that carries sensor logs back to the
 # platform, and the password rotation. For prtgmpprobe 4.x it checks what
-# holds without a PRTG core - the refusals - and, where PRTG_E2E_CORE_ADDRESS
-# names a core with a probe adapter, provisions the probe on 4.x.
+# holds without an answering PRTG core - the refusals - and, where
+# PRTG_E2E_CORE_ADDRESS names a core with a probe adapter, provisions the
+# probe on 4.x.
 #
 # Prerequisites: Docker with the ability to start privileged containers
 # (systemd), plus network access to packages.paessler.com and a wildcard
@@ -891,22 +892,43 @@ helper_request() {
     < <(printf '%s\n' "$1"; printf '%s\n' "$2") || true
 }
 
-# Without a PRTG core there is nothing a 4.x probe could dial: the wizard
-# says so, and the API refuses the invitation instead of handing out a
-# command that fails on the probe.
-check "the wizard learns that 4.x needs a PRTG core" \
-  "$(platform_curl "https://${ADMIN_CONTAINER}/api/v1/probes/enrollment/mpp4" |
+mpp4_readiness() {
+  platform_curl "https://${ADMIN_CONTAINER}/api/v1/probes/enrollment/mpp4" |
     docker exec -i "${ADMIN_CONTAINER}" python3 -c '
 import json, sys
 answer = json.load(sys.stdin)
 print(answer["adapter"], answer["recommended_major"])
-' 2>&1)" "not_configured 3"
+' 2>&1
+}
+
+# This environment names a core: setup insists on PRTG_CORE_IP, and the .env
+# above sets 127.0.0.1, where no probe adapter listens. A core address alone
+# is not enough to offer 4.x as the default - the adapter has to answer.
+check "4.x is not the default while the core's adapter does not answer" \
+  "$(mpp4_readiness)" "unreachable 3"
+
+# Without a PRTG core there is nothing a 4.x probe could dial: the wizard
+# says so, and the API refuses the invitation instead of handing out a
+# command that fails on the probe. The API reads the site settings from .env
+# on every request, so the core is taken away for these two checks only and
+# put back before anything else runs.
+docker exec "${ADMIN_CONTAINER}" bash -c "
+  cp -p ${WORK_DIR}/.env ${WORK_DIR}/.env.with-core &&
+  sed -i '/^PRTG_CORE_IP=/d' ${WORK_DIR}/.env
+" || die "The PRTG core address could not be taken out of .env"
+check "the wizard learns that 4.x needs a PRTG core" \
+  "$(mpp4_readiness)" "not_configured 3"
 check "a 4.x invitation without a PRTG core is refused" \
   "$(platform_curl --output /dev/null --write-out '%{http_code}' \
     --header 'Content-Type: application/json' \
     --data '{"nats_username": "mpp-e2e-four", "mpp_major": 4}' \
     "https://${ADMIN_CONTAINER}/api/v1/probes/enrollment/tokens" 2>/dev/null || true)" \
   "409"
+docker exec "${ADMIN_CONTAINER}" \
+  mv "${WORK_DIR}/.env.with-core" "${WORK_DIR}/.env" ||
+  die "The PRTG core address could not be put back into .env"
+check "the core is back for what follows" \
+  "$(mpp4_readiness)" "unreachable 3"
 
 # A host that already runs a 3.x probe is never provisioned afresh: PRTG would
 # get a second probe and the first would be orphaned with its history.

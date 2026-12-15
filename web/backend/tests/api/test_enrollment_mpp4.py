@@ -16,6 +16,7 @@ host cannot take 4.x.
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -32,6 +33,7 @@ from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.prtg_core import PrtgCoreStore
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.persistence.models.jobs import JobEvent
+from app.services import mpp4
 from app.services.mpp4 import AdapterCheck, AdapterState, CoreTarget
 from tests.api.test_enrollment import (
     _build_runner,
@@ -276,6 +278,54 @@ async def test_without_a_core_nothing_is_tried(
     assert body["core_address"] is None
     assert body["recommended_major"] == 3
     assert seen == []
+
+
+async def test_the_core_address_alone_decides_whether_4x_can_be_invited(
+    client: AsyncClient,
+    project_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The state the end-to-end test runs in: setup insists on PRTG_CORE_IP,
+    so there is a core, and nothing answers on its adapter port. The address
+    is enough to invite a 4.x probe, never enough to recommend 4.x - and with
+    the address gone from .env both refusals hold at once, without a restart.
+    """
+    env = project_dir / ".env"
+    env.write_text(
+        env.read_text(encoding="utf-8").replace(
+            "PRTG_CORE_IP=192.0.2.20\n", "PRTG_CORE_IP=127.0.0.1\n"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("PRTG_CORE_IP", raising=False)
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+    monkeypatch.setattr(mpp4, "CORE_ADAPTER_PORT", port)
+    await _sign_in(client)
+    await _initialise(project_dir)
+
+    body = (await client.get("/api/v1/probes/enrollment/mpp4")).json()
+    assert (body["adapter"], body["recommended_major"]) == ("unreachable", 3)
+    invited = await client.post(
+        "/api/v1/probes/enrollment/tokens",
+        json={"nats_username": "mpp-berlin", "mpp_major": 4},
+    )
+    assert invited.status_code == 201, invited.text
+
+    env.write_text(
+        env.read_text(encoding="utf-8").replace("PRTG_CORE_IP=127.0.0.1\n", ""),
+        encoding="utf-8",
+    )
+
+    body = (await client.get("/api/v1/probes/enrollment/mpp4")).json()
+    assert (body["adapter"], body["recommended_major"]) == ("not_configured", 3)
+    refused = await client.post(
+        "/api/v1/probes/enrollment/tokens",
+        json={"nats_username": "mpp-hamburg", "mpp_major": 4},
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "probe.migration_core_missing"
 
 
 async def test_only_who_may_invite_may_ask(

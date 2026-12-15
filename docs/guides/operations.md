@@ -746,7 +746,9 @@ NATS and sends a sensor log record through the return channel, so the channel
 service's sandbox is checked under a real systemd and the delivery through the
 client certificate check on the proxy is exercised end to end.
 
-For `prtgmpprobe` 4.x it checks the refusals that hold without a PRTG core.
+For `prtgmpprobe` 4.x it checks that 4.x is not recommended while the core's
+adapter does not answer, and - with the core address taken out of `.env` for
+those two checks - that the wizard and the API refuse 4.x without a core.
 With `PRTG_E2E_CORE_ADDRESS` set to a core with a probe adapter that the probe
 container reaches - and `PRTG_E2E_CORE_SERVER_NAME` and
 `PRTG_E2E_CORE_CA_FILE` where its certificate needs them - it also replaces
