@@ -338,6 +338,9 @@ web/backend/.venv/bin/pip install --no-deps -e web/backend
 
 ### Web administrator recovery
 
+If a restore is pending, let it finish before resetting a password. The
+restore replaces the web database, including any password you just set.
+
 `reset-admin-password` without a username lists each administrator's active
 and locked status, prints usage and exits with status 2. With a username, it
 reactivates the account, clears failed sign-ins and any lock, and ends all its
