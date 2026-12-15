@@ -561,6 +561,8 @@ class RuntimeFileStore:
         # A pending id is recoverable only after its original writer has gone.
         if not NATS_USERNAME_PATTERN.fullmatch(username):
             raise NotFoundError.of("probe", username)
+        # The first enrolment takes this lock before any inventory exists.
+        self._settings.probe_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         lock = self._settings.probe_dir / f".{username}.configuration.lock"
         lock.touch(mode=0o600, exist_ok=True)
         with lock.open("r") as handle:
@@ -574,11 +576,6 @@ class RuntimeFileStore:
 
     def set_pending_transaction(self, username: str, transaction: str) -> None:
         self._update_probe_values(username, {"PENDING_TRANSACTION": transaction})
-
-    def confirm_probe_name(self, username: str, probe_name: str) -> None:
-        self._update_probe_values(
-            username, {"PROBE_NAME": probe_name, "PENDING_TRANSACTION": ""}
-        )
 
     def confirm_probe_configuration(
         self, username: str, *, probe_id: str, access_key: str, probe_name: str
