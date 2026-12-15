@@ -36,6 +36,7 @@ export function uploadExport(file: File, progress: (percent: number) => void, co
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_BASE}${path(code)}/uploads`)
     if (code !== undefined) xhr.setRequestHeader('X-Setup-Code', code)
+    else xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest')
     xhr.responseType = 'json'
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) progress(Math.floor((100 * event.loaded) / event.total))

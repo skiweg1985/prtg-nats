@@ -36,6 +36,7 @@ from tests.conftest import REPO_ROOT, SETUP_CODE
 BASE = "/api/v1/system/restore"
 SETUP = "/api/v1/auth/setup/restore"
 HEADERS = {"X-Setup-Code": SETUP_CODE}
+XHR = {"X-Requested-With": "XMLHttpRequest"}
 
 
 @pytest.fixture(autouse=True)
@@ -247,7 +248,7 @@ async def test_web_restore_needs_an_admin_even_with_a_setup_code(
 
     await _sign_in_as(client, session_factory, RoleName.ADMINISTRATOR)
     for response in (
-        await client.post(BASE + "/uploads", files=files),
+        await client.post(BASE + "/uploads", headers=XHR, files=files),
         await client.post(BASE + "/preview", json={"backup": path.name}),
     ):
         assert response.status_code == 422
@@ -255,6 +256,24 @@ async def test_web_restore_needs_an_admin_even_with_a_setup_code(
     assert not list(RestoreStaging(settings).root.iterdir())
     assert (await client.get("/api/v1/auth/state")).json()["authenticated"]
     docker.restart_web_api.assert_not_awaited()
+
+
+async def test_plain_form_cannot_replace_an_admin_preview(
+    client: AsyncClient, settings: Settings, session_factory, docker: AsyncMock
+) -> None:
+    await _sign_in_as(client, session_factory, RoleName.ADMINISTRATOR)
+    service = ProvisioningService(settings, docker)
+    service.initialise_runtime()
+    export = Path(service.export_runtime().archive)
+    files = {"file": (export.name, export.read_bytes())}
+    staged = await client.post(BASE + "/uploads", headers=XHR, files=files)
+    assert staged.status_code == 200
+    refused = await client.post(BASE + "/uploads", files=files)
+    assert refused.status_code == 422
+    assert (
+        RestoreStaging(settings).lookup(staged.json()["upload_id"]).archive
+        == export.name
+    )
 
 
 @pytest.mark.parametrize(

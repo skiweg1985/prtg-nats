@@ -178,14 +178,15 @@ describe('runtime restore', () => {
     ['restore.too_large', /archive is too large/],
   ] as const)('shows a translated upload error for %s', async (code, message) => {
     server.use(
-      http.post('/api/v1/system/restore/uploads', () =>
-        HttpResponse.json(
+      http.post('/api/v1/system/restore/uploads', ({ request }) => {
+        expect(request.headers.get('X-Requested-With')).toBe('XMLHttpRequest')
+        return HttpResponse.json(
           {
             error: { code, message_key: `errors.${code}`, params: {} },
           },
           { status: code === 'restore.too_large' ? 413 : 422 },
-        ),
-      ),
+        )
+      }),
     )
     const user = show()
     await user.upload(

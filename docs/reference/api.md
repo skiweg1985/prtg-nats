@@ -140,7 +140,9 @@ comes back up, so its status passes through `detached` on the way. See
 All three `/system/restore` routes require `system.restore` (administrators
 only). Send one `file` part as `multipart/form-data` to the uploads route, or
 send `{"backup":"prtg-nats-runtime-20261215T120000Z.tar.gz"}` as JSON to
-`POST /system/restore/preview`. Both return `200` with the same shape:
+`POST /system/restore/preview`. Include `X-Requested-With: XMLHttpRequest`
+on `POST /system/restore/uploads` to prevent cross-origin form submissions.
+Both return `200` with the same shape:
 
 ```json
 {
@@ -197,7 +199,7 @@ On a rebuilt host, `prtg-nats setup` creates a temporary CA and prints a
 setup code. While `/auth/state` reports `setup_required: true`, use
 `POST /auth/setup/restore/uploads` and `POST /auth/setup/restore` with the
 same bodies and an `X-Setup-Code` header on **both** requests. No session is
-needed. Preview releases the claim on the code. Applying the export
+needed. Preview checks the code without claiming it. Applying the export
 reserves the code until the restore succeeds or rolls
 back. Success replaces the new CA, consumes the code and brings the browser
 back to sign-in. Poll `/auth/state` after the restart; the job stream itself

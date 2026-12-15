@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import gzip
 import hashlib
@@ -33,6 +34,7 @@ from app.core.errors import (
     RestoreUnsupportedError,
     ValidationFailedError,
 )
+from app.core.logging import get_logger
 from app.core.permissions import RoleName
 from app.domain.enums import CertificateKind
 from app.infrastructure.certificates import read_certificate
@@ -51,6 +53,7 @@ from app.services.runtime_export import (
 )
 
 MAX_AGE = 3600
+logger = get_logger(__name__)
 UPLOAD_ID = r"^[0-9a-f]{32}$"
 # The first revision had all of these. Later revisions added tables and
 # columns; an older snapshot must still be able to run those migrations.
@@ -146,6 +149,19 @@ def _validate_snapshot(database: Path, *, at_head: bool) -> None:
     # letting an empty/foreign database fall through to first-run migrations.
     with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
+        # Only the two append-only guards belong to the application. Check the
+        # bodies too: a familiar trigger name does not make its SQL trusted.
+        allowed = {
+            f"CREATE TRIGGER audit_event_no_{action.lower()} BEFORE {action} "
+            "ON audit_event BEGIN SELECT RAISE(ABORT, "
+            "'audit_event is append-only'); END"
+            for action in ("UPDATE", "DELETE")
+        }
+        for (sql,) in db.execute(
+            "SELECT sql FROM sqlite_master WHERE type IN ('trigger', 'view')"
+        ):
+            if not sql or " ".join(sql.split()) not in allowed:
+                raise RestoreInvalidError(details="unexpected database trigger or view")
         if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
             raise RestoreInvalidError(details="web.db failed the integrity check")
         tables = Base.metadata.tables
@@ -222,6 +238,28 @@ class RestoreStaging:
             for entry in self.root.iterdir():
                 if entry.is_dir() and entry != self.pending:
                     shutil.rmtree(entry)
+
+    def remove_expired(self) -> None:
+        if not self.root.exists():
+            return
+        with exclusive(self.root):
+            for entry in self.root.iterdir():
+                if not re.fullmatch(UPLOAD_ID, entry.name):
+                    continue
+                record = entry / "preview.json"
+                if record.is_file() and time.time() - record.stat().st_mtime >= MAX_AGE:
+                    shutil.rmtree(entry)
+
+    async def expire_previews(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await asyncio.to_thread(self.remove_expired)
+            except ConflictError:
+                # Another upload or a restore owns the directory.
+                continue
+            except OSError:
+                logger.exception("could not remove expired restore previews")
 
     @contextmanager
     def workspace(self) -> Iterator[Path]:

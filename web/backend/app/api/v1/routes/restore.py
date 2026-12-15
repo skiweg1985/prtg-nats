@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from pydantic import Field
@@ -97,7 +97,11 @@ async def claim_setup(
         if remaining > 0:
             raise AccountLockedError(params={"retry_after_seconds": int(remaining) + 1})
     code = SetupCodeStore(settings)
-    if not code.claim(x_setup_code):
+    # A long upload must not strand the code if the client or server dies.
+    # Only the final request competes with creating the first administrator.
+    applying = request.scope["endpoint"] is setup_apply
+    valid = code.claim(x_setup_code) if applying else code.matches(x_setup_code)
+    if not valid:
         db.add(
             LoginAttempt(
                 username_folded=key,
@@ -116,7 +120,7 @@ async def claim_setup(
         # body. Release on validation errors as well as on failed actions.
         yield code
     finally:
-        if not getattr(request.state, "restore_accepted", False):
+        if applying and not getattr(request.state, "restore_accepted", False):
             code.release()
 
 
@@ -246,6 +250,9 @@ async def upload(
     request: Request,
     restore: RestoreDep,
     _: Administrator,
+    # A plain cross-origin form can send multipart data with same-site cookies,
+    # but cannot send this header without a successful CORS preflight.
+    x_requested_with: Annotated[Literal["XMLHttpRequest"], Header()],
     expected: ExpectedChecksum = None,
 ) -> StagedRestore:
     return await _upload(request, restore, expected)

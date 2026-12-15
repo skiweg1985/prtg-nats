@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import os
 import sqlite3
 import tarfile
 from contextlib import closing
@@ -241,6 +242,8 @@ def test_refuse_missing_empty_or_foreign_snapshots(
         "DELETE FROM web_user",
         "UPDATE user_role SET role='operator'",
         "UPDATE web_user SET is_active=0",
+        "CREATE VIEW extra AS SELECT * FROM web_user",
+        "CREATE TRIGGER extra AFTER INSERT ON job BEGIN DELETE FROM web_user; END",
     ],
 )
 def test_snapshot_must_have_a_working_schema_and_an_active_admin(
@@ -276,6 +279,23 @@ def test_preview_checks_pages_outside_the_inventory(
     with pytest.raises(RestoreInvalidError) as error, staging.workspace() as work:
         staging.inspect(_legacy_archive(settings), work)
     assert "integrity check" in error.value.details
+
+
+def test_expiry_removes_only_abandoned_previews(settings: Settings) -> None:
+    staging = RestoreStaging(settings)
+    with staging.workspace() as work:
+        preview = work / "preview.json"
+        preview.touch()
+    staging.remove_expired()
+    assert work.is_dir()
+    os.utime(preview, (1, 1))
+    with exclusive(staging.root), pytest.raises(ConflictError):
+        staging.remove_expired()
+    assert work.is_dir()
+    staging.pending.mkdir()
+    staging.remove_expired()
+    assert not work.exists()
+    assert staging.pending.is_dir()
 
 
 def test_jetstream_backup_never_restores_as_runtime(settings: Settings) -> None:

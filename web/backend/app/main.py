@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -78,7 +78,8 @@ async def _run(app: FastAPI) -> AsyncIterator[None]:
     )
 
     docker = DockerAdapter(settings.docker_socket)
-    restored = await RuntimeRestore(settings, docker).settle()
+    restore = RuntimeRestore(settings, docker)
+    restored = await restore.settle()
     engine = init_engine(settings)
     # Before anything else touches the database, and deliberately not guarded
     # by the environment: this used to create the missing tables and stop
@@ -176,6 +177,9 @@ async def _run(app: FastAPI) -> AsyncIterator[None]:
     await sync.start()
     await updates.start()
     await sensor_log_cleanup.start()
+    expiry = asyncio.create_task(
+        restore.staging.expire_previews(), name="restore-expiry"
+    )
     logger.info(
         "application started",
         extra={
@@ -188,6 +192,9 @@ async def _run(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        expiry.cancel()
+        with suppress(asyncio.CancelledError):
+            await expiry
         await sensor_log_cleanup.stop()
         await updates.stop()
         await sync.stop()
