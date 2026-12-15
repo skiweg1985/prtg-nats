@@ -234,8 +234,8 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
     # inventory yet, so an operator who has to start over is not cleaning up
     # after this run first. The bootstrap's own words carry the reason the
     # package never made it, which is otherwise lost by the time it matters.
-    probe_lifecycle.require_package(
-        username, observed, details=payload.get("package_error") or None
+    probe_config.require_nats_package(
+        username, observed.package_version, details=payload.get("package_error") or None
     )
 
     # --- 4. The inventory ---------------------------------------------------

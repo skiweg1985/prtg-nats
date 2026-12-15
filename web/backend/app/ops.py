@@ -430,10 +430,7 @@ async def _rotate(username: str, *, server_only: bool) -> None:
     """
     from app.domain import probe_config
     from app.infrastructure.docker import DockerAdapter
-    from app.infrastructure.nats_runtime import NatsRuntime
-    from app.infrastructure.probe_helper import (
-        ProbeConnection,
-    )
+    from app.infrastructure.probe_helper import ProbeConnection
     from app.infrastructure.runtime_files import RuntimeFileStore
     from app.services.provisioning import ProvisioningService
 
@@ -441,10 +438,9 @@ async def _rotate(username: str, *, server_only: bool) -> None:
     runtime = RuntimeFileStore(settings)
     provisioning = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
 
-    await provisioning.rotate_account(username)
-    print(f"Server-side credentials for {username} rotated.")
-
     if server_only or username not in runtime.list_probe_usernames():
+        await provisioning.rotate_account(username)
+        print(f"Server-side credentials for {username} rotated.")
         print("No enrolled probe to reconfigure; update the remaining client yourself.")
         return
 
@@ -454,6 +450,12 @@ async def _rotate(username: str, *, server_only: bool) -> None:
         _fail("NATS_FQDN is not configured")
         raise AssertionError  # unreachable; _fail exits
 
+    helper = _helper_client(settings)
+    connection = ProbeConnection.for_probe(inventory)
+    info = await helper.probe_info(connection)
+    probe_config.require_nats_package(username, info.value("package"))
+    rotation = await provisioning.rotate_account(username)
+    print(f"Server-side credentials for {username} rotated.")
     values = probe_config.ProbeConfigValues(
         probe_id=inventory.probe_id or probe_config.generate_probe_id(),
         access_key=runtime.read_access_key(username)
@@ -467,14 +469,12 @@ async def _rotate(username: str, *, server_only: bool) -> None:
         nats_host=inventory.nats_host_override or site.nats_fqdn,
         nats_port=site.nats_port,
         nats_user=username,
-        nats_password=NatsRuntime(settings).read_password(username),
+        nats_password=rotation.password,
     )
     rendered = probe_config.render_probe_config(
         settings.template_dir / "mpprobe-config.yaml.template", values
     )
 
-    helper = _helper_client(settings)
-    connection = ProbeConnection.for_probe(inventory)
     transaction = probe_config.new_transaction_id()
     try:
         # write_config opens the transaction; the rendered configuration
@@ -482,14 +482,15 @@ async def _rotate(username: str, *, server_only: bool) -> None:
         await helper.write_config(connection, transaction, rendered)
         response = await helper.activate(connection, transaction)
         print(response.raw.strip())
+        await provisioning.verify_probe_connection(username, rotation)
         response = await helper.commit(connection, transaction)
         print(response.raw.strip())
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         try:
             await helper.rollback(connection, transaction)
             print("The probe restored its previous configuration.", file=sys.stderr)
-        except Exception:  # noqa: S110 - the original error is the story
-            pass
+        except Exception:
+            print(f"Probe rollback unconfirmed: {transaction}", file=sys.stderr)
         raise
     print(f"Probe {username} reconfigured with the new credentials.")
 

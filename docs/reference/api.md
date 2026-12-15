@@ -462,6 +462,13 @@ to restart and the transaction can only fail. This is the state a retirement
 with `uninstall_mpp=true` leaves behind: the way back is a fresh invitation,
 not another run of the same job.
 
+After activation the job checks for the probe's account in the open NATS
+connections before committing. If monitoring cannot confirm the connection
+within 30 seconds, the job requests a rollback and reports
+`probe.nats_unconfirmed`. A failed rollback leaves `pending_transaction` in
+the inventory. A probe on prtgmpprobe 4.x connects to the core directly and
+refuses NATS configuration before staging.
+
 The reverse proxy publishes these under `/enroll/*` and rewrites them onto the
 API prefix. That URL is typed into a one-liner and lands in runbooks, so it
 carries no API version.

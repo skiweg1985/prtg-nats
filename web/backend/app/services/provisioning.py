@@ -21,11 +21,12 @@ from app.core.errors import (
     ConflictError,
     NatsReloadRefusedError,
     NotFoundError,
+    ProbeNatsUnconfirmedError,
     RuntimeStateError,
 )
 from app.infrastructure.docker import JETSTREAM_VOLUME, DockerAdapter, StackContainer
 from app.infrastructure.nats import NatsMonitoringClient
-from app.infrastructure.nats_runtime import NatsRuntime
+from app.infrastructure.nats_runtime import AccountRotation, NatsRuntime
 from app.infrastructure.overlay import OverlayRuntime
 from app.infrastructure.pki import Pki
 from app.infrastructure.runtime_files import RuntimeFileStore
@@ -401,10 +402,24 @@ class ProvisioningService:
         await self._reload_server()
         return password
 
-    async def rotate_account(self, username: str) -> str:
-        password = await asyncio.to_thread(self._nats.rotate_account, username)
+    async def rotate_account(self, username: str) -> AccountRotation:
+        rotation = await asyncio.to_thread(self._nats.rotate_with_snapshot, username)
         await self._reload_server()
-        return password
+        return rotation
+
+    async def verify_probe_connection(
+        self, username: str, rotation: AccountRotation | None = None
+    ) -> None:
+        monitor = NatsMonitoringClient(self._settings.nats_monitoring_url)
+        try:
+            await monitor.wait_for_user(username)
+        except (ProbeNatsUnconfirmedError, asyncio.CancelledError):
+            # The probe will restart with its old password on rollback. Put
+            # that password back on the server before asking it to do so.
+            if rotation is not None:
+                await asyncio.to_thread(self._nats.restore_rotation, rotation)
+                await self._reload_server()
+            raise
 
     async def delete_account(self, username: str) -> None:
         await asyncio.to_thread(self._nats.delete_account, username)

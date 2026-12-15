@@ -535,6 +535,9 @@ class RuntimeFileStore:
     # writes the same files with the same modes. Only these paths are written;
     # certificates and credentials go through Pki and NatsRuntime.
 
+    def set_pending_transaction(self, username: str, transaction: str) -> None:
+        self._update_probe_values(username, {"PENDING_TRANSACTION": transaction})
+
     def write_probe_inventory(
         self,
         *,

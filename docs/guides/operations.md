@@ -276,11 +276,10 @@ NATS account on the probe's page in the web interface, or from the shell:
 sudo ./prtg-nats user rotate mpp-probe-01
 ```
 
-The sequence checks the restricted SSH access first, prepares the new probe
-configuration, loads the new bcrypt hash without a NATS restart and restarts
-only `prtg.mpprobe.service` on that probe. The rotation completes only when
-the new connection is visible in the NATS monitoring. On failure, both sides
-roll back.
+The rotation checks management access, reloads the new password hash without
+restarting NATS and restarts `prtg.mpprobe.service` on that probe. If NATS
+monitoring cannot confirm the connection, the platform restores the previous
+password and asks the probe to restore its configuration.
 
 Only when a probe is deliberately not enrolled:
 
@@ -442,11 +441,14 @@ from a probe's page in the web interface, or from the shell:
 sudo ./prtg-nats probe configure mpp-probe-01
 ```
 
-The sequence is transactional: the configuration is rendered and structurally
-checked centrally, staged on the probe as a candidate, activated, and only
-committed once `prtg.mpprobe.service` is running **and** the NATS connection
-is visible in the monitoring. Otherwise the probe restores its previous state
-on its own.
+The platform stages the configuration on the probe and restarts the service.
+Before committing, the web job waits up to 30 seconds for NATS monitoring to
+show an open connection under the probe's account. If it cannot confirm the
+connection, it requests a rollback. If the probe does not confirm the rollback
+either, check the job log and the pending transaction in the inventory.
+
+This applies to prtgmpprobe 3.x. Version 4.x connects directly to the PRTG
+core and does not accept a NATS configuration.
 
 Probe id and access key stay unchanged, so no second probe appears in PRTG.
 

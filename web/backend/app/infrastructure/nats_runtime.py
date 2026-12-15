@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 import secrets
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,6 +39,13 @@ class NatsAccount:
     is_shared: bool  # the core/legacy account, as opposed to a per-probe one
     has_auth_entry: bool
     credential_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class AccountRotation:
+    username: str
+    snapshot: Path
+    password: str = field(repr=False)
 
 
 def generate_password() -> str:
@@ -200,10 +207,13 @@ class NatsRuntime:
         return password
 
     def rotate_account(self, username: str) -> str:
+        return self.rotate_with_snapshot(username).password
+
+    def rotate_with_snapshot(self, username: str) -> AccountRotation:
         self._require_valid(username)
         if not self.account_exists(username):
             raise NotFoundError.of("nats_account", username)
-        self._snapshot(f"user-rotate-{username}")
+        snapshot = self._snapshot(f"user-rotate-{username}")
 
         password = generate_password()
         self._write_credential_file(
@@ -215,7 +225,22 @@ class NatsRuntime:
             hash_password(password),
         )
         self.write_server_config()
-        return password
+        return AccountRotation(username, snapshot, password)
+
+    def restore_rotation(self, rotation: AccountRotation) -> None:
+        # A concurrent change to another account must survive this rollback.
+        username = rotation.username
+        if self.read_password(username) != rotation.password:
+            raise ConflictError(details="NATS account changed during rotation")
+        credential = self._settings.credential_dir / f"{username}.env"
+        auth = self._settings.auth_user_dir / f"{username}.auth"
+        old_credential = rotation.snapshot / credential.parent.name / credential.name
+        old_auth = rotation.snapshot / auth.parent.name / auth.name
+        if not old_credential.is_file() or not old_auth.is_file():
+            raise RuntimeStateError(details="incomplete NATS rotation snapshot")
+        shutil.copyfile(old_credential, credential)
+        shutil.copyfile(old_auth, auth)
+        self.write_server_config()
 
     def is_last_account(self, username: str) -> bool:
         """Whether deleting this account would leave the server without one.
@@ -268,10 +293,10 @@ class NatsRuntime:
 
     # --- Helpers ------------------------------------------------------------
 
-    def _snapshot(self, reason: str) -> None:
+    def _snapshot(self, reason: str) -> Path:
         """Copy auth-users/, credentials/ and the config aside before changing
         them - the rollback the shell tooling kept, preserved."""
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         target = self._settings.runtime_dir / "archive" / f"{stamp}-{reason}"
         target.mkdir(parents=True, exist_ok=True)
         target.chmod(0o700)
@@ -281,6 +306,7 @@ class NatsRuntime:
         config = self._settings.runtime_dir / "conf" / "nats-server.conf"
         if config.is_file():
             shutil.copy2(config, target / "nats-server.conf")
+        return target
 
     @staticmethod
     def _require_valid(username: str) -> None:

@@ -294,6 +294,12 @@ class EnrollmentTokenInvalidError(AppError):
     http_status = status.HTTP_404_NOT_FOUND
 
 
+class ProbeNatsUnconfirmedError(AppError):
+    code = "probe.nats_unconfirmed"
+    http_status = status.HTTP_504_GATEWAY_TIMEOUT
+    retryable = True
+
+
 class NatsReloadRefusedError(AppError):
     """NATS took the signal and kept its old configuration.
 

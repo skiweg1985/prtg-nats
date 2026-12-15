@@ -14,7 +14,12 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.core.errors import RuntimeStateError, ValidationFailedError
+from app.core.errors import (
+    ProbePackageMissingError,
+    ProbeRejectedError,
+    RuntimeStateError,
+    ValidationFailedError,
+)
 
 PROBE_ID_PATTERN = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -38,6 +43,28 @@ PLACEHOLDERS = (
 
 DEFAULT_CLIENT_NAME = "prtgmpprobe"
 DEFAULT_CA_PATH = "/etc/paessler/mpprobe/certs/nats-docker-ca.pem"
+
+
+def require_nats_package(
+    username: str, version: str | None, *, details: str | None = None
+) -> None:
+    if not version or version == "none":
+        raise ProbePackageMissingError(
+            params={"probe": username},
+            details=details
+            or (
+                "no prtgmpprobe package on the probe; run the bootstrap command "
+                "from a fresh invitation, or install-mpp.sh on the probe itself"
+            ),
+        )
+    # Older helpers do not refuse write-config on a migrated probe themselves.
+    major = version.rpartition(":")[2].partition(".")[0]
+    if major.isdecimal() and int(major) >= 4:
+        raise ProbeRejectedError(
+            params={"probe": username, "command": "write-config"},
+            details=f"prtgmpprobe {version} connects directly to the PRTG core "
+            "and does not use a NATS configuration",
+        )
 
 
 @dataclass(frozen=True, slots=True)

@@ -7,12 +7,12 @@ what goes into it and report each step.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from datetime import UTC, datetime
 from typing import Any
 
 from app.core.errors import (
-    ProbePackageMissingError,
     ProbeRejectedError,
     RuntimeStateError,
     technical_details,
@@ -21,7 +21,6 @@ from app.domain import probe_config
 from app.domain.enums import CertificateKind, LogLevel
 from app.domain.models import (
     DesiredProbeState,
-    ObservedProbeState,
     parse_probe_info,
     parse_sensor_list,
 )
@@ -41,6 +40,7 @@ CONFIGURE_STEPS: tuple[str, ...] = (
     "render_config",
     "stage_files",
     "activate",
+    "verify",
     "commit",
 )
 CONFIGURE_JOB_TYPE = "probe.configure"
@@ -66,54 +66,27 @@ def _connection(context: JobContext, username: str) -> ProbeConnection:
     return ProbeConnection.for_probe(inventory)
 
 
-def require_package(
-    username: str, observed: ObservedProbeState, *, details: str | None = None
-) -> None:
-    """Refuse to configure a probe that carries no MPP package.
-
-    Nothing downstream can succeed without it, and the failure it produces
-    names a systemd unit rather than the missing package. The way back is not
-    a retry: the package arrives with the bootstrap script and with nothing
-    else, so a retirement that uninstalled it has to be followed by a fresh
-    invitation, not by another run of the same job.
-    """
-    if observed.package_version:
-        return
-    raise ProbePackageMissingError(
-        params={"probe": username},
-        details=details
-        or (
-            "no prtgmpprobe package on the probe; run the bootstrap command "
-            "from a fresh invitation, or install-mpp.sh on the probe itself"
-        ),
-    )
-
-
 async def run_config_transaction(
-    context: JobContext, username: str, *, probe_name: str | None
+    context: JobContext, username: str, *, probe_name: str | None, rotate: bool = False
 ) -> dict[str, str]:
     """Render the configuration and roll it out transactionally.
 
-    stage credentials -> write-config -> activate (restarts the service and
-    verifies) -> commit. On any failure after staging, roll back - the probe
-    restores its previous configuration.
+    The helper checks whether the service starts. Only the server can say
+    whether it connected, while the probe can still roll back.
     """
     inventory = context.runtime.read_probe(username)
     connection = _connection(context, username)
     site = context.runtime.site_settings()
-    nats = NatsRuntime(context.settings)
 
     await context.step("resolve_identity")
     # Asked before anything is staged, and asked here rather than trusted from
     # a caller: this is the one gate every configuration passes through, so a
     # probe without the package is turned away once instead of in four
     # handlers.
-    require_package(
-        username,
-        parse_probe_info(
-            username, await context.helper.probe_info(connection), datetime.now(UTC)
-        ),
+    observed = parse_probe_info(
+        username, await context.helper.probe_info(connection), datetime.now(UTC)
     )
+    probe_config.require_nats_package(username, observed.package_version)
     probe_id = inventory.probe_id or probe_config.generate_probe_id()
     resolved_name = (
         probe_name
@@ -132,6 +105,12 @@ async def run_config_transaction(
     await context.step("render_config")
     if not site.nats_fqdn:
         raise RuntimeStateError(details="NATS_FQDN is not configured")
+    provisioning = ProvisioningService(context.settings, context.docker)
+    rotation = None
+    if rotate:
+        rotation = await provisioning.rotate_account(username)
+        await context.log("jobs.credential.rotated_server", params={"probe": username})
+        await context.step("reconfigure_probe")
     values = probe_config.ProbeConfigValues(
         probe_id=probe_id,
         access_key=access_key,
@@ -142,7 +121,11 @@ async def run_config_transaction(
         nats_host=inventory.nats_host_override or site.nats_fqdn,
         nats_port=site.nats_port,
         nats_user=username,
-        nats_password=nats.read_password(username),
+        nats_password=(
+            rotation.password
+            if rotation
+            else NatsRuntime(context.settings).read_password(username)
+        ),
     )
     rendered = probe_config.render_probe_config(
         context.settings.template_dir / "mpprobe-config.yaml.template",
@@ -155,15 +138,7 @@ async def run_config_transaction(
     transaction = probe_config.new_transaction_id()
     # The inventory records the pending transaction first, so a crash between
     # here and commit leaves a visible trace instead of a mystery.
-    context.runtime.write_probe_inventory(
-        nats_username=username,
-        ssh_host=inventory.ssh_host,
-        ssh_port=inventory.ssh_port,
-        probe_id=probe_id,
-        access_key=access_key,
-        probe_name=resolved_name,
-        pending_transaction=transaction,
-    )
+    context.runtime.set_pending_transaction(username, transaction)
 
     try:
         await context.step("stage_files")
@@ -192,31 +167,45 @@ async def run_config_transaction(
             raw=response.raw.strip() or None,
         )
 
+        # Reconciliation has its own verify step after all actions.
+        if context.job.type in {CONFIGURE_JOB_TYPE, ROTATE_JOB_TYPE}:
+            await context.step("verify")
+        await context.log(
+            "jobs.probe.checking_nats", params={"probe": username}, target=username
+        )
+        await provisioning.verify_probe_connection(username, rotation)
         await context.step("commit")
         await context.helper.commit(connection, transaction)
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         try:
             await context.helper.rollback(connection, transaction)
+        except Exception as exc:
+            # Keep the transaction id for recovery if the probe did not answer.
+            await context.log(
+                "jobs.probe.config_rollback_failed",
+                level=LogLevel.ERROR,
+                params={"probe": username},
+                target=username,
+                raw=technical_details(exc),
+            )
+        else:
+            context.runtime.set_pending_transaction(username, "")
             await context.log(
                 "jobs.probe.config_rolled_back",
                 level=LogLevel.WARNING,
                 params={"probe": username},
                 target=username,
             )
-        except Exception:  # noqa: S110 - the original error is the story
-            pass
         raise
-    finally:
-        context.runtime.write_probe_inventory(
-            nats_username=username,
-            ssh_host=inventory.ssh_host,
-            ssh_port=inventory.ssh_port,
-            probe_id=probe_id,
-            access_key=access_key,
-            probe_name=resolved_name,
-            pending_transaction="",
-        )
 
+    context.runtime.write_probe_inventory(
+        nats_username=username,
+        ssh_host=inventory.ssh_host,
+        ssh_port=inventory.ssh_port,
+        probe_id=probe_id,
+        access_key=access_key,
+        probe_name=resolved_name,
+    )
     await context.log(
         "jobs.probe.configured", params={"probe": username}, target=username
     )
@@ -509,22 +498,18 @@ async def rotate_credential(context: JobContext) -> dict[str, Any]:
     the PRTG core and the job says so.
     """
     username: str = context.payload["probe"]
-    provisioning = ProvisioningService(context.settings, context.docker)
-
     await context.step("rotate_server")
-    await provisioning.rotate_account(username)
-    await context.log("jobs.credential.rotated_server", params={"probe": username})
-
     has_probe = (context.settings.probe_dir / f"{username}.env").is_file()
     if has_probe:
-        await context.step("reconfigure_probe")
-        await run_config_transaction(context, username, probe_name=None)
+        await run_config_transaction(context, username, probe_name=None, rotate=True)
     else:
+        provisioning = ProvisioningService(context.settings, context.docker)
+        await provisioning.rotate_account(username)
+        await context.log("jobs.credential.rotated_server", params={"probe": username})
         await context.log(
             "jobs.credential.manual_followup",
             level=LogLevel.WARNING,
             params={"probe": username},
         )
 
-    await context.step("verify")
     return {"probe": username, "probe_reconfigured": has_probe}
