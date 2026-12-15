@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import io
 import sqlite3
 import tarfile
@@ -13,7 +15,9 @@ import pytest
 from app.core.config import Settings
 from app.core.errors import (
     ConflictError,
+    RestoreChecksumError,
     RestoreInvalidError,
+    RestoreJetStreamError,
     RestoreTooLargeError,
     RestoreUnsupportedError,
 )
@@ -110,6 +114,10 @@ def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
                     bundle.add(entry, arcname=f"runtime/{entry.name}")
 
     legacy()
+    checksum = Path(f"{path}.sha256")
+    checksum.write_text(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+    )
     with staging.workspace() as work:
         preview = staging.inspect(path, work).preview
         assert (
@@ -119,6 +127,12 @@ def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
         assert preview.ca_sha256 and not preview.ca_differs
         assert preview.account_count == 1 and preview.probe_count == 0
         assert staging.root.stat().st_mode & 0o777 == 0o700
+    checksum.write_text(
+        f"{hashlib.sha256(gzip.decompress(path.read_bytes())).hexdigest()}  {path.name}\n"
+    )
+    with pytest.raises(RestoreChecksumError), staging.workspace() as work:
+        staging.inspect(path, work)
+    checksum.unlink()
     with closing(sqlite3.connect(settings.runtime_dir / "web.db")) as db:
         db.execute("CREATE TABLE alembic_version(version_num TEXT)")
         db.execute("INSERT INTO alembic_version VALUES ('unknown-revision')")
@@ -128,6 +142,22 @@ def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
         staging.inspect(path, work)
     with pytest.raises(RestoreUnsupportedError), staging.workspace() as work:
         staging.inspect(Path(service.export_runtime().archive), work)
+
+
+def test_jetstream_backup_never_restores_as_runtime(settings: Settings) -> None:
+    staging = RestoreStaging(settings)
+    # Detect the Docker volume layout even when the file has been renamed.
+    path = settings.project_dir / "prtg-nats-runtime-example.tar.gz"
+    with tarfile.open(path, "w:gz") as bundle:
+        _file(bundle, "./jetstream/$G/streams/messages")
+    sidecar = Path(f"{path}.sha256")
+    for data in (path.read_bytes(), gzip.decompress(path.read_bytes())):
+        sidecar.write_text(f"{hashlib.sha256(data).hexdigest()}  {path.name}\n")
+        with pytest.raises(RestoreJetStreamError), staging.workspace() as work:
+            staging.inspect(path, work)
+    sidecar.write_text(f"{'0' * 64}  {path.name}\n")
+    with pytest.raises(RestoreChecksumError), staging.workspace() as work:
+        staging.inspect(path, work)
 
 
 def test_api_and_console_cannot_own_the_same_volume(settings: Settings) -> None:

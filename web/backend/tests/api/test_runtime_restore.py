@@ -110,15 +110,20 @@ async def test_upload_size_and_claim_release(
     assert SetupCodeStore(settings).matches(SETUP_CODE)
 
 
-@pytest.mark.parametrize("setup,fail", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize(
+    "setup,failure",
+    [(False, None), (True, None), (True, "nats"), (False, "interrupted")],
+)
 async def test_restore_across_restart(
     client: AsyncClient,
     settings: Settings,
     session_factory,
     docker: AsyncMock,
     setup: bool,
-    fail: bool,
+    failure: str | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    fail = failure is not None
     await _sign_in_as(client, session_factory, RoleName.ADMINISTRATOR)
     provisioning = ProvisioningService(settings, docker)
     provisioning.initialise_runtime()
@@ -140,8 +145,17 @@ async def test_restore_across_restart(
         (settings.cert_dir / "ca.pem").write_text(
             (settings.cert_dir / "server.pem").read_text()
         )
+        mismatch = await client.post(
+            api + "/uploads",
+            headers={**HEADERS, "X-Archive-SHA256": "0" * 64},
+            files={"file": (archive.name, content)},
+        )
+        assert mismatch.status_code == 422
+        assert mismatch.json()["error"]["code"] == "restore.checksum_mismatch"
         response = await client.post(
-            api + "/uploads", headers=HEADERS, files={"file": (archive.name, content)}
+            api + "/uploads",
+            headers={**HEADERS, "X-Archive-SHA256": export.sha256},
+            files={"file": (archive.name, content)},
         )
         assert code.matches(SETUP_CODE)
     else:
@@ -169,7 +183,17 @@ async def test_restore_across_restart(
         assert (await client.post("/api/v1/system/export")).status_code == 409
     assert (root / "marker").read_text() == "live"
     await dispose_engine()
-    if fail:
+    if failure == "interrupted":
+        interrupted = RuntimeRestore(settings, docker)
+        monkeypatch.setattr(
+            interrupted, "_activate", AsyncMock(side_effect=asyncio.CancelledError())
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await interrupted.settle()
+        assert (root / "marker").read_text() == "archived"
+        assert (interrupted.previous / "marker").read_text() == "live"
+        assert len(provisioning.list_backups()) == 2
+    if failure == "nats":
         docker.wait_healthy.side_effect = [
             RuntimeError("NATS refused the configuration"),
             docker.wait_healthy.return_value,
@@ -184,7 +208,7 @@ async def test_restore_across_restart(
     assert (root / "archive" / "keep").exists()
     assert archive.read_bytes() == content
     assert len(provisioning.list_backups()) == 2
-    assert code.matches(SETUP_CODE) is fail
+    assert code.matches(SETUP_CODE) is (setup and fail)
     docker.stop.assert_any_await(StackContainer.NATS)
     docker.start.assert_any_await(StackContainer.NATS)
     docker.start.assert_any_await(StackContainer.WEB_PROXY)
@@ -206,7 +230,8 @@ async def test_restore_across_restart(
                 settings.cert_dir / "ca.pem"
             ).read_bytes()
     state = (await client.get("/api/v1/auth/state")).json()
-    assert state["setup_required"] is fail and not state["authenticated"]
+    assert state["setup_required"] is (setup and fail)
+    assert state["authenticated"] is (not setup and fail)
 
 
 @pytest.mark.parametrize("kind", ["system.export", "system.update"])

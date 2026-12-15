@@ -1586,6 +1586,8 @@
     },
     "restore": {
       "invalid_archive": "The archive does not contain a valid runtime export.",
+      "checksum_mismatch": "The archive does not match its SHA-256 checksum.",
+      "jetstream": "This is a JetStream backup. Select a runtime export instead.",
       "unsupported_version": "This version cannot read the archive or its database.",
       "too_large": "The archive is too large or contains too many entries.",
       "failed": "The restore failed. Check the job log."

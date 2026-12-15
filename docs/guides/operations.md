@@ -171,6 +171,12 @@ creates a SHA-256 checksum and starts the container again. Copy archive and
 checksum from `backups/` into the protected backup storage afterwards. The web
 interface offers the same backup as a job on the maintenance page (Infrastructure → Maintenance).
 
+For new JetStream backups and all runtime exports, the `.sha256` file covers
+the compressed archive as downloaded. Older JetStream backups instead hashed
+the uncompressed tar stream. For those, compare the output of
+`gzip -dc ARCHIVE.tar.gz | sha256sum` with the stored digest. Neither kind of
+JetStream backup can be used as a runtime export.
+
 ## Runtime export
 
 The JetStream backup covers message data. It does not cover the part that
@@ -207,7 +213,8 @@ audited as such.
 
 Use a trusted **runtime export**. A JetStream backup contains message data
 and cannot restore the installation. Verify the SHA-256 checksum against
-the copy you kept with the export.
+the copy you kept with the export. For a stored export or a console restore,
+the preview checks `ARCHIVE.tar.gz.sha256` automatically if present.
 
 1. As an administrator, open **Infrastructure → Maintenance**. Select a saved
    export or upload the `.tar.gz` file. On a rebuilt server, first run

@@ -97,7 +97,12 @@ def write_export(settings: Settings, bundle: tarfile.TarFile) -> None:
                 ):
                     db.backup(target)
                 snapshot.chmod(0o600)
-            except sqlite3.DatabaseError:
+            except sqlite3.DatabaseError as exc:
+                if getattr(exc, "sqlite_errorcode", None) not in (
+                    sqlite3.SQLITE_CORRUPT,
+                    sqlite3.SQLITE_NOTADB,
+                ):
+                    raise
                 # The offline recovery path must still preserve a broken DB.
                 logger.warning("cannot snapshot SQLite; saving the original files")
                 snapshot.unlink(missing_ok=True)

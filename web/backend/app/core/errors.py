@@ -118,6 +118,14 @@ class RestoreInvalidError(ValidationFailedError):
     code = "restore.invalid_archive"
 
 
+class RestoreChecksumError(ValidationFailedError):
+    code = "restore.checksum_mismatch"
+
+
+class RestoreJetStreamError(ValidationFailedError):
+    code = "restore.jetstream"
+
+
 class RestoreUnsupportedError(ValidationFailedError):
     code = "restore.unsupported_version"
 

@@ -301,9 +301,7 @@ async def _cmd_restore(args: argparse.Namespace) -> None:
         not (runtime / name).is_file() or not (runtime / name).stat().st_size
         for name in markers
     ):
-        _fail(
-            "no complete installation at the target; check the runtime volume or use --force"
-        )
+        _fail("incomplete target installation; check the runtime volume or use --force")
     with exclusive(runtime):
         if docker.available and await docker.web_api_running():
             _fail("stop web-api before restoring the runtime from the console")

@@ -55,6 +55,19 @@ class BackupFile:
     sha256: str | None
 
 
+def _finish_archive(archive: Path) -> BackupResult:
+    """Both sizes and checksums describe exactly what a download returns."""
+    archive.chmod(0o600)
+    with archive.open("rb") as stream:
+        checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+    checksum_file = Path(f"{archive}.sha256")
+    checksum_file.write_text(f"{checksum}  {archive.name}\n", encoding="utf-8")
+    checksum_file.chmod(0o600)
+    return BackupResult(
+        archive=str(archive), sha256=checksum, size_bytes=archive.stat().st_size
+    )
+
+
 class ProvisioningService:
     def __init__(self, settings: Settings, docker: DockerAdapter) -> None:
         self._settings = settings
@@ -234,7 +247,7 @@ class ProvisioningService:
         """Consistent JetStream backup, the way the shell did it.
 
         Stop NATS briefly, stream the volume out through the Docker API, gzip
-        it into backups/, write the checksum beside it, start NATS again. The
+        it into backups/, start NATS again, then write the checksum. The
         restart is in a finally block - a failed backup must not leave the
         backbone stopped.
         """
@@ -242,43 +255,26 @@ class ProvisioningService:
         backups.mkdir(parents=True, exist_ok=True)
         backups.chmod(0o700)
 
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         archive = backups / f"prtg-nats-jetstream-{stamp}.tar.gz"
 
         state = await self._docker.inspect(StackContainer.NATS)
         was_running = state.running
 
         try:
-            if was_running:
-                await self._docker.stop(StackContainer.NATS)
-
-            digest = hashlib.sha256()
-            size = 0
-            with gzip.open(archive, "wb", compresslevel=6) as target:
-
-                class _Tee:
-                    def write(self, chunk: bytes) -> None:
-                        nonlocal size
-                        target.write(chunk)
-                        digest.update(chunk)
-                        size += len(chunk)
-
-                await self._docker.read_volume_archive(JETSTREAM_VOLUME, _Tee())
-            archive.chmod(0o600)
-
-            checksum = digest.hexdigest()
-            checksum_file = Path(f"{archive}.sha256")
-            checksum_file.write_text(f"{checksum}  {archive.name}\n", encoding="utf-8")
-            checksum_file.chmod(0o600)
+            try:
+                if was_running:
+                    await self._docker.stop(StackContainer.NATS)
+                with gzip.open(archive, "wb", compresslevel=6) as target:
+                    await self._docker.read_volume_archive(JETSTREAM_VOLUME, target)
+            finally:
+                if was_running:
+                    await self._restart_after_backup()
+            return await asyncio.to_thread(_finish_archive, archive)
         except BaseException:
             archive.unlink(missing_ok=True)
             Path(f"{archive}.sha256").unlink(missing_ok=True)
             raise
-        finally:
-            if was_running:
-                await self._restart_after_backup()
-
-        return BackupResult(archive=str(archive), sha256=checksum, size_bytes=size)
 
     async def _restart_after_backup(self) -> None:
         """Bring NATS back up, cancellation included.
@@ -333,25 +329,11 @@ class ProvisioningService:
         try:
             with tarfile.open(archive, "w:gz", compresslevel=6) as bundle:
                 write_export(self._settings, bundle)
-            archive.chmod(0o600)
-
-            digest = hashlib.sha256()
-            size = 0
-            with archive.open("rb") as stream:
-                while chunk := stream.read(1024 * 1024):
-                    digest.update(chunk)
-                    size += len(chunk)
-
-            checksum = digest.hexdigest()
-            checksum_file = Path(f"{archive}.sha256")
-            checksum_file.write_text(f"{checksum}  {archive.name}\n", encoding="utf-8")
-            checksum_file.chmod(0o600)
+            return _finish_archive(archive)
         except BaseException:
             archive.unlink(missing_ok=True)
             Path(f"{archive}.sha256").unlink(missing_ok=True)
             raise
-
-        return BackupResult(archive=str(archive), sha256=checksum, size_bytes=size)
 
     def list_backups(self) -> list[BackupFile]:
         """Newest first. Both kinds, because both matter for a restore."""

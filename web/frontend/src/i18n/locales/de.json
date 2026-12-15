@@ -1586,6 +1586,8 @@
     },
     "restore": {
       "invalid_archive": "Das Archiv enthält keinen gültigen Runtime-Export.",
+      "checksum_mismatch": "Die SHA-256-Prüfsumme stimmt nicht mit dem Archiv überein.",
+      "jetstream": "Das ist eine JetStream-Sicherung. Wähle einen Runtime-Export aus.",
       "unsupported_version": "Diese Version kann das Archiv oder seine Datenbank nicht lesen.",
       "too_large": "Das Archiv ist zu groß oder enthält zu viele Einträge.",
       "failed": "Die Wiederherstellung ist fehlgeschlagen. Prüfe das Jobprotokoll."

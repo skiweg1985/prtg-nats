@@ -11,7 +11,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -21,6 +24,7 @@ from app.infrastructure.certificates import fingerprint_of_pem
 from app.infrastructure.docker import DockerAdapter
 from app.infrastructure.pki import Pki
 from app.services.provisioning import ProvisioningService
+from app.services.restore_staging import RestoreStaging
 
 # What no fresh image can recreate. Losing any one of these means an
 # installation that cannot come back.
@@ -129,6 +133,40 @@ def test_the_checksum_beside_the_archive_matches_it(
     recorded = Path(f"{archive}.sha256").read_text(encoding="utf-8").split(" ", 1)[0]
     assert recorded == result.sha256
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == result.sha256
+
+
+def test_export_during_a_write_restores_a_consistent_database(
+    settings: Settings, provisioning: ProvisioningService
+) -> None:
+    _initialised(settings, provisioning)
+    writing = Event()
+    finish = Event()
+
+    def writer() -> None:
+        with closing(sqlite3.connect(settings.runtime_dir / "web.db")) as live:
+            live.execute("PRAGMA journal_mode=WAL")
+            live.execute("CREATE TABLE changes (id INTEGER PRIMARY KEY, data BLOB)")
+            live.execute("INSERT INTO changes VALUES (1, zeroblob(4096))")
+            live.commit()
+            live.execute("INSERT INTO changes VALUES (2, zeroblob(4194304))")
+            writing.set()
+            assert finish.wait(timeout=30)
+            live.commit()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(writer)
+        try:
+            assert writing.wait(timeout=10)
+            archive = provisioning.export_runtime()
+        finally:
+            finish.set()
+        future.result()
+    staging = RestoreStaging(settings)
+    with staging.workspace() as work:
+        staging.inspect(Path(archive.archive), work)
+        with closing(sqlite3.connect(work / "runtime" / "web.db")) as restored:
+            assert restored.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert restored.execute("SELECT id FROM changes").fetchall() == [(1,)]
 
 
 def test_backups_are_listed_newest_first_with_their_kind(

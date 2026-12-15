@@ -162,11 +162,13 @@ send `{"backup":"prtg-nats-runtime-20261215T120000Z.tar.gz"}` as JSON to
 }
 ```
 
-`sha256` covers the compressed file. `ca_sha256` covers the DER certificate,
-as for enrolment invitations. Unknown values are `null`, including the format
-and build of exports without a manifest. `ca_differs` is `null` if there is
-no readable local CA. The ID selects the exact files inspected, expires after
-one hour and is invalidated by another preview or an API restart.
+`sha256` covers the compressed file. Both upload routes accept the optional
+`X-Archive-SHA256` header with the expected hex digest. Stored exports are
+checked against their `.sha256` file when present. `ca_sha256` covers the DER
+certificate, as for enrolment invitations. Unknown values are `null`, including
+the format and build of exports without a manifest. `ca_differs` is `null` if
+there is no readable local CA. The ID selects the exact files inspected,
+expires after one hour and is invalidated by another preview or an API restart.
 
 Send the ID and the exact archive name to `POST /system/restore`:
 
@@ -204,6 +206,7 @@ requires a session.
 | 413 | `restore.too_large` | [upload, member or extraction limit](configuration.md) exceeded |
 | 422 | `common.validation_failed` | invalid request, wrong confirmation or no web users for first setup |
 | 422 | `restore.invalid_archive` / `restore.unsupported_version` | unsafe or incomplete archive, unsupported format or unknown migration |
+| 422 | `restore.checksum_mismatch` / `restore.jetstream` | SHA-256 mismatch or a JetStream volume backup instead of a runtime export |
 | 503 | `docker.unavailable` | no Docker socket for the restart |
 
 ### Probes

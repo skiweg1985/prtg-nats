@@ -112,9 +112,9 @@ async def claim_setup(
         # A dependency may already have run when FastAPI rejects the JSON
         # body. Release on validation errors as well as on failed actions.
         yield code
-    except BaseException:
-        code.release()
-        raise
+    finally:
+        if not getattr(request.state, "restore_accepted", False):
+            code.release()
 
 
 SetupClaim = Annotated[SetupCodeStore, Depends(claim_setup)]
@@ -183,12 +183,19 @@ async def _receive(request: Request, path: Path, limit: int) -> str:
     return name
 
 
-async def _upload(request: Request, restore: RuntimeRestore) -> StagedRestore:
+ExpectedChecksum = Annotated[
+    str | None, Header(alias="X-Archive-SHA256", pattern=r"^[0-9A-Fa-f]{64}$")
+]
+
+
+async def _upload(
+    request: Request, restore: RuntimeRestore, expected: str | None
+) -> StagedRestore:
     staging = restore.staging
     with exclusive(staging.root), staging.workspace() as work:
         path = work / "upload.tar.gz"
         name = await _receive(request, path, restore.settings.restore_max_upload_bytes)
-        result = await run_in_threadpool(staging.inspect, path, work, name)
+        result = await run_in_threadpool(staging.inspect, path, work, name, expected)
         path.unlink()
         return result
 
@@ -211,19 +218,22 @@ UPLOAD = {
 
 @router.post("/system/restore/uploads", openapi_extra=UPLOAD)
 async def upload(
-    request: Request, restore: RestoreDep, _: Administrator
+    request: Request,
+    restore: RestoreDep,
+    _: Administrator,
+    expected: ExpectedChecksum = None,
 ) -> StagedRestore:
-    return await _upload(request, restore)
+    return await _upload(request, restore, expected)
 
 
 @router.post("/auth/setup/restore/uploads", openapi_extra=UPLOAD)
 async def setup_upload(
-    request: Request, restore: RestoreDep, code: SetupClaim
+    request: Request,
+    restore: RestoreDep,
+    _: SetupClaim,
+    expected: ExpectedChecksum = None,
 ) -> StagedRestore:
-    try:
-        return await _upload(request, restore)
-    finally:
-        code.release()
+    return await _upload(request, restore, expected)
 
 
 @router.post("/system/restore/preview")
@@ -259,6 +269,7 @@ async def _apply(
     job = await restore.request(
         db, jobs, body.upload_id, body.confirmation, principal, client_ip(request)
     )
+    request.state.restore_accepted = True
     background.add_task(_restart, restore)
     return JobAccepted(
         job_id=job.id,

@@ -24,7 +24,9 @@ from app.core.config import Settings
 from app.core.errors import (
     ConflictError,
     NotFoundError,
+    RestoreChecksumError,
     RestoreInvalidError,
+    RestoreJetStreamError,
     RestoreTooLargeError,
     RestoreUnsupportedError,
     ValidationFailedError,
@@ -129,7 +131,13 @@ class RestoreStaging:
             shutil.rmtree(work, ignore_errors=True)
             raise
 
-    def inspect(self, path: Path, work: Path, name: str | None = None) -> StagedRestore:
+    def inspect(
+        self,
+        path: Path,
+        work: Path,
+        name: str | None = None,
+        expected: str | None = None,
+    ) -> StagedRestore:
         name = path.name if name is None else name
         if (
             not name
@@ -141,8 +149,21 @@ class RestoreStaging:
         ):
             raise ValidationFailedError(fields=["file"], details="invalid archive name")
         try:
+            sidecar = Path(f"{path}.sha256")
+            if sidecar.exists():
+                if (
+                    sidecar.is_symlink()
+                    or not sidecar.is_file()
+                    or sidecar.stat().st_size > 4096
+                ):
+                    raise RestoreChecksumError()
+                fields = sidecar.read_bytes().split()
+                if not fields or not re.fullmatch(rb"[a-fA-F0-9]{64}", fields[0]):
+                    raise RestoreChecksumError()
+                expected = fields[0].decode("ascii")
             with path.open("rb") as source:
                 checksum = hashlib.file_digest(source, "sha256").hexdigest()
+                mismatch = expected is not None and checksum != expected.lower()
                 source.seek(0)
                 with _BoundedGzip(fileobj=source, mode="rb") as stream:
                     stream.limit = (
@@ -150,7 +171,20 @@ class RestoreStaging:
                         + self.settings.restore_max_members * 4096
                         + 10240
                     )
-                    manifest = self._extract(stream, work)
+                    try:
+                        manifest = self._extract(stream, work, mismatch=mismatch)
+                    except RestoreJetStreamError:
+                        if mismatch:
+                            # Before checksums described downloads, only JetStream
+                            # used the uncompressed Docker tar stream. Never accept
+                            # that alternate digest for a runtime export.
+                            stream.seek(0)
+                            digest = hashlib.sha256()
+                            while chunk := stream.read(65536):
+                                digest.update(chunk)
+                            if not expected or digest.hexdigest() != expected.lower():
+                                raise RestoreChecksumError() from None
+                        raise
             staged = self.settings.model_copy(
                 update={"runtime_dir_override": work / "runtime"}
             )
@@ -185,7 +219,9 @@ class RestoreStaging:
             raise NotFoundError.of("restore", upload_id)
         return Preview.model_validate_json(record.read_bytes())
 
-    def _extract(self, stream: gzip.GzipFile, work: Path) -> Manifest:
+    def _extract(
+        self, stream: gzip.GzipFile, work: Path, *, mismatch: bool
+    ) -> Manifest:
         # Stream from gzip rather than tarfile's r|gz: the latter can inflate an
         # entire chunk before a caller sees a header and does not check the CRC.
         seen: set[str] = set()
@@ -193,6 +229,17 @@ class RestoreStaging:
         manifest = Manifest(format_version=None)
         with tarfile.open(fileobj=stream, mode="r:") as bundle:
             for member in bundle:
+                if not seen:
+                    # The Docker volume archive starts at '.' or jetstream/;
+                    # its name on the operator's disk is not a type guarantee.
+                    if member.name == "." or member.name.removeprefix("./").split(
+                        "/", 1
+                    )[0] in {"jetstream", "source", "$G"}:
+                        raise RestoreJetStreamError(
+                            details="a JetStream volume backup is not a runtime export"
+                        )
+                    if mismatch:
+                        raise RestoreChecksumError()
                 total += member.size
                 if (
                     len(seen) >= self.settings.restore_max_members
