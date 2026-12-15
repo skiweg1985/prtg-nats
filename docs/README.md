@@ -1,7 +1,7 @@
 ---
 title: Documentation
 role: everyone
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # PRTG-NATS documentation
@@ -26,9 +26,11 @@ German.
 | diagnose a failure | Everyone | [Troubleshooting](guides/troubleshooting.md) |
 
 An **operator** owns the central NATS host and its runtime. A **deployer**
-works with individual probes or measurement endpoints. The web interface is
-the regular administration path; the CLI remains the bootstrap, recovery, and
-automation path.
+works with individual probes or measurement endpoints. Use the web interface
+for routine administration and the versioned API for automation. The
+[ADR 0005 addendum](architecture/decisions/0005-retire-the-shell-management-layer.md#addendum-2026-12-15-the-host-cli-after-the-transition)
+explains which host commands will remain for setup, stack operations and
+recovery.
 
 ## Look up an exact contract
 
