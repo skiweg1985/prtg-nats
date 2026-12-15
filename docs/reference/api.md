@@ -558,8 +558,9 @@ through this API, and nothing outbound happens until the host has answered.
 
 `mpp_major` (`3` or `4`, default `3`) chooses the generation a new probe is
 enrolled with, and comes back on every invitation. For `4` the bootstrap
-registers only the Paessler repository, whatever `install_package` says; the
-job creates no NATS account, checks the probe's own way to the PRTG core's
+registers only the Paessler repository, whatever `install_package` says and
+also next to a package that is already installed; the job creates no NATS
+account and no access key, checks the probe's own way to the PRTG core's
 probe adapter with a throwaway copy, installs exactly the 4.x release it
 checked and provisions it with `probe-admin-tool provision`. It needs probe
 helper 28. Without `PRTG_CORE_IP` or a PRTG core URL the invitation is

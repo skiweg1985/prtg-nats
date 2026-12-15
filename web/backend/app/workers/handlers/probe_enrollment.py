@@ -341,7 +341,8 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
         "nats_username": username,
         "host": host,
         "probe_name": enrolled_name,
-        "access_key_available": True,
+        # A 4.x probe has an access token instead, in "identity".
+        "access_key_available": not mpp4,
         "mpp_major": 4 if mpp4 else 3,
         **provisioned,
     }
@@ -365,8 +366,16 @@ def _require_mpp4_host(
         # The bootstrap could not register the Paessler repository, so there
         # is nothing to install 4.x from. Its own words say why.
         raise ProbePackageMissingError(params={"probe": username}, details=error)
-    if not probe_config.dials_core(observed.package_version) and (
-        observed.package_version and observed.probe_id
+    # A 3.x probe is recognised by its configuration as much as by its id:
+    # the helper refuses on config.yaml alone, and this has to refuse first.
+    configured_3x = bool(observed.probe_id) or (
+        observed.config_path is not None
+        and observed.config_path.endswith("config.yaml")
+    )
+    if (
+        observed.package_version
+        and not probe_config.dials_core(observed.package_version)
+        and configured_3x
     ):
         raise ProbeRunsMpp3Error(
             params={"probe": username, "version": observed.package_version},
@@ -453,11 +462,13 @@ async def _provision_mpp4(
     with context.runtime.configuration_lock(username):
         inventory = context.runtime.read_probe(username)
         enrolled_name = inventory.probe_name or probe_name
+        # No access key is made up: 4.x has none, and one in the inventory
+        # would be offered for PRTG next to the token. A key a 3.x past left
+        # behind stays where it is.
         context.runtime.confirm_probe_configuration(
             username,
             probe_id=probe_id_of_identity(identity) or inventory.probe_id or "",
-            access_key=context.runtime.read_access_key(username)
-            or probe_config.default_access_key(enrolled_name),
+            access_key=context.runtime.read_access_key(username) or "",
             probe_name=enrolled_name,
         )
 

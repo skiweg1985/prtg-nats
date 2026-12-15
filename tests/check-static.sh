@@ -1928,14 +1928,14 @@ mpp_pin_scenario() {
     installed="4.3.0-1"
     keep_mpp_pin
     printf '4x=%s ' "$(sed -n 's/^Pin: version //p' "${MPP_APT_PIN}")"
-    printf '%s/%s/%s' "$(package_major 4.2.1-1)" "$(package_major 3.11.0-1)" \
-      "$(package_major none)"
+    printf '%s/%s/%s/%s' "$(package_major 4.2.1-1)" "$(package_major 3.11.0-1)" \
+      "$(package_major none)" "$(package_major 1:4.3.0-1)"
   )
   rm -rf -- "${sandbox}"
 }
 
 check "the probe helper pins prtgmpprobe to its installed major version" \
-  "$(mpp_pin_scenario)" "no-repo-left pinned 3x=3.* 4x=4.* 4/3/"
+  "$(mpp_pin_scenario)" "no-repo-left pinned 3x=3.* 4x=4.* 4/3//4"
 check "the MPP upgrade refuses a candidate above the pinned major" \
   "$(grep -c 'candidate_major > $(pinned_major)' \
     libexec/prtg-nats-probe-helper)" "1"
@@ -2095,13 +2095,16 @@ mpp_provision_scenario() {
     source <(sed -n '/^provision_mpp()/,/^}/p
       /^valid_mpp_probe_name()/,/^}/p
       /^valid_core_name()/,/^}/p
-      /^package_major()/,/^}/p' libexec/prtg-nats-probe-helper)
+      /^package_major()/,/^}/p
+      /^report_current_mpp4()/,/^}/p
+      /^configured_mpp4_protocol()/,/^}/p' libexec/prtg-nats-probe-helper)
     die() { printf 'ERROR: %s' "$*"; exit 1; }
     installed_package_version() { cat "${version}" 2>/dev/null || printf none; }
     dpkg() { [[ "$2" != "3.8.0-1" ]]; }
     supports_mpp4() { "${supported}"; }
     operating_system_name() { printf 'Example OS'; }
-    report_current_mpp4() { printf 'OK %s current from=%s' "$1" "$2"; }
+    MPP_SERVICE="prtg.mpprobe.service"
+    systemctl() { return 0; }
     make_mpp4_work() { MPP4_WORK="${sandbox}/work"; mkdir -p "${MPP4_WORK}"; }
     read_mpp4_trust() { MPP4_TRUST=(--ca-file "$1/ca.pem"); }
     refuse_pending_packages() { :; }
@@ -2119,9 +2122,12 @@ mpp_provision_scenario() {
 #!/usr/bin/env bash
 printf 'tool %s\n' "\$*" >> "${calls}"
 [[ ! -e "${sandbox}/tool-fails" ]] || { printf 'refused\n' >&2; exit 1; }
-: > "${MPP_NEW_CONFIG}"
+[[ "\$1" != "provision" ]] || : > "${MPP_NEW_CONFIG}"
 printf '11111111-2222-3333-4444-555555555555:KEY\n'
 STUBEOF
+    # What probe-admin-tool writes for a probe that fell back to TCP.
+    tool_config='[transport]\nprotocol = "tcp"\naddress = "192.0.2.20"\n'
+
     chmod 0700 "${MPP_ADMIN_TOOL}"
 
     run() { (provision_mpp "$@" 2>&1); }
@@ -2148,7 +2154,14 @@ STUBEOF
     run 192.0.2.20 prtg.example.test berlin
     printf 'calls=%s\n' "$(grep -c . "${calls}")"
     grep '^tool ' "${calls}"
-    printf 'again: %s\n' "$(run 192.0.2.20 prtg.example.test berlin)"
+    printf 'again: %s\n' "$(run 192.0.2.20 prtg.example.test berlin | head -n 1)"
+    printf '%b' "${tool_config}" > "${MPP_NEW_CONFIG}"
+    printf 'again-tcp: %s\n' "$(run 192.0.2.20 - berlin | head -n 1)"
+    # An epoch in front of the version does not hide the major version.
+    printf 1:4.3.0-1 > "${version}"
+    printf 'epoch: %s\n' "$(run 192.0.2.20 - berlin | head -n 1)"
+    printf 1:3.11.0-1 > "${version}"; : > "${YAML_CONFIG}"
+    printf 'epoch-3x: %s' "$(run 192.0.2.20 - berlin | grep -c 'move it to 4.x')"
   ) | sed "s|${sandbox}/work|WORK|g"
   rm -rf -- "${sandbox}"
 }
@@ -2167,7 +2180,10 @@ OK mpp-provisioned from=none to=4.3.0-1 state=provisioned protocol=quic via=dire
 access_token=11111111-2222-3333-4444-555555555555:KEY
 calls=3
 tool provision --address 192.0.2.20 --ca-file WORK/ca.pem --name berlin --server-name prtg.example.test --protocol quic --verify-connection
-again: OK mpp-provisioned current from=4.3.0-1"
+again: OK mpp-provisioned from=4.3.0-1 to=4.3.0-1 state=current protocol=quic via=none service=active
+again-tcp: OK mpp-provisioned from=4.3.0-1 to=4.3.0-1 state=current protocol=tcp via=none service=active
+epoch: OK mpp-provisioned from=1:4.3.0-1 to=1:4.3.0-1 state=current protocol=tcp via=none service=active
+epoch-3x: 1"
 check "the probe helper takes a fourth argument for mpp-provision only" \
   "$(grep -c '"${command_name}" == "mpp-provision" ]] ||' \
     libexec/prtg-nats-probe-helper)" "1"
@@ -3425,12 +3441,29 @@ bootstrap_scope() {
   ' sh "$1" "$2" "$3"
 }
 
+# A directory with a prtgmpprobe on it, for a host where one is installed.
+bootstrap_with_package() {
+  local bin=""
+  bin="$(mktemp -d)"
+  printf '#!/bin/sh\n' > "${bin}/prtgmpprobe"
+  chmod 0755 "${bin}/prtgmpprobe"
+  printf '%s' "${bin}"
+}
+
 check "a 3.x bootstrap installs the package without a configuration" \
   "$(bootstrap_scope "${bootstrap_dir}/bootstrap.sh" true --no-config)" \
   "called=1 installed=true"
 check "a 4.x bootstrap registers only the repository" \
   "$(bootstrap_scope "${bootstrap_dir}/bootstrap-mpp4.sh" true --repository-only)" \
   "called=1 installed=false"
+check "a 4.x bootstrap registers the repository next to an installed package" \
+  "$(PATH="$(bootstrap_with_package):${PATH}" \
+    bootstrap_scope "${bootstrap_dir}/bootstrap-mpp4.sh" true --repository-only)" \
+  "called=1 installed=false"
+check "a 3.x bootstrap keeps an installed package as it is" \
+  "$(PATH="$(bootstrap_with_package):${PATH}" \
+    bootstrap_scope "${bootstrap_dir}/bootstrap.sh" true --no-config)" \
+  "called=0 installed=true"
 check "a 4.x bootstrap registers the repository with the package switched off" \
   "$(bootstrap_scope "${bootstrap_dir}/bootstrap-mpp4.sh" false --repository-only)" \
   "called=1 installed=false"

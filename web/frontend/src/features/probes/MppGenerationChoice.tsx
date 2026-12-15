@@ -90,8 +90,13 @@ function ReadinessNote({
     )
   }
   // The check failed as a request (permission, network): nothing to say
-  // about the core, and 3.x stays the default.
-  if (!readiness) return null
+  // about the core, and 3.x stays the default. Whoever picks 4.x anyway still
+  // learns what follows the enrolment.
+  if (!readiness) {
+    return chosen === 4 ? (
+      <p className="text-ink-3 text-xs">{t('probes.enroll.generation.afterwards')}</p>
+    ) : null
+  }
 
   const lines: string[] = []
   if (readiness.adapter === 'not_configured') {

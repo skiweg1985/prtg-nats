@@ -344,6 +344,8 @@ async def test_a_4x_probe_is_provisioned_and_hands_back_its_token(
     inventory = RuntimeFileStore(settings).read_probe("mpp-berlin")
     assert inventory.probe_id == PROBE_ID
     assert inventory.probe_name == "Berlin"
+    # 4.x has an access token, not a key: none is made up for PRTG.
+    assert RuntimeFileStore(settings).read_access_key("mpp-berlin") is None
     assert not inventory.pending_transaction
     assert job["result"]["probe_name"] == "Berlin"
 
@@ -396,21 +398,30 @@ async def test_a_4x_probe_without_a_service_is_waiting_for_its_token(
     assert "jobs.probe.mpp_waiting_for_token" in codes
 
 
+@pytest.mark.parametrize(
+    "probe_id",
+    ["id=11111111-2222-3333-4444-555555555555\n", "id=none\n"],
+    ids=["with-id", "config-without-id"],
+)
 async def test_a_host_running_a_3x_probe_keeps_its_identity(
     client: AsyncClient,
     settings: Settings,
     project_dir: Path,
     transport: ScriptedTransport,
+    probe_id: str,
 ) -> None:
-    """Provisioning it afresh would orphan the probe PRTG knows."""
+    """Provisioning it afresh would orphan the probe PRTG knows.
+
+    A config.yaml alone is enough: the helper refuses on it, and refusing
+    here first leaves no inventory behind.
+    """
     await _sign_in(client)
     await _initialise(project_dir)
     configure_core(settings)
     token = (await _invite(client, mpp_major=4))["token"]
     transport.responses["probe-info"] = (
         "OK probe-info\npackage=3.11.0-1\nservice=active\nhelper_version=28\n"
-        "config=/etc/paessler/mpprobe/config.yaml\n"
-        "id=11111111-2222-3333-4444-555555555555\n"
+        "config=/etc/paessler/mpprobe/config.yaml\n" + probe_id
     )
 
     job_id = await report_in(client, token, package_installed=True)

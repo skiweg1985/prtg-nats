@@ -344,7 +344,9 @@ function InvitationForm({
             // and the address is kept current on every contact after that -
             // see ADR 0011.
             expected_host: null,
-            install_package: installPackage,
+            // 4.x always needs the repository; the bootstrap sets it up
+            // either way, and the invitation should not say otherwise.
+            install_package: mppMajor === 4 || installPackage,
             overlay_bootstrap: overlayEnabled && overlayBootstrap,
             mpp_major: mppMajor,
             ttl_minutes: ttl,

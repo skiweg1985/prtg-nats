@@ -270,12 +270,15 @@ fi
 # For 4.x, --repository-only: the release is chosen and checked by the
 # platform over that same channel, and it needs the repository for that - so
 # the repository is set up even where installing the package was switched
-# off. A package that is already there is kept either way; the platform
-# decides what to do with it.
+# off, and where a package is already there: one installed from a downloaded
+# file leaves no repository behind. --repository-only installs nothing and
+# writes no configuration, so the package stays as it is; the platform decides
+# what to do with it.
 INSTALL_SCOPE="--no-config"
 [ "${MPP_MAJOR}" != "4" ] || INSTALL_SCOPE="--repository-only"
 if [ "${INSTALL_PACKAGE}" = "true" ] || [ "${MPP_MAJOR}" = "4" ]; then
-  if command -v prtgmpprobe >/dev/null 2>&1 || [ -f /opt/paessler/mpprobe/mpprobe ]; then
+  if [ "${MPP_MAJOR}" != "4" ] &&
+    { command -v prtgmpprobe >/dev/null 2>&1 || [ -f /opt/paessler/mpprobe/mpprobe ]; }; then
     say "prtgmpprobe is already installed - keeping it"
     PACKAGE_INSTALLED="true"
   else

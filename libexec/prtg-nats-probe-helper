@@ -5127,6 +5127,33 @@ start_mpp4_service() {
 # A probe already on 4.x and configured: nothing to do, and its token as it
 # is. Asked again on purpose - an enrolment or a move that is run a second
 # time must not hand PRTG a new identity.
+# The transport a configured 4.x probe uses, read from its own configuration:
+# "protocol" under [transport], quoted either way TOML allows. Anything else
+# is QUIC, its default. The watcher keeps a copy of this for itself, because
+# it runs as a script of its own and cannot call into the helper.
+configured_mpp4_protocol() {
+  local protocol=""
+
+  [[ -r "${MPP_NEW_CONFIG}" ]] || {
+    printf 'quic'
+    return 0
+  }
+  protocol="$(awk '
+    /^[[:space:]]*\[/ { section = ($0 ~ /^[[:space:]]*\[transport\][[:space:]]*(#.*)?$/) }
+    section && /^[[:space:]]*protocol[[:space:]]*=/ {
+      value = $0
+      sub(/^[^=]*=[[:space:]]*/, "", value)
+      gsub(/["\047]/, "", value)
+      sub(/[[:space:]#].*$/, "", value)
+      print tolower(value)
+      exit
+    }' "${MPP_NEW_CONFIG}" 2>/dev/null)" || protocol=""
+  case "${protocol}" in
+    tcp) printf 'tcp' ;;
+    *) printf 'quic' ;;
+  esac
+}
+
 report_current_mpp4() {
   local verb="$1"
   local before="$2"
@@ -5135,7 +5162,7 @@ report_current_mpp4() {
   token="$("${MPP_ADMIN_TOOL}" identity show 2>/dev/null)" || token=""
   systemctl is-active --quiet "${MPP_SERVICE}" && service_state="active"
   printf 'OK %s from=%s to=%s state=current protocol=%s via=%s service=%s\n' \
-    "${verb}" "${before}" "${before}" "$(configured_protocol)" "none" \
+    "${verb}" "${before}" "${before}" "$(configured_mpp4_protocol)" "none" \
     "${service_state}"
   printf 'access_token=%s\n' "$(head -n 1 <<<"${token:-none}")"
 }
@@ -5635,7 +5662,7 @@ installed_major() {
     version="$(rpm -q --qf '%{VERSION}' prtgmpprobe 2>/dev/null)" ||
       version=""
   fi
-  [[ "${version}" =~ ^([0-9]+)\. ]] && printf '%s' "${BASH_REMATCH[1]}"
+  [[ "${version}" =~ ^([0-9]+:)?([0-9]+)\. ]] && printf '%s' "${BASH_REMATCH[2]}"
   return 0
 }
 
@@ -6003,8 +6030,10 @@ keep_mpp_pin() {
 }
 
 # A version string's major number, or nothing when it does not start with one.
+# A Debian epoch ("1:") is skipped, as the platform does: it orders versions
+# and says nothing about the release.
 package_major() {
-  [[ "$1" =~ ^([0-9]+)\. ]] && printf '%s' "${BASH_REMATCH[1]}"
+  [[ "$1" =~ ^([0-9]+:)?([0-9]+)\. ]] && printf '%s' "${BASH_REMATCH[2]}"
 }
 
 # The watcher this helper would write, in place of whatever is there.

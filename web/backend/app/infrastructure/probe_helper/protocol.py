@@ -325,6 +325,14 @@ class HelperRequest:
                     f"got {len(self.arguments)}"
                 ),
             )
+        # The helper reads the line with tab as IFS, which drops an empty
+        # field and moves the next one into its place. mpp-provision says "-"
+        # for an absent server name instead.
+        if self.command is HelperCommand.MPP_PROVISION and "" in self.arguments:
+            raise ProbeProtocolError(
+                params={"command": self.command.value},
+                details="argument is empty",
+            )
         for argument in self.arguments:
             if FIELD_SEPARATOR in argument or "\n" in argument:
                 raise ProbeProtocolError(

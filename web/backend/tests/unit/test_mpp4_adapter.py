@@ -224,3 +224,14 @@ def test_only_mpp_provision_carries_a_fourth_argument() -> None:
             command=HelperCommand.MPP_PROVISION, arguments=("a", "b", "c", "d", "e")
         )
     assert "at most 4 arguments" in (four.value.details or "")
+
+
+def test_mpp_provision_refuses_an_empty_argument() -> None:
+    # Tab is IFS whitespace to the helper's read: an empty field would vanish
+    # and the probe name would arrive as the server name.
+    with pytest.raises(ProbeProtocolError) as empty:
+        HelperRequest(
+            command=HelperCommand.MPP_PROVISION,
+            arguments=("192.0.2.20", "", "Berlin"),
+        )
+    assert "empty" in (empty.value.details or "")

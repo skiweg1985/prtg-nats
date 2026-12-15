@@ -1,3 +1,4 @@
+import { FIELD } from './field-query'
 import { QueryClient } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -271,9 +272,40 @@ describe('choosing the probe software for a new probe', () => {
 
     await screen.findByPlaceholderText('mpp-berlin-01')
     await waitFor(() => expect(radio3()).toBeChecked())
+    expect(screen.queryByText(generation.afterwards)).toBeNull()
     await invite(user)
     await waitFor(() => expect(createdBodies).toHaveLength(1))
     expect(createdBodies[0]).toMatchObject({ mpp_major: 3 })
+  })
+
+  it('still says what follows when 4.x is chosen without a check', async () => {
+    await changeLanguage('en')
+    answer = () =>
+      HttpResponse.json({ error: { code: 'internal.error' } }, { status: 500 })
+    const user = userEvent.setup()
+    wrapWizard()
+
+    await screen.findByPlaceholderText('mpp-berlin-01')
+    await waitFor(() => expect(radio3()).toBeChecked())
+    await user.click(radio4())
+    expect(screen.getByText(generation.afterwards)).toBeVisible()
+  })
+
+  it('asks for the repository on 4.x even where the package was switched off', async () => {
+    await changeLanguage('en')
+    answer = () =>
+      HttpResponse.json(readiness({ overlay_routes_core: false, recommended_major: 3 }))
+    const user = userEvent.setup()
+    wrapWizard()
+
+    await screen.findByText(generation.readyWithoutOverlay)
+    await user.click(screen.getByText(/more options/i))
+    await user.click(screen.getByLabelText(en.probes.enroll.fields.installPackage, FIELD))
+    await user.click(radio4())
+    expect(screen.queryByLabelText(en.probes.enroll.fields.installPackage, FIELD)).toBeNull()
+    await invite(user)
+    await waitFor(() => expect(createdBodies).toHaveLength(1))
+    expect(createdBodies[0]).toMatchObject({ mpp_major: 4, install_package: true })
   })
 })
 
