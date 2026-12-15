@@ -42,10 +42,14 @@ NATS server and the tooling around it.
   use example values.
 - `dev` is the default branch and takes the daily work, `main` holds the
   released state. Both are checked equally strictly.
-- Files under `libexec/` are internal. A new user-facing command belongs in
-  `prtg-nats` and is dispatched from there.
-- The web platform and the shell tooling act on the same state and are used
-  side by side. A change to one usually needs the other to keep up.
+- New functionality belongs in the web interface and the API. `prtg-nats`
+  only takes commands within the target set of the
+  [ADR 0005 addendum](docs/architecture/decisions/0005-retire-the-shell-management-layer.md#addendum-2026-12-15-the-host-cli-after-the-transition):
+  first setup, the Compose stack and emergencies. Files under `libexec/` are
+  internal and are dispatched from `prtg-nats`.
+- Until the shell management commands are retired, they act on the same
+  runtime state as the web platform. Shell code that reads or writes that
+  state has to keep matching its file formats.
 
 ## Checks
 

@@ -36,12 +36,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # whiptail carries the TUI; without the package check-static.sh skips
-      # the pass through the dialog layer silently.
       - name: Install tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck openssl expect whiptail >/dev/null
+          sudo apt-get install -y -qq shellcheck openssl expect >/dev/null
 
       # As root: the iPerf checks create root-owned fixtures and verify that
       # drift in owner or mode is caught. The Gitea runner ran its containers

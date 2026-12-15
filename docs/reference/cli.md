@@ -133,7 +133,7 @@ from the interface.
 
 The tunnel between this host and the probes, off until it is enabled. The same
 thing is **Infrastructure → Overlay** in the interface, and both write the same
-runtime settings - this is the automation and recovery path, not the only one.
+runtime settings - this is the recovery path, not the only one.
 
 ```bash
 sudo ./prtg-nats overlay enable nats.example.com
@@ -308,8 +308,8 @@ sudo ./prtg-nats probe unenroll mpp-berlin-01 --remove-sensors --uninstall-mpp -
 
 These delegate to `python -m app.ops`, which drives the same services the web
 platform uses. They exist for the situations the interface cannot cover -
-setting a machine up, scripting, and recovery when the platform itself is what
-broke; they are not a second implementation.
+setting a machine up and recovery when the platform itself is what broke.
+Automation belongs to the API, and these are not a second implementation.
 
 They run in the `prtg-nats-web-api` container whenever it is up, which is where
 the backend and its dependencies live. A checkout that has `web/backend`

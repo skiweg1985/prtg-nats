@@ -80,10 +80,10 @@ such in both places.
 
 ## Addendum 2026-12-15: the host CLI after the transition
 
-This addendum supersedes the host CLI part of the "remaining shell" list in
-[Decision](#decision). It describes the target, not the commands available
-today. Operators use the web interface for routine administration and the
-versioned API (`/api/v1`) for automation.
+This addendum supersedes the host CLI part of the "remaining shell" list and
+the recovery paragraph in [Decision](#decision). It describes the target, not
+the commands available today. Operators use the web interface for routine
+administration and the versioned API (`/api/v1`) for automation.
 
 The host still needs a way to bring the platform up and recover it when the
 web interface and API are unreachable. The target `prtg-nats` commands are:
@@ -95,6 +95,17 @@ web interface and API are unreachable. The target `prtg-nats` commands are:
   from a backup.
 - Command reference: `help`.
 
+`renew-certificate` changes scope with this. Today it renews the NATS server
+certificate; that renewal is a routine task and moves to the interface and
+API, which already offer it. The emergency the command keeps is the one the
+browser cannot fix: an interface (proxy) certificate that is expired or
+broken, so the interface itself is unreachable. The API already issues a
+missing interface certificate on its own at startup; the command covers the
+certificate that exists but no longer works.
+
+Backups are taken from the interface or the API. `restore` stays on the host
+because it is needed exactly when the platform holding the backups is gone.
+
 `app.ops` will expose only bootstrap and emergency operations. The runtime
 volume remains the source of truth under
 [ADR 0002](0002-runtime-stays-the-source-of-truth.md). File formats stay the
@@ -104,12 +115,19 @@ The host CLI will no longer open interactive SSH sessions as an administrator
 to roll out probes or measurement endpoints. The platform continues to speak
 the restricted SSH management protocol directly to the helpers, as described
 in [ADR 0001](0001-speak-the-probe-protocol-directly.md). The scripts that
-run on the remote machines stay:
+run on the remote machines stay. They include:
 
-- Probes: `install-mpp.sh`, `libexec/mpp-config.sh`, `libexec/enroll-probe.sh`
-  and `libexec/prtg-nats-probe-helper`.
-- Measurement endpoints: `libexec/iperf-enroll.sh` and
-  `libexec/prtg-nats-iperf-helper`.
+- Probes: `install-mpp.sh`, `libexec/mpp-config.sh`, `libexec/enroll-probe.sh`,
+  `libexec/prtg-nats-probe-helper` and `bootstrap/probe-bootstrap.sh.template`,
+  which the enrollment invitation runs.
+- Measurement endpoints: `libexec/iperf-enroll.sh`,
+  `libexec/prtg-nats-iperf-helper` and
+  `bootstrap/iperf-bootstrap.sh.template`.
+- Sensors: everything under `sensors/`, including the endpoint setup of the
+  iPerf throughput sensor.
+
+`libexec/mpp-config.sh` is also sourced on the server, so it stays a shared
+library rather than a probe-only file.
 
 ### Transition
 
@@ -119,6 +137,12 @@ the platform can handle each of these cases:
 - NATS accounts defined only in `nats-server.conf`, with no `auth-users/`.
 - iperf endpoint records missing `IPERF_MANAGED` or `IPERF_SSH_PORT`.
 - A missing management SSH key pair.
+
+The commands that retire are `init`, `config`, `verify`, `user`, `backup`,
+`mpp-info`, `install-mpp`, `probe`, `sensor`, `iperf-server`, `overlay`,
+`ssh-key`, `ca-info`, `ca-show` and `ca-path`, and later `self` and
+`completion`. `setup` already initialises a missing runtime, so `init` has no
+separate role left.
 
 The end-to-end rollout test will enroll a probe by invitation and manage it
 through the API so it exercises the same path as operators. For one release,
