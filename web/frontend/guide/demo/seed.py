@@ -1032,6 +1032,19 @@ def backdate(database: Path, timeline: Timeline) -> None:
                         f"UPDATE {table} SET {assignments} WHERE rowid = ?",  # noqa: S608
                         [*updates.values(), row["_rowid"]],
                     )
+        # Both caches normally stay current. Leipzig last answered yesterday,
+        # but the failed state check belongs in the current refresh window.
+        now = _now()
+        connection.execute(
+            "UPDATE probe_management_route SET observed_at = ? WHERE probe_id = "
+            "(SELECT id FROM probe_record WHERE nats_username = 'probe-leipzig-01')",
+            ((now - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S.%f"),),
+        )
+        connection.execute(
+            "UPDATE probe_observed_state SET observed_at = ? WHERE probe_id = "
+            "(SELECT id FROM probe_record WHERE nats_username = 'probe-leipzig-01')",
+            ((now - timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S.%f"),),
+        )
         _denied_entry(connection)
         for trigger in triggers:
             connection.execute(trigger["sql"])

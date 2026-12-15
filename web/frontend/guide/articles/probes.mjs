@@ -247,33 +247,37 @@ export const probes = {
 <tbody>
 <tr><td>{ui:probes.refreshState}</td><td>fragt die Probe jetzt ab</td><td>Betrachter</td></tr>
 <tr><td>{ui:probes.validate}</td><td>sammelt alles, was die Probe über sich sagen kann, in einem Job</td><td>Betrachter</td></tr>
-<tr><td>{ui:probes.configure}</td><td>schreibt die Konfiguration der Probe neu und aktiviert sie</td><td>Operator</td></tr>
+<tr><td>{ui:probes.configure}</td><td>schreibt die Konfiguration neu und startet den Probe-Dienst neu</td><td>Operator</td></tr>
 <tr><td>{ui:probes.installCa}</td><td>installiert die CA des NATS-Servers erneut</td><td>Operator</td></tr>
 <tr><td>{ui:probes.updateHelper}</td><td>ersetzt den Probe-Helper durch die Version dieser Plattform</td><td>Operator</td></tr>
 <tr><td>{ui:probes.unenroll}</td><td>siehe <a href="@unenroll-a-probe">Eine Probe ausbinden</a></td><td>Administrator</td></tr>
 </tbody>
 </table>
-<p>Oben stehen immer {ui:probes.refreshState} und {ui:probes.configure}, alles andere unter {ui:common.moreActions}. Ist der Helper veraltet, steht {ui:probes.updateHelper} zusätzlich im Hinweis darüber. Alles außer {ui:probes.refreshState} läuft als Job, dessen Seite sich danach öffnet.</p>`,
+<p>Oben steht {ui:probes.refreshState}. Die übrigen Aktionen findest du unter {ui:common.moreActions}. Ist der Helper veraltet, steht {ui:probes.updateHelper} zusätzlich im Hinweis darüber.</p>
+<p>{ui:probes.configure} zeigt dir zuerst die betroffene Probe und den Hinweis zum Neustart. Erst wenn du bestätigst, startet der Job und du siehst seinen Verlauf. Das gilt auch für Probes ohne Abweichungen.</p>`,
             `<p>The NATS account is shown below the name when it is different. The actions:</p>
 <table>
 <thead><tr><th>Action</th><th>What it does</th><th>Role</th></tr></thead>
 <tbody>
 <tr><td>{ui:probes.refreshState}</td><td>asks the probe now</td><td>Viewer</td></tr>
 <tr><td>{ui:probes.validate}</td><td>collects everything the probe can say about itself in one job</td><td>Viewer</td></tr>
-<tr><td>{ui:probes.configure}</td><td>writes the probe's configuration again and activates it</td><td>Operator</td></tr>
+<tr><td>{ui:probes.configure}</td><td>rewrites the configuration and restarts the probe service</td><td>Operator</td></tr>
 <tr><td>{ui:probes.installCa}</td><td>installs the NATS server's CA again</td><td>Operator</td></tr>
 <tr><td>{ui:probes.updateHelper}</td><td>replaces the probe helper with this platform's version</td><td>Operator</td></tr>
 <tr><td>{ui:probes.unenroll}</td><td>see <a href="@unenroll-a-probe">Unenrolling a probe</a></td><td>Administrator</td></tr>
 </tbody>
 </table>
-<p>{ui:probes.refreshState} and {ui:probes.configure} are always at the top, everything else is under {ui:common.moreActions}. When the helper is outdated, {ui:probes.updateHelper} also sits in the notice about it. Everything except {ui:probes.refreshState} runs as a job, whose page opens afterwards.</p>`,
+<p>{ui:probes.refreshState} is at the top. Find the other actions under {ui:common.moreActions}. When the helper is outdated, its notice also offers {ui:probes.updateHelper}.</p>
+<p>{ui:probes.configure} shows the target probe and a restart warning first, even if there are no deviations. Confirm to start the job and open its log.</p>`,
           ),
         },
         {
           title: L('Hinweise über den Reitern', 'Notices above the tabs'),
           text: L(
-            '<p>{ui:probes.fault.unreachableTitle} heißt, die Probe ist ganz weg. {ui:probes.fault.managementOnlyTitle} heißt, sie ist über NATS noch verbunden und misst weiter. {ui:probes.fault.datedTitle} steht über Werten, die älter als ein paar Minuten sind, {ui:probes.helperOutdatedTitle} vor dem nächsten Job, der daran scheitern würde. {ui:probes.prtg.bannerTitle} bleibt stehen, bis jemand {ui:probes.prtg.markDone} wählt; {ui:probes.prtg.markUndone} nimmt das zurück.</p>',
-            '<p>{ui:probes.fault.unreachableTitle} means the probe is gone entirely. {ui:probes.fault.managementOnlyTitle} means it is still connected over NATS and keeps measuring. {ui:probes.fault.datedTitle} sits above values older than a few minutes, {ui:probes.helperOutdatedTitle} ahead of the next job that would fail on it. {ui:probes.prtg.bannerTitle} stays until someone chooses {ui:probes.prtg.markDone}; {ui:probes.prtg.markUndone} takes that back.</p>',
+            `<p>Bei {ui:probes.fault.unreachableTitle} oder {ui:probes.fault.managementOnlyTitle} zeigt dir {ui:probes.fault.lastReached}, wann und über welchen Weg die Probe zuletzt geantwortet hat. {ui:probes.fault.lastAttempt} nennt den Zeitpunkt der letzten Zustandsprüfung. Mit {ui:probes.refreshState} fragst du erneut an.</p>
+<p>Bei {ui:probes.fault.managementOnlyTitle} ist die Probe über NATS noch verbunden und misst weiter. {ui:probes.fault.datedTitle} steht über Werten, die älter als ein paar Minuten sind, {ui:probes.helperOutdatedTitle} vor dem nächsten Job, der daran scheitern würde. {ui:probes.prtg.bannerTitle} bleibt stehen, bis jemand {ui:probes.prtg.markDone} wählt; {ui:probes.prtg.markUndone} nimmt das zurück.</p>`,
+            `<p>When you see {ui:probes.fault.unreachableTitle} or {ui:probes.fault.managementOnlyTitle}, {ui:probes.fault.lastReached} shows when the probe last answered and over which route. {ui:probes.fault.lastAttempt} gives the time of the last state check. Choose {ui:probes.refreshState} to try again.</p>
+<p>{ui:probes.fault.managementOnlyTitle} means the probe is still connected over NATS and keeps measuring. {ui:probes.fault.datedTitle} sits above values older than a few minutes, {ui:probes.helperOutdatedTitle} ahead of the next job that would fail on it. {ui:probes.prtg.bannerTitle} stays until someone chooses {ui:probes.prtg.markDone}; {ui:probes.prtg.markUndone} takes that back.</p>`,
           ),
         },
         {
