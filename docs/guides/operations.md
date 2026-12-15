@@ -528,7 +528,9 @@ Helper 29 can also check an older tunnel configured for NATS alone. Set
 older helper first. The connection check adds missing routes temporarily,
 without restarting WireGuard. It leaves the installed probe software, the
 stored tunnel settings and existing rules in place. The move saves the core
-route after a successful check, before installing 4.x. If the stored core
+route after a successful check, before installing 4.x. In `auto`, if the
+direct connection works while the tunnel interface is down, the route is
+saved for the next time the interface starts. If the stored core
 address differs, check the address on the server and reapply the probe's
 overlay mode first.
 

@@ -305,6 +305,7 @@ function InvitationForm({
   const readiness = useMpp4Readiness()
   const recommended = readiness.data?.recommended_major ?? 3
   const unavailable = readiness.data?.adapter === 'not_configured'
+    || readiness.data?.adapter === 'tunnel_unconfigured'
   const mppMajor: MppMajor = unavailable ? 3 : (chosenMajor ?? recommended)
   // Only offered where there is a tunnel to enrol over. Without an overlay the
   // server refuses the request anyway, and a checkbox that cannot be ticked
@@ -392,6 +393,7 @@ function InvitationForm({
         )}
 
         <MppGenerationChoice
+          unavailable={unavailable}
           value={deciding ? null : mppMajor}
           onChange={setChosenMajor}
           readiness={readiness.data}

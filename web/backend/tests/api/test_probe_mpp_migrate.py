@@ -238,6 +238,30 @@ async def test_a_site_without_a_core_is_refused_before_the_probe_is_asked(
         assert job.error_code == "probe.migration_core_missing"
 
 
+async def test_tunnel_only_with_url_but_no_core_ip_stops_before_touching_probe(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_probe_inventory(project_dir, PROBE)
+    configure_core(settings)
+    enable_test_overlay(settings)
+    RuntimeFileStore(settings).write_probe_overlay(
+        PROBE, address="10.83.1.1", public_key="example", mode="on"
+    )
+    env = project_dir / ".env"
+    env.write_text(env.read_text().replace("PRTG_CORE_IP=192.0.2.20\n", ""))
+    monkeypatch.delenv("PRTG_CORE_IP", raising=False)
+    await sign_in(client)
+    job_id = await migrate(client, settings, transport, check_only=True)
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert job["error_code"] == "probe.tunnel_core_missing"
+    assert "mpp-migrate" not in transport.commands()
+    assert "helper-update" not in transport.commands()
+
+
 async def test_a_probe_waiting_for_its_token_is_not_a_failure(
     client: AsyncClient,
     settings: Settings,

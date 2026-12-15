@@ -38,6 +38,7 @@ ip() {
   local args="$*" proto=tcp
   [[ "${args}" != *'ipproto udp '* ]] || proto=udp
   case "${args}" in
+    'link show prtgnats0') [[ ! -e "${tmp}/down" ]] ;;
     'route get 192.0.2.20 ipproto '*\ dport\ 23563)
       if [[ -f "${tmp}/${proto}" && -f "${tmp}/route" ]]; then
         echo '192.0.2.20 dev prtgnats0 table prtgnats src 10.83.1.1'
@@ -96,6 +97,10 @@ printf '%s,%s/32' "${base}" "${core}" >"${tmp}/allowed"
 touch "${tmp}/"{udp,tcp,route}
 [[ "$(run udp check)" == 'tunnel quic' ]] || die 'an existing tunnel was reported as direct'
 [[ -f "${tmp}/udp" && -f "${tmp}/tcp" && -f "${tmp}/route" ]] || die 'existing route removed'
+sed 's/^MODE=on$/MODE=auto/' "${OVERLAY_CONFIG_ENV}" >"${tmp}/auto"
+mv "${tmp}/auto" "${OVERLAY_CONFIG_ENV}"
+[[ "$(run udp check)" == 'tunnel quic' ]] || die 'auto first attempt ignored the active tunnel'
+[[ -f "${tmp}/udp" && -f "${tmp}/tcp" && -f "${tmp}/route" ]] || die 'auto removed existing rules'
 fixture on
 [[ "$(run tcp check)" == 'tunnel tcp' ]] || die 'legacy tunnel-only check failed'
 [[ ! -e "${tmp}/udp" && ! -e "${tmp}/tcp" && ! -e "${tmp}/route" && "$(cat "${tmp}/allowed")" == "${base}" ]] || die 'temporary state leaked'
@@ -105,7 +110,13 @@ fixture auto
 [[ "$(run direct check)" == 'direct quic' ]] || die 'lost the direct path'
 touch "${tmp}/down"
 [[ "$(run direct check)" == 'direct quic' ]] || die 'a missing interface broke the direct path'
+if grep -q CORE_HOST_IP "${OVERLAY_CONFIG_ENV}"; then die 'offline check edited files'; fi
+[[ "$(run direct apply)" == 'direct quic' ]] || die 'offline migration failed'
+grep -qFx "CORE_HOST_IP=${core}" "${OVERLAY_CONFIG_ENV}" || die 'offline migration lost the fallback'
+grep -qF "${core}/32" "${OVERLAY_CONFIG}" || die 'offline peer not updated'
+[[ ! -e "${tmp}/route" && "$(cat "${tmp}/allowed")" == "${base}" ]] || die 'offline migration changed live routes'
 rm "${tmp}/down"
+fixture auto
 touch "${tmp}/conflict"
 [[ "$(run direct apply)" == 'direct quic' ]] || die 'a conflicting tunnel route broke the direct path'
 [[ "$(cat "${tmp}/allowed")" == "${base}" ]] || die 'incomplete repair changed the peer'

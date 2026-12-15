@@ -29,7 +29,7 @@ from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 from app.core.config import Settings
-from app.core.errors import ProbeMigrationCoreMissingError
+from app.core.errors import ProbeMigrationCoreMissingError, ProbeTunnelCoreMissingError
 from app.infrastructure.overlay import CORE_ADAPTER_PORT, OverlayRuntime
 from app.infrastructure.prtg_core import PrtgCoreStore
 
@@ -72,7 +72,16 @@ def core_target(settings: Settings) -> CoreTarget | None:
     return CoreTarget(address=address, server_name=server_name, ca_pem=ca_pem)
 
 
-def require_core_target(settings: Settings) -> CoreTarget:
+def enrollment_requires_tunnel(settings: Settings) -> bool:
+    overlay = OverlayRuntime(settings).settings()
+    return bool(overlay.enabled and overlay.endpoint and overlay.default_mode == "on")
+
+
+def require_core_target(settings: Settings, *, tunnel_only: bool = False) -> CoreTarget:
+    if tunnel_only and not OverlayRuntime(settings).core_host_ip():
+        raise ProbeTunnelCoreMissingError(
+            details="tunnel-only 4.x probes need an IPv4 address in PRTG_CORE_IP"
+        )
     target = core_target(settings)
     if target is None:
         raise ProbeMigrationCoreMissingError(
@@ -101,6 +110,7 @@ class AdapterState(StrEnum):
     UNCONFIRMED = "unconfirmed"
     # No address to try.
     NOT_CONFIGURED = "not_configured"
+    TUNNEL_UNCONFIGURED = "tunnel_unconfigured"
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,7 +193,9 @@ async def readiness(
         and overlay_settings.endpoint
         and overlay.core_host_ip()
     )
-    if target is None:
+    if enrollment_requires_tunnel(settings) and not routes_core:
+        check = AdapterCheck(AdapterState.TUNNEL_UNCONFIGURED)
+    elif target is None:
         check = AdapterCheck(AdapterState.NOT_CONFIGURED)
     else:
         check = await checker(target)

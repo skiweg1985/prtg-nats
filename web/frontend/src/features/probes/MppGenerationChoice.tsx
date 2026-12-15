@@ -22,16 +22,16 @@ export function MppGenerationChoice({
   onChange,
   readiness,
   pending,
+  unavailable,
 }: {
   /** Null while the recommendation is still out and nobody has chosen. */
   value: MppMajor | null
   onChange: (major: MppMajor) => void
   readiness: Mpp4Readiness | undefined
   pending: boolean
+  unavailable: boolean
 }) {
   const { t } = useTranslation()
-  // Without a core address the server refuses a 4.x invitation outright.
-  const unavailable = readiness?.adapter === 'not_configured'
 
   return (
     <fieldset className="space-y-2">
@@ -99,6 +99,13 @@ function ReadinessNote({
   }
 
   const lines: string[] = []
+  if (readiness.adapter === 'tunnel_unconfigured') {
+    return (
+      <p className="text-ink-3 text-xs">
+        {t('errors.probe.tunnel_core_missing')} {t('errors.probe.tunnel_core_missing.action')}
+      </p>
+    )
+  }
   if (readiness.adapter === 'not_configured') {
     return (
       <p className="text-ink-3 text-xs">

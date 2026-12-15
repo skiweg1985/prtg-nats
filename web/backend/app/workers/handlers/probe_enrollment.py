@@ -398,7 +398,9 @@ def _require_mpp4_host(
         )
     # Checked here too, not only when the invitation was made: the core may
     # have been removed from the settings since.
-    require_core_target(context.settings)
+    require_core_target(
+        context.settings, tunnel_only=context.payload.get("overlay_mode") == "on"
+    )
 
 
 async def _provision_mpp4(
@@ -421,7 +423,9 @@ async def _provision_mpp4(
     either: until its token is in PRTG it is refused and restarted, which the
     log says.
     """
-    target = require_core_target(context.settings)
+    target = require_core_target(
+        context.settings, tunnel_only=context.payload.get("overlay_mode") == "on"
+    )
     inventory = context.runtime.read_probe(username)
     resolved_name = (
         probe_name

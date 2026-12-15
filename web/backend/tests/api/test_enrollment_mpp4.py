@@ -30,6 +30,7 @@ from app.core.config import Settings
 from app.core.permissions import RoleName
 from app.infrastructure.nats import NatsMonitoringClient
 from app.infrastructure.nats_runtime import NatsRuntime
+from app.infrastructure.overlay import OverlayRuntime, OverlaySettings
 from app.infrastructure.probe_helper import CURRENT_HELPER_VERSION
 from app.infrastructure.prtg_core import PrtgCoreStore
 from app.infrastructure.runtime_files import RuntimeFileStore
@@ -176,6 +177,35 @@ async def test_a_4x_invitation_without_a_core_is_refused(
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == "probe.migration_core_missing"
     assert (await client.get("/api/v1/probes/enrollment/tokens")).json() == []
+
+
+async def test_tunnel_only_needs_core_ip_even_with_a_core_url(
+    client: AsyncClient,
+    app: Any,
+    settings: Settings,
+    project_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    drop_core_address(project_dir, monkeypatch)
+    await _sign_in(client)
+    await _initialise(project_dir)
+    configure_core(settings)
+    OverlayRuntime(settings).write_settings(
+        OverlaySettings(
+            enabled=True, endpoint_host="vpn.example.test", default_mode="on"
+        )
+    )
+    seen = stub_checker(app, AdapterState.READY)
+    body = (await client.get("/api/v1/probes/enrollment/mpp4")).json()
+    assert body["adapter"] == "tunnel_unconfigured"
+    assert body["recommended_major"] == 3
+    assert not seen
+    response = await client.post(
+        "/api/v1/probes/enrollment/tokens",
+        json={"nats_username": "mpp-berlin", "mpp_major": 4},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "probe.tunnel_core_missing"
 
 
 async def test_only_3_and_4_are_generations(

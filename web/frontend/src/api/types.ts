@@ -911,7 +911,7 @@ export interface Mpp4Readiness {
   core_address: string | null
   server_name: string | null
   trust: 'ca_bundle' | 'system'
-  adapter: 'ready' | 'unreachable' | 'untrusted' | 'unconfirmed' | 'not_configured'
+  adapter: 'ready' | 'unreachable' | 'untrusted' | 'unconfirmed' | 'not_configured' | 'tunnel_unconfigured'
   adapter_details: string | null
   overlay_routes_core: boolean
   recommended_major: MppMajor

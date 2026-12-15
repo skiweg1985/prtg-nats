@@ -684,7 +684,7 @@
       "confirmBody": "Die Probe wechselt von {{current}} auf die neueste 4.x und behält ihre Probe-Id. PRTG behält damit die Probe und ihre Sensoren.",
       "note": "Version 4 verbindet sich direkt mit dem PRTG-Core statt mit NATS. Scheitert der Wechsel, kehrt die Probe zu 3.x zurück. Danach zeigt der Job einen Access Token, den du in PRTG einträgst, bevor sich die Probe wieder verbindet.",
       "checkOnly": "Nur die Verbindung zum PRTG-Core prüfen",
-      "checkOnlyHint": "Ändert nichts an der Probe. So findest du die Probes, die den PRTG-Core nicht erreichen, bevor du eine umstellst.",
+      "checkOnlyHint": "Die Probe bleibt auf 3.x. Bei Bedarf wird der Probe-Helper aktualisiert. Fehlende Tunnelrouten gelten nur für die Prüfung.",
       "check": "Verbindung prüfen"
     }
   },
@@ -1795,6 +1795,9 @@
       "package_operations_pending.cause": "Das System-Update wurde mittendrin abgebrochen. Pakete sind entpackt, aber nicht eingerichtet, und apt verweigert jede weitere Installation, bis das erledigt ist.",
       "package_operations_pending.action": "Starte „Probe-Software aktualisieren“ auf der Probe-Seite erneut und hake „Abgebrochenes System-Update zuerst abschließen“ an. Oder führe auf der Probe „sudo dpkg --configure -a“ aus.",
       "migration_core_missing": "Die Plattform weiß nicht, wo der PRTG-Core steht.",
+      "tunnel_core_missing": "Für 4.x über den Tunnel fehlt die IPv4-Adresse des PRTG-Cores.",
+      "tunnel_core_missing.cause": "Der Tunnel braucht eine feste Zieladresse. Die URL des PRTG-Cores allein reicht nicht aus.",
+      "tunnel_core_missing.action": "Setze PRTG_CORE_IP auf dem Server auf die IPv4-Adresse des PRTG-Cores.",
       "migration_core_missing.cause": "Eine Probe mit 4.x verbindet sich direkt mit dem PRTG-Core. Weder PRTG_CORE_IP noch eine URL des PRTG-Core ist gesetzt.",
       "migration_core_missing.action": "Trage die URL des PRTG-Core unter Einstellungen > PRTG-Core ein oder setze PRTG_CORE_IP, dann starte den Job erneut.",
       "mpp3_config_left": "Auf „{{probe}}“ liegt noch die Konfiguration von Probe-Software 3.x.",

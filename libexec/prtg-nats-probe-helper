@@ -4977,6 +4977,13 @@ prepare_core_overlay() {
   MPP4_TABLE="$(overlay_config_value TABLE)"
   MPP4_PRIORITY="$(overlay_config_value PRIORITY)"
   [[ -n "${MPP4_TABLE}" && -n "${MPP4_PRIORITY}" ]] || return 1
+  # In auto the uplink may have worked while the interface was down. Save
+  # the fallback on a real move so wg-quick picks it up on the next start.
+  if ! ip link show "${OVERLAY_INTERFACE}" >/dev/null 2>&1; then
+    [[ "$(overlay_mode)" == auto ]] || return 1
+    MPP4_CORE="${address}"
+    return 0
+  fi
   live="$(wg show "${OVERLAY_INTERFACE}" allowed-ips)" || return 1
   [[ "${live}" != *$'\n'* ]] || return 1
   read -r peer allowed <<< "${live}"

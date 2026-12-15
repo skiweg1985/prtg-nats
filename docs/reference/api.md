@@ -497,7 +497,9 @@ Helper 29 uses the route for the successful transport and adapter port,
 including a tunnel already in use before the first attempt. For an active
 overlay predating the core route, the check temporarily adds the hub's
 `PRTG_CORE_IP` to the peer and routing table. The move persists it. The job
-updates older helpers automatically, including for a check.
+updates older helpers automatically, including for a check. A tunnel-only
+probe without a valid `PRTG_CORE_IP` fails with `probe.tunnel_core_missing`
+before the helper runs. A core URL alone does not configure the tunnel.
 
 `DELETE /probes/{id}` removes the management access and the inventory; the
 probe keeps running and stays connected - but its NATS account always goes:
@@ -626,11 +628,15 @@ PRTG; the probe id in the inventory is the one in that token.
 `GET /probes/enrollment/mpp4` needs `probe.create`. It connects from this
 host to the core's adapter on port 23563 the way a probe would, with the same
 address, server name and CA, and answers `adapter` - `ready`, `unreachable`,
-`untrusted`, `unconfirmed` or `not_configured` - with `adapter_details`,
+`untrusted`, `unconfirmed`, `not_configured` or `tunnel_unconfigured` - with
+`adapter_details`,
 `core_address`, `server_name`, `trust` (`ca_bundle` or `system`),
 `overlay_routes_core` and `recommended_major`. That is `4` only when the
 handshake verified and the overlay is on with an endpoint and `PRTG_CORE_IP`,
 so every probe has a way to the adapter through this host; otherwise `3`.
+When new probes must use the tunnel and `PRTG_CORE_IP` is missing, the
+adapter state is `tunnel_unconfigured`. A 4.x invitation is then refused
+with `probe.tunnel_core_missing` (HTTP 409).
 
 The creation response for both probes and iperf endpoints carries two SHA-256
 values. `ca_fingerprint` identifies the CA certificate (DER). It matches the

@@ -344,15 +344,6 @@ async def refresh_on(context: JobContext, username: str) -> dict[str, Any]:
     }
 
 
-def migration_target(context: JobContext) -> tuple[str, str | None, str | None]:
-    """Where a 4.x probe dials, the name to verify, and the CA to trust.
-
-    See core_target, which the enrolment of a new 4.x probe shares.
-    """
-    target = require_core_target(context.settings)
-    return target.address, target.server_name, target.ca_pem
-
-
 async def mpp_migrate(context: JobContext) -> dict[str, Any]:
     return await over_targets(context, mpp_migrate_on)
 
@@ -365,8 +356,11 @@ async def mpp_migrate_on(context: JobContext, username: str) -> dict[str, Any]:
     halfway - see mpp-migrate in the helper. What it hands back is the access
     token PRTG needs before the probe can connect.
     """
-    connection = _connection(context, username)
-    address, server_name, ca_pem = migration_target(context)
+    inventory = context.runtime.read_probe(username)
+    connection = ProbeConnection.for_probe(inventory)
+    target = require_core_target(
+        context.settings, tunnel_only=inventory.overlay_mode == "on"
+    )
     check_only = bool(context.payload.get("check_only"))
 
     await context.step("check_reachable")
@@ -389,11 +383,10 @@ async def mpp_migrate_on(context: JobContext, username: str) -> dict[str, Any]:
         "jobs.probe.mpp_migrate_target",
         params={
             "probe": username,
-            "address": address,
-            "server_name": server_name or "-",
+            "address": target.address,
+            "server_name": target.server_name or "-",
         },
     )
-    inventory = context.runtime.read_probe(username)
     overlay = OverlayRuntime(context.settings)
     # A host from the PRTG API URL is a valid direct target, but only the
     # site's explicit IPv4 address is forwarded by the overlay hub.
@@ -401,14 +394,14 @@ async def mpp_migrate_on(context: JobContext, username: str) -> dict[str, Any]:
         inventory.on_overlay
         and inventory.overlay_mode in ("on", "auto")
         and overlay.settings().enabled
-        and overlay.core_host_ip() == address
+        and overlay.core_host_ip() == target.address
     )
     response = await context.helper.mpp_migrate(
         connection,
-        address=address,
+        address=target.address,
         route_core=route_core,
-        server_name=server_name,
-        ca_pem=ca_pem,
+        server_name=target.server_name,
+        ca_pem=target.ca_pem,
         check_only=check_only,
         finish_pending=bool(context.payload.get("finish_pending")),
     )

@@ -214,6 +214,17 @@ describe('choosing the probe software for a new probe', () => {
     },
   )
 
+  it('explains why a core URL alone cannot serve a tunnel-only probe', async () => {
+    await changeLanguage('en')
+    answer = () => HttpResponse.json(readiness({
+      adapter: 'tunnel_unconfigured', recommended_major: 3, overlay_routes_core: false,
+    }))
+    wrapWizard()
+    expect(await screen.findByText(/Set PRTG_CORE_IP/)).toBeVisible()
+    expect(radio4()).toBeDisabled()
+    expect(radio3()).toBeChecked()
+  })
+
   it('takes 4.x off the table without a PRTG core', async () => {
     await changeLanguage('en')
     answer = () =>
