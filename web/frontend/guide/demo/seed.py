@@ -1035,11 +1035,15 @@ def backdate(database: Path, timeline: Timeline) -> None:
         # Both caches normally stay current. Leipzig last answered yesterday,
         # but the failed state check belongs in the current refresh window.
         now = _now()
-        connection.execute(
+        # Without the row the page shows "never" instead of yesterday, and the
+        # screenshot loses the point it is taken for.
+        updated = connection.execute(
             "UPDATE probe_management_route SET observed_at = ? WHERE probe_id = "
             "(SELECT id FROM probe_record WHERE nats_username = 'probe-leipzig-01')",
             ((now - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S.%f"),),
         )
+        if updated.rowcount != 1:
+            raise RuntimeError("probe-leipzig-01 has no management route to age")
         connection.execute(
             "UPDATE probe_observed_state SET observed_at = ? WHERE probe_id = "
             "(SELECT id FROM probe_record WHERE nats_username = 'probe-leipzig-01')",
