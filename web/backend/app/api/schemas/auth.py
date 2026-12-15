@@ -47,6 +47,7 @@ class AuthStateOut(ApiModel):
     authenticated: bool
     setup_required: bool
     dev_auth: bool
+    restore_max_upload_bytes: int
     principal: PrincipalOut | None = None
 
 

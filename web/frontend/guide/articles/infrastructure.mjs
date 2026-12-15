@@ -363,17 +363,17 @@ export const infrastructure = {
       slug: 'maintenance',
       title: L('Wartung: prüfen, sichern, neu starten', 'Maintenance: verify, back up, restart'),
       short: L(
-        'Die Installation prüfen, NATS neu starten, Sicherungen anlegen und herunterladen.',
-        'Verify the installation, restart NATS, create and download backups.',
+        'Installation prüfen, NATS neu starten, sichern und wiederherstellen.',
+        'Verify the installation, restart NATS, back up and restore.',
       ),
       lead: L(
-        'Unter {ui:nav.system} liegen die Handgriffe am Server selbst. Jede Aktion läuft als Job, und die Seite öffnet ihn für dich.',
-        'Under {ui:nav.system} you find the hands-on work on the server itself. Every action runs as a job, and the page opens it for you.',
+        'Unter {ui:nav.system} wartest du den Server. Die Ergebnisse findest du unter {ui:nav.jobs}.',
+        'Use {ui:nav.system} to maintain the server. Check the results under {ui:nav.jobs}.',
       ),
       role: 'administrator',
       keywords: L(
-        'wartung prüfen verify neustart restart sicherung backup export jetstream archiv herunterladen',
-        'maintenance verify restart backup export jetstream archive download',
+        'wartung prüfen verify neustart restart sicherung backup export jetstream archiv herunterladen wiederherstellen',
+        'maintenance verify restart backup export jetstream archive download restore',
       ),
       appPaths: ['/infrastructure/maintenance'],
       unnumbered: true,
@@ -409,6 +409,19 @@ export const infrastructure = {
           text: L(
             '<p>Hier stehen die Archive auf dem Server mit Art, Größe, Alter und Fingerabdruck. {ui:system.backups.download} lädt eines herunter. Wie lange du sie aufbewahrst und wann du alte entfernst, entscheidest du selbst.</p>',
             '<p>This lists the archives on the server with their kind, size, age and fingerprint. {ui:system.backups.download} downloads one. How long you keep them and when you remove old ones is up to you.</p>',
+          ),
+        },
+        {
+          title: L('Laufzeitdaten wiederherstellen', 'Restore the runtime'),
+          text: L(
+            `<p>Als Administrator kannst du einen Laufzeit-Export auswählen oder
+hochladen. Prüfe die Vorschau und bestätige den Archivnamen. Die Plattform
+sichert zuerst den aktuellen Stand. Melde dich nach dem Neustart mit einem
+Konto aus dem Archiv an und prüfe den Job.</p>`,
+            `<p>As an administrator, select a stored runtime export or upload one.
+Check the preview and confirm the archive name. The platform takes a safety
+export first. After the restart, sign in with an account from the archive and
+check the job.</p>`,
           ),
         },
       ],

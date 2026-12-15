@@ -63,6 +63,27 @@ Accounts (test values for this local instance only):
 
 Logs are in `STATE/backend.log` and `STATE/vite.log`.
 
+## Demonstrate a restore
+
+Stop a running demo first, keeping its state. Start it with:
+
+```bash
+PRTG_NATS_DEMO_RESTORE=1 web/frontend/guide/demo/run.sh
+web/frontend/guide/demo/frontend.sh
+```
+
+This skips the deliberately stalled rollout: the API refuses to restore
+while any job is active. As `admin`, open **Infrastructure → Maintenance**,
+export the runtime and wait for the job to finish. Select that export under
+**Restore the runtime**, preview it and confirm its name. Use only a demo
+export: the demo replaces its actual runtime and database.
+
+The Docker fake asks the demo server to shut down Uvicorn and replace its
+own process. The real startup code applies the pending restore, including
+the safety export and the restart of the demo NATS container. Vite stays
+up. After the sign-in prompt returns, sign in again and check **Jobs**.
+Stop the demo and run it without the variable to show the rollout again.
+
 ## Stop it
 
 ```bash

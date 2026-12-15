@@ -41,6 +41,14 @@ UNGUARDED: dict[tuple[str, str], str] = {
         "/api/v1/auth/setup",
     ): "creates the first account with the host's setup code; refuses once one exists",
     ("POST", "/api/v1/auth/change-password"): "changing one's own password",
+    (
+        "POST",
+        "/api/v1/auth/setup/restore/uploads",
+    ): "setup code, only before the first account",
+    (
+        "POST",
+        "/api/v1/auth/setup/restore",
+    ): "setup code instead of creating the first account",
     ("GET", "/api/v1/system/capabilities"): "what the interface may render at all",
     # A host being enrolled has no identity yet. The invitation token is its
     # whole authorisation, which is why it is single-use, expiring and
@@ -294,6 +302,7 @@ def test_operator_cannot_touch_credentials_or_users() -> None:
         Permission.CERTIFICATE_RENEW,
         Permission.USER_MANAGE,
         Permission.SYSTEM_RESTART,
+        Permission.SYSTEM_RESTORE,
         Permission.SYSTEM_SETTINGS,
         Permission.PROBE_DELETE,
         Permission.PROBE_CREATE,

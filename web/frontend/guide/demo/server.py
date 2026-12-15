@@ -186,9 +186,18 @@ async def main() -> None:
     except Exception:
         logging.getLogger("demo").exception("seeding failed")
     (STATE / "ready").write_text("ready\n", encoding="utf-8")
+    restart = asyncio.create_task(docker.restart_requested.wait())
+    await asyncio.wait((serving, restart), return_when=asyncio.FIRST_COMPLETED)
+    if restart.done():
+        server.should_exit = True
+    restart.cancel()
     await serving
     for task in background:
         task.cancel()
+    if docker.restart_requested.is_set():
+        # Keep the PID stop.sh owns, but give startup a fresh interpreter,
+        # just like Docker would. Uvicorn has closed SQLite and the lock.
+        os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
 if __name__ == "__main__":

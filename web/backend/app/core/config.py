@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     # the installation, not to the repository.
     database_url: str = ""
 
+    # The request, extracted files and tar index need independent bounds.
+    restore_max_upload_bytes: int = Field(default=1 << 30, ge=1)
+    restore_max_uncompressed_bytes: int = Field(default=4 << 30, ge=1)
+    restore_max_members: int = Field(default=50_000, ge=1)
+
     # --- HTTP ---------------------------------------------------------------
     # Only paths a browser is served from. The reverse proxy terminates TLS,
     # so the application itself binds to loopback.

@@ -53,6 +53,7 @@ class Permission(StrEnum):
     # which code runs as root on this host, because the updater holds the
     # Docker socket. docs/security/threat-model.md says so plainly.
     SYSTEM_UPDATE = "system.update"
+    SYSTEM_RESTORE = "system.restore"
 
     # What probes report over their return channel. A read permission like
     # the others, so every signed-in user, viewers included, can see why a

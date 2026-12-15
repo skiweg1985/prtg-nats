@@ -314,6 +314,9 @@ what a support case asks about, not because they normally need changing.
 | `PRTG_NATS_WEB_ASSET_DIR` | Files that ship with the release: templates, sensors, on-target scripts. Read-only, replaced wholesale by a new image | path | `PROJECT_DIR` | no |
 | `PRTG_NATS_WEB_RUNTIME_DIR` | State this installation owns: keys, credentials, inventory, database. The only part worth backing up | path | `PROJECT_DIR/runtime` | no |
 | `PRTG_NATS_WEB_DATABASE_URL` | Override for the database. Empty means `runtime/web.db` | string | derived | no |
+| `PRTG_NATS_WEB_RESTORE_MAX_UPLOAD_BYTES` | Maximum restore upload including multipart framing (1 GiB) | bytes | `1073741824` | no |
+| `PRTG_NATS_WEB_RESTORE_MAX_UNCOMPRESSED_BYTES` | Maximum size of all files in a runtime export (4 GiB), including the manifest | bytes | `4294967296` | no |
+| `PRTG_NATS_WEB_RESTORE_MAX_MEMBERS` | Maximum number of tar entries, including directories | int | `50000` | no |
 
 Two roots, because they have different lifetimes. The container image carries
 the assets at `/opt/prtg-nats` and mounts the runtime volume at

@@ -109,6 +109,31 @@ class ValidationFailedError(AppError):
     http_status = 422
 
 
+class RestoreTooLargeError(AppError):
+    code = "restore.too_large"
+    http_status = 413
+
+
+class RestoreInvalidError(ValidationFailedError):
+    code = "restore.invalid_archive"
+
+
+class RestoreChecksumError(ValidationFailedError):
+    code = "restore.checksum_mismatch"
+
+
+class RestoreJetStreamError(ValidationFailedError):
+    code = "restore.jetstream"
+
+
+class RestoreUnsupportedError(ValidationFailedError):
+    code = "restore.unsupported_version"
+
+
+class RestoreFailedError(AppError):
+    code = "restore.failed"
+
+
 class ConflictError(AppError):
     code = "common.conflict"
     http_status = status.HTTP_409_CONFLICT

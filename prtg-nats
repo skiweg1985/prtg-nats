@@ -59,6 +59,7 @@ Recovery (the web interface is the regular path; these call the same code):
   verify [--offline]    Check configuration, TLS, health, and login
   renew-certificate     Renew the server certificate and restart NATS
   backup                Create a consistent JetStream backup
+  restore ARCHIVE       Restore a runtime export when the web API will not start
 
 Shell integration:
   self install|uninstall
@@ -580,6 +581,52 @@ ensure_public_ca() {
 start_stack() {
   compose up -d
   wait_until_healthy prtg-nats nats
+}
+
+restore_runtime() {
+  local archive name
+  local -a options=(--rm --no-deps)
+  if [[ $# -ne 1 ]]; then
+    printf 'Usage: ./prtg-nats restore ARCHIVE\n' >&2
+    return 2
+  fi
+  if api_container_running; then
+    printf 'The web API is running. Restore from Infrastructure > Maintenance instead.\n' >&2
+    return 1
+  fi
+  # Compose would create a missing volume, and does not honour the local
+  # interpreter's runtime overrides. Neither is a safe restore target.
+  if [[ -n "${PRTG_NATS_RUNTIME_DIR:-}" || "${PRTG_NATS_RUNTIME_VOLUME:-prtg-nats-runtime}" != prtg-nats-runtime ]]; then
+    printf 'Restore requires the installed Compose volume prtg-nats-runtime.\n' >&2
+    return 1
+  fi
+  if [[ ! -r "${ENVIRONMENT_FILE}" ]]; then
+    printf 'Restore the original site settings in %s first.\n' "${ENVIRONMENT_FILE}" >&2
+    return 1
+  fi
+  if ! docker volume inspect prtg-nats-runtime >/dev/null 2>&1; then
+    printf 'Cannot find the installed prtg-nats-runtime volume.\n' >&2
+    return 1
+  fi
+  archive="$1"
+  [[ "${archive}" == /* ]] || archive="${PWD}/${archive}"
+  if [[ ! -f "${archive}" || ! -r "${archive}" || "${archive}" == *:* ]]; then
+    printf 'Expected a readable archive file with no colon in its path: %s\n' "$1" >&2
+    return 2
+  fi
+  name="${1##*/}"
+  options+=(-v "${archive}:/restore/${name}:ro")
+  if [[ -e "${archive}.sha256" || -L "${archive}.sha256" ]]; then
+    if [[ ! -f "${archive}.sha256" || -L "${archive}.sha256" ]]; then
+      printf 'Expected a regular checksum file: %s.sha256\n' "${archive}" >&2
+      return 2
+    fi
+    options+=(-v "${archive}.sha256:/restore/${name}.sha256:ro")
+  fi
+  # Compose keeps stdin open by default. A pipe needs it without a pseudo-TTY.
+  [[ -t 0 ]] || options+=(-T)
+  compose run "${options[@]}" web-api python -m app.ops restore "/restore/${name}"
+  printf 'Start the stack with: sudo ./prtg-nats start\n'
 }
 
 # Only the API, without the runtime check in front of NATS and the proxy: it
@@ -1683,7 +1730,7 @@ fi
 # not only where two checkouts exist - a line that is sometimes absent is one
 # people stop reading.
 case "${command_name}" in
-  setup|init|start|stop|restart|update|status)
+  setup|init|start|stop|restart|restore|update|status)
     printf 'Working in %s\n' "${PROJECT_DIR}"
     ;;
 esac
@@ -1848,6 +1895,9 @@ EOF
     ;;
   backup)
     run_ops backup "$@"
+    ;;
+  restore)
+    restore_runtime "$@"
     ;;
   mpp-info)
     [[ $# -le 1 ]] ||

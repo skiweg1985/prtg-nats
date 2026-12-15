@@ -76,6 +76,7 @@ export interface AuthState {
   authenticated: boolean
   setup_required: boolean
   dev_auth: boolean
+  restore_max_upload_bytes?: number
   principal: Principal | null
 }
 

@@ -129,6 +129,14 @@ class JobService:
         ]
         self._db.add(job)
         await self._db.flush()
+        # A queued job would silently disappear with the old database. Check
+        # under the same SQLite write lock the restore takes on acceptance.
+        if await self._db.scalar(
+            select(Job.id)
+            .where(Job.type == "system.restore", Job.status == JobStatus.DETACHED)
+            .limit(1)
+        ):
+            raise ConflictError(params={"resource": "restore"})
         return job
 
     @staticmethod

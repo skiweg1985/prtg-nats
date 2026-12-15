@@ -44,6 +44,7 @@ export class ApiError extends Error {
 
 interface RequestOptions {
   method?: string
+  headers?: Record<string, string>
   body?: unknown
   signal?: AbortSignal
   query?: Record<string, string | number | boolean | undefined | null>
@@ -72,7 +73,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       // The session is an HttpOnly cookie. Nothing sensitive is ever kept in
       // JavaScript, which is also why there is no token to attach here.
       credentials: 'same-origin',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers: {
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...options.headers,
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     })

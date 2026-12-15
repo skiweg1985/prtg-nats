@@ -148,5 +148,6 @@ describe('the maintenance page', () => {
     expect(await screen.findByText('runtime-2026-08-28.tar.gz')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Download' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Restart' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview archive' })).not.toBeInTheDocument()
   })
 })
