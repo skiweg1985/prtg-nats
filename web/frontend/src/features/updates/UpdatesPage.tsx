@@ -574,7 +574,9 @@ function StateBadge({ state }: { state: StackVersion['state'] }) {
       ? 'ok'
       : state === 'update_available'
         ? 'accent'
-        : state === 'unknown'
+        : // Catching up is the expected result of choosing a slower
+          // channel, not something to fix.
+          state === 'unknown' || state === 'channel_behind'
           ? 'neutral'
           : 'warn'
   return <Badge tone={tone}>{t(`updates.states.${state}`)}</Badge>
