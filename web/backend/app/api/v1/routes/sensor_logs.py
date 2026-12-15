@@ -302,9 +302,7 @@ async def sensor_log_events(
     topic = sensor_log_topic()
     queue = await broadcaster.register(topic)
     try:
-        # Authentication touched the session row; the stream must not hold
-        # SQLite's write transaction for as long as the page stays open. Same
-        # reasoning as the job stream in routes/jobs.py.
+        # As for job events, release the request session before streaming.
         await db.commit()
         await db.close()
     except BaseException:

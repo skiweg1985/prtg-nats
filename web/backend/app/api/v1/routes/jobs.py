@@ -125,14 +125,8 @@ async def job_events(
             "progress": job.progress,
         }
 
-        # Everything the stream sends is now in memory, and the session has to
-        # go before the response starts. A dependency with yield is not torn
-        # down until the response ends, which for a stream is as long as the
-        # operator leaves the page open - and authentication has already
-        # dirtied this session's last_seen_at, so the first query flushed an
-        # UPDATE and opened SQLite's one write transaction. Held that long,
-        # every job worker's claim waits on it and fails with "database is
-        # locked".
+        # Release the backlog reader before streaming. Dependency teardown
+        # would keep the connection until the operator closes the page.
         await db.commit()
         await db.close()
     except BaseException:
