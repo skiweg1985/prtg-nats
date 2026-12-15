@@ -685,6 +685,7 @@ class FakeDocker:
         self.runtime = runtime
         self.started_at = _now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         self.hub_running = False
+        self.restart_requested = asyncio.Event()
 
     async def _docker(self, *args: str) -> tuple[int, str]:
         process = await asyncio.create_subprocess_exec(
@@ -733,6 +734,9 @@ class FakeDocker:
                 image="caddy:2.11.9-alpine",
                 started_at=fake.started_at,
             )
+
+        async def restart_web_api(self: Any) -> None:
+            fake.restart_requested.set()
 
         async def restart(self: Any, container: Any, *, timeout: int = 30) -> None:
             if is_nats(container):
@@ -842,6 +846,7 @@ class FakeDocker:
         for name, function in {
             "inspect": inspect,
             "restart": restart,
+            "restart_web_api": restart_web_api,
             "start": start,
             "stop": stop,
             "wait_healthy": wait_healthy,

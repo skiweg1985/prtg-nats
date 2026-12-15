@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import sqlite3
 import subprocess
 import uuid
@@ -633,6 +634,9 @@ async def after_start(
     else:
         # stop.sh removes the container; its JetStream store is scratch.
         await start_nats(state, docker)
+    # A restore requires an idle installation, including the staged rollout.
+    if os.environ.get("PRTG_NATS_DEMO_RESTORE") == "1":
+        return
     olga = Session(base_url, world.ACCOUNTS[1])
     try:
         await olga.login()
