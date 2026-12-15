@@ -36,7 +36,13 @@ const WARNING_PRIORITY = 4
  * answered it only after reading all of them. Nothing here is stored; a
  * second answer is one click on "Neu messen".
  */
-export function LiveStatusCards({ probeId }: { probeId: string }) {
+export function LiveStatusCards({
+  probeId,
+  unreachable = false,
+}: {
+  probeId: string
+  unreachable?: boolean
+}) {
   const { t } = useTranslation()
   const status = useProbeLiveStatus(probeId)
   const prtg = useProbePrtgName(probeId)
@@ -63,6 +69,15 @@ export function LiveStatusCards({ probeId }: { probeId: string }) {
   )
 
   if (status.error) {
+    // The banner already explains this outage. Its state check retries the
+    // live measurement too. Other failures still need their own explanation.
+    if (
+      unreachable &&
+      status.error instanceof ApiError &&
+      status.error.code === 'probe.unreachable'
+    ) {
+      return null
+    }
     return (
       <Card title={t('probes.live.connection')} action={action} className="xl:col-span-2">
         <dl className="px-4 py-1">
@@ -107,7 +122,8 @@ function MeasurementFailed({ error }: { error: Error }) {
   const { t, i18n } = useTranslation()
   const api = error instanceof ApiError ? error : null
   const message = t(api?.body.message_key ?? 'errors.internal.unexpected', api?.body.params ?? {})
-  const actionKey = api ? `errors.${api.code}.action` : null
+  // This is a synchronous read. The job log's retry instructions don't apply.
+  const actionKey = api ? `probes.live.actions.${api.code}` : null
   return (
     <DetailRow label={t('probes.live.measurement')}>
       {/* Not StatusText: that one never wraps, and an error sentence must. */}

@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
@@ -144,7 +144,7 @@ async function row(label: string): Promise<HTMLElement> {
 }
 
 describe('a probe that does not answer', () => {
-  it('names the last contact, the route and the next step', async () => {
+  it('distinguishes the last successful contact from a recent failed attempt', async () => {
     await changeLanguage('en')
     serve(
       detail({
@@ -155,6 +155,7 @@ describe('a probe that does not answer', () => {
           nats_connection: 'disconnected',
         },
         observed: {
+          observed_at: new Date(Date.now() - 2 * 60_000).toISOString(),
           reachable: false,
           service: 'unknown',
           error_code: 'probe.unreachable',
@@ -163,7 +164,7 @@ describe('a probe that does not answer', () => {
         management_route: {
           host: '198.51.100.7',
           via: 'tunnel',
-          observed_at: new Date(Date.now() - 7 * HOURS).toISOString(),
+          observed_at: new Date(Date.now() - 24 * HOURS).toISOString(),
           stale: true,
         },
       }),
@@ -174,12 +175,43 @@ describe('a probe that does not answer', () => {
     const banner = (await screen.findByText('The probe does not answer')).closest(
       '[role="status"]',
     ) as HTMLElement
-    expect(within(banner).getByText(/Last contact 7 hours ago via Tunnel 198\.51\.100\.7/)).toBeInTheDocument()
+    expect(await row('Last reached')).toHaveTextContent('yesterday via Tunnel 198.51.100.7')
+    expect(await row('Last attempted')).toHaveTextContent('2 minutes ago')
     expect(within(banner).getByText(/reachable at 198\.51\.100\.7/)).toBeInTheDocument()
     // The raw error sits under diagnostics, one click away.
     expect(within(banner).queryByText(/timed out/)).not.toBeInTheDocument()
     await user.click(within(banner).getByRole('button', { name: 'Technical details' }))
     expect(await screen.findByText(/timed out/)).toBeInTheDocument()
+  })
+
+  it('reports the same outage once, even when the live measurement fails too', async () => {
+    await changeLanguage('de')
+    serve(
+      detail({
+        summary: { status: 'unreachable', nats_connection: 'disconnected' },
+        observed: { reachable: false, error_code: 'probe.unreachable' },
+      }),
+    )
+    failLiveMeasurement()
+    wrap()
+
+    expect(await screen.findByText('Die Probe antwortet nicht')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Verbindung')).not.toBeInTheDocument())
+    expect(screen.queryByText(/nicht geantwortet/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Job erneut/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Zustand prüfen' })).toBeEnabled()
+  })
+
+  it('shows a live-only failure without telling the operator to retry a job', async () => {
+    await changeLanguage('en')
+    serve(detail())
+    failLiveMeasurement()
+    wrap()
+
+    expect(await screen.findByText(/did not answer over the management channel/)).toBeInTheDocument()
+    expect(screen.getByText(/SSH service accepts the management key/)).toBeInTheDocument()
+    expect(screen.queryByText(/run the job again/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Measure again' })).toBeEnabled()
   })
 
   it('says what still works when NATS has it connected', async () => {
@@ -211,10 +243,28 @@ describe('a probe that does not answer', () => {
     )
     wrap()
 
-    expect(await screen.findByText(/Sie hat noch nie geantwortet/)).toBeInTheDocument()
+    expect(await row('Zuletzt erreicht')).toHaveTextContent('Nie')
+    expect(await row('Zuletzt versucht')).toBeInTheDocument()
     expect(screen.getByText(/unter 192\.0\.2\.10 erreichbar/)).toBeInTheDocument()
   })
 })
+
+function failLiveMeasurement() {
+  server.use(
+    http.get('/api/v1/probes/P1/status', () =>
+      HttpResponse.json(
+        {
+          error: {
+            code: 'probe.unreachable',
+            message_key: 'errors.probe.unreachable',
+            params: { probe: 'mpp-berlin-01' },
+          },
+        },
+        { status: 502 },
+      ),
+    ),
+  )
+}
 
 describe('a finding the interface has no words for', () => {
   it('says so in a sentence and keeps the raw kind as the detail', async () => {
@@ -279,29 +329,60 @@ describe('a probe whose last answer is old', () => {
 })
 
 describe('the actions in the header', () => {
-  it('shows two actions and keeps the check report in the menu', async () => {
+  it('keeps the state check in the header and the other actions in the menu', async () => {
     await changeLanguage('en')
     serve(detail())
     const user = userEvent.setup()
     wrap()
 
     expect(await screen.findByRole('button', { name: 'Check state' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Apply configuration' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply configuration' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /check report/ })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     expect(screen.getByRole('menuitem', { name: 'Create a check report' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Apply configuration' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Update helper' })).toBeInTheDocument()
   })
 
-  it('keeps the same two when the helper is outdated, and offers the update in its notice', async () => {
-    // The header used to swap its second button for the helper update, so
-    // the same place meant two different things depending on the probe.
+  it('previews the configuration and restart, and only queues the confirmed job', async () => {
+    await changeLanguage('en')
+    serve(detail())
+    const jobs: unknown[] = []
+    server.use(
+      http.post('/api/v1/probes/actions/configure', async ({ request }) => {
+        jobs.push(await request.json())
+        return HttpResponse.json({ job_id: 'J2', status: 'queued' }, { status: 202 })
+      }),
+    )
+    const user = userEvent.setup()
+    wrap()
+
+    async function preview() {
+      await user.click(await screen.findByRole('button', { name: 'More actions' }))
+      await user.click(screen.getByRole('menuitem', { name: 'Apply configuration' }))
+      return within(screen.getByRole('dialog'))
+    }
+
+    const first = await preview()
+    expect(first.getByText('Write the configuration on berlin-01')).toBeInTheDocument()
+    expect(first.getByText(/restarts the probe service/)).toBeInTheDocument()
+    await user.click(first.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    const second = await preview()
+    expect(jobs).toHaveLength(0)
+    await user.click(second.getByRole('button', { name: 'Apply configuration' }))
+    expect(await screen.findByText('job page')).toBeInTheDocument()
+    expect(jobs).toEqual([{ probe_ids: ['P1'] }])
+  })
+
+  it('offers the helper update in its notice when the helper is outdated', async () => {
     await changeLanguage('en')
     serve(detail({ summary: { helper_outdated: true, helper_version: 9 }, observed: { helper_version: 9 } }))
     wrap()
 
-    expect(await screen.findByRole('button', { name: 'Apply configuration' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Check state' })).toBeInTheDocument()
     const notice = screen
       .getByText('The probe helper is older than this platform')
       .closest('[role="status"]') as HTMLElement

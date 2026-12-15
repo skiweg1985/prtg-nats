@@ -231,6 +231,12 @@ state does not tell - a tunnel without a handshake, or one never asked. The
 summary in `GET /probes` carries `managed_over_tunnel`, true while the last
 answer came over the tunnel and is not stale.
 
+In `GET /probes/{id}`, `observed.observed_at` dates the last state check,
+including a failed attempt (`observed.reachable` is `false`). A failed check
+does not advance `management_route.observed_at`. A successful live request
+to `GET /probes/{id}/status` can update the route but does not replace the
+cached state check.
+
 `GET /probes/{id}` also carries `return_channel`, the probe's channel back to
 the platform ([ADR 0013](../architecture/decisions/0013-probes-report-back-over-a-channel-of-their-own.md)):
 `last_contact_at`, `buffer_bytes` and `buffer_limit` from the probe's last
