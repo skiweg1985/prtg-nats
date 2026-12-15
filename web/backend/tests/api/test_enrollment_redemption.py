@@ -26,7 +26,8 @@ from app.services.enrollment import (
     InvitationKind,
     IssuedToken,
 )
-from tests.api.test_enrollment import _enable_overlay, _sign_in
+from tests.api.test_enrollment import _sign_in
+from tests.conftest import enable_test_overlay
 
 
 @pytest.fixture(params=[PROBE, IPERF])
@@ -147,7 +148,7 @@ async def test_a_late_revocation_leaves_the_reserved_peer_for_the_job(
     client: AsyncClient,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
     overlay = OverlayRuntime(settings)
     async with session_factory.begin() as db:
         invitation = await EnrollmentService(db, settings).issue(
@@ -235,7 +236,7 @@ async def test_two_sessions_redeeming_one_invitation_claim_it_once(
 async def _tunnel_invitation(
     settings: Settings, session_factory: async_sessionmaker[AsyncSession]
 ) -> IssuedToken:
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
     async with session_factory.begin() as db:
         return await EnrollmentService(db, settings).issue(
             EnrolmentTarget(
@@ -429,7 +430,7 @@ async def test_a_redeemed_address_without_a_reservation_file_stays_taken(
     outcome: JobStatus,
 ) -> None:
     """An ordinary invitation on an overlay installation has no pending file."""
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
     overlay = OverlayRuntime(settings)
 
     async def issue(username: str) -> IssuedToken:

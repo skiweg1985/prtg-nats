@@ -1,4 +1,5 @@
 import clsx from 'clsx'
+import type { TFunction } from 'i18next'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -96,7 +97,11 @@ const LEVEL_CLASS: Record<JobEvent['level'], string> = {
 
 // Historic events carry the quantity under its domain name, sometimes as a
 // string. i18next only selects a plural form for a numeric count.
-function eventParams(params: JobEvent['params']) {
+function eventParams(params: JobEvent['params'], t: TFunction) {
+  const { via } = params
+  if (via === 'direct' || via === 'tunnel' || via === 'unknown') {
+    return { ...params, via: t(`probes.routes.${via}`) }
+  }
   const count = Number(params.count ?? params.probes ?? params.actions ?? params.failed)
   return Number.isFinite(count) ? { ...params, count } : params
 }
@@ -302,7 +307,7 @@ export function LiveLog({
                 </td>
                 <td className={clsx('px-2 py-1 text-sm', LEVEL_CLASS[event.level])}>
                   {t(`jobs.events.${event.code.replace(/^jobs\./, '')}`, {
-                    ...eventParams(event.params),
+                    ...eventParams(event.params, t),
                     defaultValue: event.code,
                   })}
                   {event.raw && (

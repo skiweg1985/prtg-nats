@@ -5188,11 +5188,15 @@ check_mpp4_connection() {
   if [[ "${mode}" == on || "${mode}" == auto ]]; then
     # A URL-derived address must not expand the hub's allowed destinations.
     if [[ "${configured}" == "${address}" || "${MPP4_ROUTE_CORE:-}" == overlay ]]; then
-      [[ -z "${configured}" || "${configured}" == "${address}" ]] ||
+      if [[ -n "${configured}" && "${configured}" != "${address}" ]]; then
+        [[ "${connected}" == true ]] && return 0
         die 'The overlay points to another PRTG core; reapply its mode before migrating'
-      # A missing tunnel must not strand an auto probe with a working uplink.
-      if [[ "${connected}" == false || "${mode}" == on ]] ||
-        ip link show "${OVERLAY_INTERFACE}" >/dev/null 2>&1; then
+      fi
+      if [[ "${connected}" == true ]]; then
+        # A broken fallback must not strand auto probes on a working uplink.
+        # Undo a partial live repair before proceeding on the verified path.
+        prepare_core_overlay "${address}" || remove_core_overlay_rules
+      else
         prepare_core_overlay "${address}" ||
           die 'Cannot prepare the PRTG core route; check the overlay peer and its routing table'
       fi

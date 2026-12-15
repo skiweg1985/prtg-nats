@@ -40,6 +40,7 @@ from tests.conftest import (
     SETUP_CODE,
     ScriptedTransport,
     channel_csr_answer,
+    enable_test_overlay,
     probe_csr,
     write_probe_inventory,
 )
@@ -959,21 +960,6 @@ async def test_a_probe_keeps_the_access_key_it_already_carries(
 # anything first - the tunnel has to exist before the first request (ADR 0010).
 
 
-def _enable_overlay(settings: Settings) -> None:
-    from app.infrastructure.overlay import OverlayRuntime, OverlaySettings
-
-    overlay = OverlayRuntime(settings)
-    overlay.write_settings(
-        OverlaySettings(
-            enabled=True,
-            endpoint_host="vpn.example.test",
-            subnet="10.83.0.0/16",
-            default_mode="auto",
-        )
-    )
-    overlay.ensure_hub_key()
-
-
 def _probe_answers(transport: ScriptedTransport) -> None:
     transport.responses["probe-info"] = (
         "OK probe-info\npackage=3.10.0-1\nservice=active\n"
@@ -991,7 +977,7 @@ async def test_a_tunnel_invitation_puts_its_peer_in_the_hub_first(
     await _sign_in(client)
     await _initialise(project_dir)
     settings = get_settings()
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
 
     issued = await _invite(client, overlay_bootstrap=True)
 
@@ -1021,7 +1007,7 @@ async def test_the_script_never_carries_a_private_key(
     await _sign_in(client)
     await _initialise(project_dir)
     settings = get_settings()
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
     issued = await _invite(client, overlay_bootstrap=True)
     reserved = OverlayRuntime(settings).read_pending_peer(issued["id"])
     assert reserved is not None
@@ -1048,7 +1034,7 @@ async def test_an_ordinary_invitation_builds_no_tunnel(
 
     await _sign_in(client)
     await _initialise(project_dir)
-    _enable_overlay(get_settings())
+    enable_test_overlay(get_settings())
 
     issued = await _invite(client)
     script = await client.get(f"/api/v1/enroll/{issued['token']}/bootstrap.sh")
@@ -1068,7 +1054,7 @@ async def test_a_tunnel_enrolment_is_always_mode_on(
     await _initialise(project_dir)
     # The site default is "auto", and for this probe it would be wrong twice
     # over.
-    _enable_overlay(get_settings())
+    enable_test_overlay(get_settings())
 
     issued = await _invite(client, overlay_bootstrap=True)
     script = await client.get(f"/api/v1/enroll/{issued['token']}/bootstrap.sh")
@@ -1091,7 +1077,7 @@ async def test_revoking_a_tunnel_invitation_takes_its_key_away(
     await _sign_in(client)
     await _initialise(project_dir)
     settings = get_settings()
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
     issued = await _invite(client, overlay_bootstrap=True)
     overlay = OverlayRuntime(settings)
     reserved = overlay.read_pending_peer(issued["id"])
@@ -1142,7 +1128,7 @@ async def test_the_reservation_becomes_an_ordinary_peer_when_the_probe_reports_i
 
     await _sign_in(client)
     await _initialise(project_dir)
-    _enable_overlay(get_settings())
+    enable_test_overlay(get_settings())
     issued = await _invite(client, overlay_bootstrap=True)
     overlay = OverlayRuntime(get_settings())
     reserved = overlay.read_pending_peer(issued["id"])
@@ -1187,7 +1173,7 @@ async def test_a_probe_reporting_a_key_it_was_not_given_is_refused(
 
     await _sign_in(client)
     await _initialise(project_dir)
-    _enable_overlay(get_settings())
+    enable_test_overlay(get_settings())
     issued = await _invite(client, overlay_bootstrap=True)
     _, someone_elses = generate_keypair()
     _probe_answers(transport)
@@ -1238,7 +1224,7 @@ async def test_a_tunnel_invitation_comes_as_steps_not_as_a_wall(
 
     await _sign_in(client)
     await _initialise(project_dir)
-    _enable_overlay(get_settings())
+    enable_test_overlay(get_settings())
 
     issued = await _invite(client, overlay_bootstrap=True)
     steps = issued["setup_steps"]
@@ -1286,7 +1272,7 @@ async def test_an_ordinary_invitation_needs_no_preparation(
 
     await _sign_in(client)
     await _initialise(project_dir)
-    _enable_overlay(get_settings())
+    enable_test_overlay(get_settings())
 
     issued = await _invite(client)
 
@@ -1308,7 +1294,7 @@ async def test_a_tunnel_probe_is_addressed_by_ip_not_by_name(
 
     await _sign_in(client)
     await _initialise(project_dir)
-    _enable_overlay(get_settings())
+    enable_test_overlay(get_settings())
 
     issued = await _invite(client, overlay_bootstrap=True)
     script = await client.get(f"/api/v1/enroll/{issued['token']}/bootstrap.sh")

@@ -678,11 +678,12 @@ migrate_probe_software() {
   local mode="${2:-}"
   local helper="${SCRIPT_DIR}/prtg-nats-probe-helper"
   local bundle="${RUNTIME_DIR}/private/prtg/ca-bundle.pem"
-  local shipped="" reported="" answer="" address="" server_name="" target=""
+  local shipped="" reported="" answer="" address="" server_name="" target="" inventory=""
 
   # Through a variable, not a process substitution: a die in there would end
   # only the subshell, and the probe would be asked with an empty address.
   target="$(mpp4_core_target)" || exit 1
+  inventory="$(probe_path "${username}")"
   read -r address server_name <<<"${target}"
   shipped="$(sed -n 's/^HELPER_VERSION=\([0-9][0-9]*\)$/\1/p' "${helper}" | head -n 1)"
   [[ -n "${shipped}" ]] || die "Probe helper declares no version: ${helper}"
@@ -697,7 +698,9 @@ migrate_probe_software() {
     {
       if [[ "${address}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ &&
             "${address}" == "${PRTG_CORE_IP:-}" &&
-            "$(read_optional_env_value "$(probe_path "${username}")" OVERLAY_MODE)" =~ ^(on|auto)$ &&
+            -n "$(read_optional_env_value "${inventory}" OVERLAY_ADDRESS)" &&
+            -n "$(read_optional_env_value "${inventory}" OVERLAY_PUBLIC_KEY)" &&
+            "$(read_optional_env_value "${inventory}" OVERLAY_MODE)" =~ ^(on|auto)$ &&
             "$(read_optional_env_value "${RUNTIME_DIR}/overlay/settings" ENABLED)" == true ]]; then
         printf 'mpp-migrate\t%s\t%s\t%s\toverlay\n' "${address}" "${server_name}" "${mode:-apply}"
       else

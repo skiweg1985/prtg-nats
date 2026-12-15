@@ -39,13 +39,12 @@ from app.services.mpp4 import AdapterCheck, AdapterState, CoreTarget
 from tests.api.test_enrollment import (
     _build_runner,
     _drain,
-    _enable_overlay,
     _initialise,
     _invite,
     _sign_in,
 )
 from tests.api.test_prtg_name import self_signed_pem
-from tests.conftest import ScriptedTransport
+from tests.conftest import ScriptedTransport, enable_test_overlay
 
 PROBE_ID = "b33c1a0d-aed6-4e3b-b95b-17dbedbb1fab"
 TOKEN = f"{PROBE_ID}:EXAMPLEPUBLICKEYEXAMPLEPUBLICKEYEXAMPLEPUBLIC~"
@@ -212,7 +211,7 @@ async def test_4x_is_recommended_where_the_adapter_answers_and_the_overlay_carri
 ) -> None:
     await _sign_in(client)
     configure_core(settings)
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
     seen = stub_checker(app, AdapterState.READY)
 
     body = (await client.get("/api/v1/probes/enrollment/mpp4")).json()
@@ -253,7 +252,7 @@ async def test_an_adapter_that_does_not_verify_keeps_3x_the_default(
 ) -> None:
     await _sign_in(client)
     configure_core(settings)
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
     stub_checker(app, state)
 
     body = (await client.get("/api/v1/probes/enrollment/mpp4")).json()

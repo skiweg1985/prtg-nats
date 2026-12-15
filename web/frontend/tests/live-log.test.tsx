@@ -109,6 +109,13 @@ describe('LiveLog', () => {
     FakeEventSource.instances = []
   })
 
+  it.each(['direct', 'tunnel', 'unknown'] as const)('translates the %s adapter path', (via) => {
+    const checked = event(1, 'jobs.probe.mpp_migrate_checked')
+    checked.params = { via, probe: 'Berlin', to: '4.3', protocol: 'QUIC' }
+    wrap(<LiveLog jobId="job-1" initialEvents={[checked]} live={false} />)
+    expect(screen.getByText(`(${en.probes.routes[via]})`, { exact: false })).toBeInTheDocument()
+  })
+
   it('keeps a streamed line when the stored log is refetched behind it', () => {
     const stored = [event(1, 'jobs.first_line')]
     const { rerender } = wrap(

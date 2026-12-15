@@ -26,7 +26,9 @@ overlay_handshake_age() { echo 2; }
 wait_for_overlay_handshake() { :; }
 wg() {
   case "$*" in
-    'show prtgnats0 allowed-ips') printf 'hub\t%s\n' "$(tr ',' ' ' <"${tmp}/allowed")" ;;
+    'show prtgnats0 allowed-ips')
+      [[ ! -e "${tmp}/down" ]] || return 1
+      printf 'hub\t%s\n' "$(tr ',' ' ' <"${tmp}/allowed")" ;;
     'set prtgnats0 peer hub allowed-ips '*) printf %s "$6" >"${tmp}/allowed" ;;
     *) return 1 ;;
   esac
@@ -36,7 +38,6 @@ ip() {
   local args="$*" proto=tcp
   [[ "${args}" != *'ipproto udp '* ]] || proto=udp
   case "${args}" in
-    'link show prtgnats0') [[ ! -e "${tmp}/down" ]] ;;
     'route get 192.0.2.20 ipproto '*\ dport\ 23563)
       if [[ -f "${tmp}/${proto}" && -f "${tmp}/route" ]]; then
         echo '192.0.2.20 dev prtgnats0 table prtgnats src 10.83.1.1'
@@ -44,7 +45,8 @@ ip() {
         echo '192.0.2.20 via 192.0.2.1 dev eth0'
       fi ;;
     'route show '* )
-      if [[ -f "${tmp}/route" ]]; then echo '192.0.2.20 dev prtgnats0 scope link'; fi ;;
+      if [[ -f "${tmp}/conflict" ]]; then echo '192.0.2.20 dev eth0 scope link'
+      elif [[ -f "${tmp}/route" ]]; then echo '192.0.2.20 dev prtgnats0 scope link'; fi ;;
     'route add 192.0.2.20/32 dev prtgnats0 table prtgnats') touch "${tmp}/route" ;;
     'route del 192.0.2.20/32 dev prtgnats0 table prtgnats') rm "${tmp}/route" ;;
     'rule add to 192.0.2.20 ipproto '*\ dport\ 23563\ lookup\ prtgnats\ priority\ 100)
@@ -104,6 +106,11 @@ fixture auto
 touch "${tmp}/down"
 [[ "$(run direct check)" == 'direct quic' ]] || die 'a missing interface broke the direct path'
 rm "${tmp}/down"
+touch "${tmp}/conflict"
+[[ "$(run direct apply)" == 'direct quic' ]] || die 'a conflicting tunnel route broke the direct path'
+[[ "$(cat "${tmp}/allowed")" == "${base}" ]] || die 'incomplete repair changed the peer'
+if grep -q CORE_HOST_IP "${OVERLAY_CONFIG_ENV}"; then die 'incomplete repair persisted'; fi
+rm "${tmp}/conflict"
 touch "${tmp}/tcp"
 [[ "$(run udp check)" == 'tunnel quic' ]] || die 'automatic fallback failed'
 [[ ! -e "${tmp}/udp" && -e "${tmp}/tcp" ]] || die 'incorrect rule cleanup'

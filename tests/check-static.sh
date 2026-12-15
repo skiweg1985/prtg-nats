@@ -2398,7 +2398,8 @@ check "the probe helper finds a 4.x release behind an epoch" \
     newest_mpp4_version
   )" "1:4.3.0-1"
 
-bash tests/check-mpp4-overlay.sh
+check "MPP 4.x detects and preserves the actual overlay path" \
+  "$(bash tests/check-mpp4-overlay.sh)" 'MPP 4.x overlay paths OK'
 
 commit_response_loss_wait_scenario() {
   local sandbox=""

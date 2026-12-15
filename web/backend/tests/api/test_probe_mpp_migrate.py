@@ -20,10 +20,9 @@ from app.domain.enums import JobStatus
 from app.infrastructure.prtg_core import PrtgCoreStore
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.persistence.models.jobs import Job, JobEvent
-from tests.api.test_enrollment import _enable_overlay
 from tests.api.test_probe_mpp_upgrade import build_runner, drain, probe_info, sign_in
 from tests.api.test_prtg_name import self_signed_pem
-from tests.conftest import ScriptedTransport, write_probe_inventory
+from tests.conftest import ScriptedTransport, enable_test_overlay, write_probe_inventory
 
 PROBE = "mpp-berlin-01"
 TOKEN = "b33c1a0d-aed6-4e3b-b95b-17dbedbb1fab:EXAMPLEPUBLICKEYEXAMPLEPUBLICKEYEXAMPLEPUBLIC~"
@@ -165,7 +164,7 @@ async def test_migration_of_an_old_overlay_uses_the_hub_core_only_for_active_pee
 ) -> None:
     write_probe_inventory(project_dir, PROBE)
     configure_core(settings)
-    _enable_overlay(settings)
+    enable_test_overlay(settings)
     RuntimeFileStore(settings).write_probe_overlay(
         PROBE, address="10.83.1.1", public_key="example", mode=mode
     )

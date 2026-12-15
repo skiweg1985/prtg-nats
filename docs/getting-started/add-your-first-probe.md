@@ -69,6 +69,10 @@ so every probe has a way there. Otherwise 3.x stays preselected and the
 wizard says what 4.x is missing; you can still choose it. Without a PRTG core
 4.x cannot be chosen.
 
+With the overlay set to `on`, the probe must reach the adapter through the
+tunnel. Set `PRTG_CORE_IP` on the server so the hub can forward that traffic.
+The probe will not fall back to a direct connection in this mode.
+
 For 4.x the command registers the Paessler repository but installs no
 package, and no NATS account is created. The enrollment job checks the way
 from the probe to the core with a throwaway copy, installs exactly the 4.x
