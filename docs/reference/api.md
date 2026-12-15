@@ -1,7 +1,7 @@
 ---
 title: REST API
 role: developer
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # REST API
@@ -175,6 +175,7 @@ shapes:
 | `POST /probes/actions/install-ca` | → job |
 | `POST /probes/actions/helper-update` | renew the helper on a selection → job |
 | `POST /probes/actions/mpp-upgrade` | upgrade the probe package on a selection → job |
+| `POST /probes/actions/mpp-migrate` | move a selection from prtgmpprobe 3.x to 4.x → job |
 | `POST /probes/actions/configure` | roll the configuration out → job |
 | `POST /probes/actions/reconcile` | execute the plan, never a preview → job |
 
@@ -284,7 +285,18 @@ interrupted system update first - without it, such a probe fails with
 `probe.package_operations_pending`. The job renews an older helper, upgrades the package from the Paessler
 repository, restarts the probe service and fails when the service does not
 come back. A probe already on the newest version is logged as current, not as
-a failure.
+a failure. The upgrade stays within the probe's major version.
+
+`POST /probes/actions/mpp-migrate` moves 3.x probes to `prtgmpprobe` 4.x and
+keeps their probe id. It takes `"check_only": true` to let each probe connect
+to the PRTG core once with a throwaway configuration and change nothing, and
+`"finish_pending"` as above. The core address is `PRTG_CORE_IP`, or the host of
+the stored PRTG core URL; with neither the job fails with
+`probe.migration_core_missing`. The job result carries `state` (`checked`,
+`migrated` or `current`), `protocol`, `via` (`direct` or `tunnel`) and
+`identity`, the access token to enter in PRTG. A probe service that is not
+running afterwards is logged, not failed: a 4.x probe is refused until its
+token is in PRTG.
 
 `DELETE /probes/{id}` removes the management access and the inventory; the
 probe keeps running and stays connected - but its NATS account always goes:

@@ -7,6 +7,7 @@ import type { ApiError } from '@/api/client'
 import type { ProbeSummary } from '@/api/types'
 import {
   ArrowUpCircle,
+  ArrowUpFromLine,
   FileBadge,
   PackageCheck,
   RefreshCw,
@@ -24,6 +25,7 @@ import {
   Mono,
 } from '@/components/ui/primitives'
 
+import { canMoveToMpp4 } from './packageMajor'
 import { probeName } from './probeName'
 
 /**
@@ -60,7 +62,13 @@ interface Spec {
    */
   confirmNoteKey?: string
   /** One opt-in field the confirmation offers, sent along when ticked. */
-  option?: { field: string; labelKey: string; hintKey: string }
+  option?: {
+    field: string
+    labelKey: string
+    hintKey: string
+    /** Ticked when the confirmation opens, for an option that is the safe way. */
+    initial?: boolean
+  }
 }
 
 const SPECS: Spec[] = [
@@ -110,6 +118,25 @@ const SPECS: Spec[] = [
       field: 'finish_pending',
       labelKey: 'probes.mppUpgrade.finishPending',
       hintKey: 'probes.mppUpgrade.finishPendingHint',
+    },
+  },
+  {
+    action: 'mpp-migrate',
+    icon: ArrowUpFromLine,
+    rare: true,
+    labelKey: 'probes.mppMigrate.action',
+    permission: 'probe.update',
+    // 3.x probes only, on a helper the channel can renew: the move needs the
+    // current one, and a 4.x probe has nothing left to move.
+    appliesTo: (probe) =>
+      canMoveToMpp4(probe.package_version) && probe.helper_version != null,
+    confirmNoteKey: 'probes.mppMigrate.note',
+    option: {
+      field: 'check_only',
+      labelKey: 'probes.mppMigrate.checkOnly',
+      hintKey: 'probes.mppMigrate.checkOnlyHint',
+      // The check changes nothing and is the step to take first.
+      initial: true,
     },
   },
   {
@@ -184,8 +211,10 @@ export function FleetActionBar({
     // One probe is what the detail page does on a single click, so it happens
     // on a single click here too. More than one is a decision worth showing
     // the targets for first.
-    if (targetsOf(spec).length > 1 || spec.confirmNoteKey) setConfirming(spec)
-    else execute(spec)
+    if (targetsOf(spec).length > 1 || spec.confirmNoteKey) {
+      setOptionChecked(spec.option?.initial ?? false)
+      setConfirming(spec)
+    } else execute(spec)
   }
 
   const offered = SPECS.filter(

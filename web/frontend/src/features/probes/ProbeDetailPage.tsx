@@ -11,6 +11,7 @@ import {
   useExecuteReconcile,
   useIperfEndpoints,
   useProbe,
+  useMppMigrate,
   useMppUpgrade,
   useProbeAction,
   useProbePlan,
@@ -49,6 +50,7 @@ import {
 import {
   ArrowRight,
   ArrowUpCircle,
+  ArrowUpFromLine,
   Check,
   Eye,
   FileBadge,
@@ -69,6 +71,7 @@ import { DeployDialog } from '@/features/deployments/DeployDialog'
 import { LiveStatusCards } from '@/features/probes/LiveStatus'
 import { PrtgNameRow } from '@/features/probes/PrtgName'
 import { PackageUpdateBadge } from '@/features/probes/PackageUpdateBadge'
+import { canMoveToMpp4 } from '@/features/probes/packageMajor'
 import { probeName } from '@/features/probes/probeName'
 import { ReturnChannelRow } from '@/features/probes/ReturnChannelRow'
 import { MiniTimeline } from '@/features/sensorLogs/SensorTimeline'
@@ -137,6 +140,7 @@ export function ProbeDetailPage() {
   const validate = useProbeAction('validate')
   const updateHelper = useProbeAction('helper-update')
   const upgradeMpp = useMppUpgrade()
+  const migrateMpp = useMppMigrate()
   const configure = useConfigureProbe()
   const unenroll = useUnenrollProbe()
   const updateProbe = useUpdateProbe()
@@ -148,6 +152,9 @@ export function ProbeDetailPage() {
   const [confirmUnenroll, setConfirmUnenroll] = useState(false)
   const [confirmUpgrade, setConfirmUpgrade] = useState(false)
   const [finishPending, setFinishPending] = useState(false)
+  const [confirmMigrate, setConfirmMigrate] = useState(false)
+  // Starts on: the check changes nothing, and it is the step to take first.
+  const [checkOnly, setCheckOnly] = useState(true)
   // Every option starts off. Retiring a probe is destructive enough on its
   // own; what else goes has to be chosen, not merely left checked.
   const [cleanup, setCleanup] = useState<Required<UnenrollOptions>>({
@@ -163,7 +170,15 @@ export function ProbeDetailPage() {
   // Every button in the header reports its failure, and the most recent one is
   // the one on screen: a refresh that failed an hour ago must not stand in
   // front of the CA install that failed a second ago.
-  const lastFailure = [refresh, validate, installCa, updateHelper, upgradeMpp, configure]
+  const lastFailure = [
+    refresh,
+    validate,
+    installCa,
+    updateHelper,
+    upgradeMpp,
+    migrateMpp,
+    configure,
+  ]
     .map((mutation) => ({ error: mutation.error, at: mutation.submittedAt }))
     .filter((entry) => entry.error !== null)
     .sort((left, right) => right.at - left.at)
@@ -284,6 +299,17 @@ export function ProbeDetailPage() {
                             icon: PackageCheck,
                             disabled: upgradeMpp.isPending || !helperUpdatable,
                             onSelect: () => setConfirmUpgrade(true),
+                          },
+                        ]
+                      : []),
+                    ...(canMoveToMpp4(summary.package_version)
+                      ? [
+                          {
+                            key: 'mpp-migrate',
+                            label: t('probes.mppMigrate.action'),
+                            icon: ArrowUpFromLine,
+                            disabled: migrateMpp.isPending || !helperUpdatable,
+                            onSelect: () => setConfirmMigrate(true),
                           },
                         ]
                       : []),
@@ -429,6 +455,58 @@ export function ProbeDetailPage() {
               disabled={upgradeMpp.isPending}
             >
               {t('probes.mppUpgrade.action')}
+            </Button>
+          </div>
+        </Dialog>
+      )}
+
+      {confirmMigrate && (
+        <Dialog
+          title={t('probes.mppMigrate.confirmTitle', { probe: name })}
+          onClose={() => {
+            setConfirmMigrate(false)
+            setCheckOnly(true)
+          }}
+        >
+          <p className="text-ink-2 text-sm">
+            {t('probes.mppMigrate.confirmBody', { current: summary.package_version })}
+          </p>
+          <p className="text-ink-2 mt-3 text-sm">{t('probes.mppMigrate.note')}</p>
+          <div className="mt-4 border-t pt-3">
+            <CheckboxField
+              label={t('probes.mppMigrate.checkOnly')}
+              hint={t('probes.mppMigrate.checkOnlyHint')}
+              checked={checkOnly}
+              onChange={setCheckOnly}
+            />
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setConfirmMigrate(false)
+                setCheckOnly(true)
+              }}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() =>
+                migrateMpp.mutate(
+                  { id: probeId, checkOnly },
+                  {
+                    onSuccess: (accepted) => navigate(`/jobs/${accepted.job_id}`),
+                    onSettled: () => {
+                      setConfirmMigrate(false)
+                      setCheckOnly(true)
+                    },
+                  },
+                )
+              }
+              disabled={migrateMpp.isPending}
+            >
+              {checkOnly ? t('probes.mppMigrate.check') : t('probes.mppMigrate.action')}
             </Button>
           </div>
         </Dialog>

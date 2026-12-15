@@ -249,6 +249,46 @@ describe('acting on a selection of probes', () => {
     ])
   })
 
+  it('offers the move to 4.x for 3.x probes only, and checks first', async () => {
+    server.use(
+      http.get('/api/v1/probes', () =>
+        HttpResponse.json([
+          probe({ id: 'P1', nats_username: 'mpp-berlin-01', probe_name: 'berlin-01' }),
+          probe({
+            id: 'P4',
+            nats_username: 'mpp-cologne-01',
+            probe_name: 'cologne-01',
+            package_version: '4.3.0-1',
+          }),
+        ]),
+      ),
+    )
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    wrap()
+
+    await screen.findByText('mpp-berlin-01')
+    await user.click(screen.getByLabelText('berlin-01', FIELD))
+    await user.click(screen.getByLabelText('cologne-01', FIELD))
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Move to probe software 4.x' }))
+
+    // The probe already on 4.x has nothing to move and is left out.
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('mpp-berlin-01')).toBeInTheDocument()
+    expect(within(dialog).queryByText('mpp-cologne-01')).toBeNull()
+    // The check changes nothing, so it is what the dialog starts with.
+    expect(
+      within(dialog).getByLabelText(/Only check the connection to the PRTG core/, FIELD),
+    ).toBeChecked()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await screen.findByText('job page')).toBeInTheDocument()
+    expect(posted).toEqual([
+      { url: 'mpp-migrate', body: { probe_ids: ['P1'], check_only: true } },
+    ])
+  })
+
   it('narrows the list to the rows a filter is about', async () => {
     await changeLanguage('en')
     const user = userEvent.setup()
