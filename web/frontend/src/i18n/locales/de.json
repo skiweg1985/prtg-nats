@@ -466,8 +466,18 @@
     "iperf": {
       "title": "Gehaltene Messpunkte",
       "noneHeldTitle": "Der Sensor hat nichts, wogegen er messen kann",
-      "noneHeldBody": "Ein iperf-Sensor ist installiert, aber diese Probe hält keinen Messpunkt. Die Zuweisung passiert auf der Messpunktseite.",
-      "toEndpoints": "Zu den Messpunkten"
+      "noneHeldBody": "Ein iperf-Sensor ist installiert, aber diese Probe hält keinen Messpunkt.",
+      "toEndpoints": "Zu den Messpunkten",
+      "assign": "Messpunkt zuweisen",
+      "assignTitle": "Messpunkt zuweisen",
+      "assignBody": "Die Probe bekommt die Zugangsdaten des gewählten Messpunkts und misst danach auch gegen ihn.",
+      "assignSubmit": "Zuweisen",
+      "noneRegistered": "Es ist noch kein Messpunkt eingerichtet.",
+      "noneToAssign": "Diese Probe hält bereits jeden eingerichteten Messpunkt.",
+      "unassign": "Zuweisung aufheben",
+      "unassignTitle": "Zuweisung von {{name}} aufheben?",
+      "unassignBody": "Die Probe verliert die Zugangsdaten von {{name}}. Sensorobjekte in PRTG, die gegen diesen Messpunkt messen, schlagen danach fehl. Ein neuer Rollout des Sensors gibt sie nicht zurück.",
+      "catalogueFailed": "Der Sensorkatalog ließ sich nicht laden. Ob hier ein Sensor einen Messpunkt braucht, ist deshalb offen."
     },
     "accessKeyPrtgPath": "Setup > System Administration > Probes > Probe Connection Settings > Access Keys",
     "sensorsEmpty": "Auf dieser Probe ist kein Sensor installiert.",
@@ -532,7 +542,9 @@
       "sensorsValue_other": "{{count}} ausgerollt",
       "endpoints": "Messpunkte",
       "none": "keine",
-      "manage": "Verwalten"
+      "manage": "Verwalten",
+      "endpointsValue_one": "{{count}} zugewiesen",
+      "endpointsValue_other": "{{count}} zugewiesen"
     },
     "account": {
       "showPassword": "Passwort anzeigen"
@@ -774,13 +786,28 @@
     "summary": "{{succeeded}} von {{total}} Probes erfolgreich",
     "iperf": {
       "noEndpoints": "Für diesen Sensor ist kein Messpunkt registriert. Er wird installiert, misst aber erst, wenn einer eingerichtet und zugewiesen ist.",
-      "probesWithout": "Diese Probes haben den Sensor bereits, halten aber keinen Messpunkt: {{probes}}. Ein erneutes Ausrollen ändert daran nichts - die Zuweisung passiert auf der Messpunktseite."
+      "probesWithout": "Diese Probes haben den Sensor bereits, halten aber keinen Messpunkt: {{probes}}. Ein erneutes Ausrollen ändert daran nichts - zuweisen lässt sich ein Messpunkt auf der Seite der Probe im Reiter Sensoren."
     },
     "toSensor": "Zum Sensor {{sensor}}",
     "versionChange": "v{{from}} → v{{to}}",
     "dryRunBadge": "Probelauf",
-    "helperOutdatedWarning": "Auf diesen Probes ist der Verwaltungshelfer veraltet, der Rollout würde dort scheitern: {{probes}}. Erst den Helfer aktualisieren (Probe-Seite oder Flottenaktion).",
-    "needsInterfaceHint": "Dieser Sensor braucht nach dem Rollout ein reserviertes Funk-Interface je Probe. Die Reservierung passiert auf der Probe-Seite im Reiter Sensoren - vorher misst er nicht."
+    "needsInterfaceHint": "Dieser Sensor braucht nach dem Rollout ein reserviertes Funk-Interface je Probe - vorher misst er nicht. Die Job-Seite führt nach dem Rollout dorthin.",
+    "helper": {
+      "title": "Probe-Helper veraltet",
+      "body": "Der Rollout erneuert hier zuerst den Probe-Helper: {{probes}}.",
+      "unsigned": "Hier würde der Rollout scheitern, denn diesen Helper kann die Plattform nicht erneuern: {{probes}}. Binde die Probe einmal neu ein.",
+      "update_one": "Helper auf dieser Probe vorab aktualisieren",
+      "update_other": "Helper auf diesen {{count}} Probes vorab aktualisieren",
+      "deselect_one": "Diese Probe abwählen",
+      "deselect_other": "Diese {{count}} Probes abwählen",
+      "running": "Der Helper wird aktualisiert, der Rollout wartet so lange.",
+      "renewed_one": "Der Helper ist auf {{count}} Probe aktualisiert.",
+      "renewed_other": "Der Helper ist auf {{count}} Probes aktualisiert.",
+      "toJob": "Zum Job",
+      "notRenewed": "Nicht aktualisiert: {{probes}}.",
+      "cancelled": "Die Aktualisierung wurde abgebrochen.",
+      "cancelledMissed": "Die Aktualisierung wurde abgebrochen, nicht aktualisiert: {{probes}}."
+    }
   },
   "jobs": {
     "title": "Jobs",
@@ -1078,7 +1105,32 @@
       "succeededList_other": "{{count}} Probes erfolgreich",
       "failedList_one": "{{count}} Probe fehlgeschlagen",
       "failedList_other": "{{count}} Probes fehlgeschlagen",
-      "runForReal": "Jetzt wirklich ausrollen"
+      "runForReal": "Jetzt wirklich ausrollen",
+      "followUp": {
+        "interface": {
+          "title": "Noch ein Schritt: Funk-Interface reservieren",
+          "body_one": "{{sensor}} misst auf {{probe}} erst, wenn dort ein Funk-Interface für ihn reserviert ist.",
+          "body_other": "{{sensor}} misst auf diesen {{count}} Probes erst, wenn dort ein Funk-Interface für ihn reserviert ist:",
+          "action": "Interface reservieren"
+        },
+        "endpoint": {
+          "title": "Noch ein Schritt: Messpunkt zuweisen",
+          "body_one": "{{sensor}} misst auf {{probe}} erst, wenn die Probe einen Messpunkt hält.",
+          "body_other": "{{sensor}} misst auf diesen {{count}} Probes erst, wenn sie einen Messpunkt halten:",
+          "action": "Messpunkt zuweisen"
+        },
+        "toProbe": "Zur Probe",
+        "unchecked": {
+          "title": "Folgeschritte nicht geprüft",
+          "body": "Ob {{sensor}} noch ein Schritt fehlt, ließ sich nicht abrufen.",
+          "bodyProbes": "Ob {{sensor}} auf {{probes}} noch ein Schritt fehlt, ließ sich nicht abrufen."
+        },
+        "unconfirmed": {
+          "title": "Stand nach dem Rollout fehlt",
+          "body_one": "Diese Probe hat ihren Stand nach dem Rollout noch nicht gemeldet. Ob dort noch ein Interface fehlt, zeigt sich erst danach.",
+          "body_other": "Diese Probes haben ihren Stand nach dem Rollout noch nicht gemeldet. Ob dort noch ein Interface fehlt, zeigt sich erst danach."
+        }
+      }
     },
     "rawResult": "Rohdaten des Ergebnisses",
     "types": {

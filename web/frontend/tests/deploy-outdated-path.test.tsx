@@ -140,14 +140,12 @@ describe('deploying to the probes that are behind', () => {
     const user = userEvent.setup()
     wrap()
 
-    expect(
-      screen.queryByText(/management helper is outdated/),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Probe helper outdated')).not.toBeInTheDocument()
 
     await user.click(await screen.findByLabelText(/mpp-fresh/, FIELD))
 
     expect(
-      await screen.findByText(/management helper is outdated/),
+      await screen.findByText(/renews the probe helper here/),
     ).toHaveTextContent('mpp-fresh')
   })
 })

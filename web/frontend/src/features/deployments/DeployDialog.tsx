@@ -25,6 +25,8 @@ import {
 } from '@/components/ui/primitives'
 import { useProbeNames } from '@/features/probes/probeName'
 
+import { OutdatedHelpers } from './OutdatedHelpers'
+
 /**
  * Start a rollout.
  *
@@ -57,6 +59,7 @@ export function DeployDialog({
   const [selected, setSelected] = useState<Set<string>>(new Set(probeIds ?? []))
   const [dryRun, setDryRun] = useState(false)
   const [query, setQuery] = useState('')
+  const [renewingHelpers, setRenewingHelpers] = useState(false)
 
   const chosenSensor = sensors?.find((entry) => entry.name === sensor)
   // Who runs which version - the badge beside each probe and the preselection
@@ -228,21 +231,20 @@ export function DeployDialog({
           </div>
         </fieldset>
 
-        {(() => {
-          const behindHelpers = (probes ?? [])
-            .filter((probe) => selected.has(probe.id) && probe.helper_outdated)
-            .map((probe) => probe.display_name ?? probe.nats_username)
-          if (behindHelpers.length === 0) return null
-          // The rollout would only fail in the job, one probe at a time, with
-          // "unsupported management request" - the fix is one click away here.
-          return (
-            <Banner tone="warn">
-              {t('deployments.helperOutdatedWarning', {
-                probes: behindHelpers.join(', '),
-              })}
-            </Banner>
-          )
-        })()}
+        <OutdatedHelpers
+          probes={(probes ?? []).filter(
+            (probe) => selected.has(probe.id) && probe.helper_outdated,
+          )}
+          onDeselect={(ids) =>
+            setSelected((current) => {
+              const next = new Set(current)
+              for (const id of ids) next.delete(id)
+              return next
+            })
+          }
+          dryRun={dryRun}
+          onRunningChange={setRenewingHelpers}
+        />
 
         {chosenSensor?.needs_interface && (
           // The rollout succeeds without a reservation and the sensor then
@@ -275,7 +277,7 @@ export function DeployDialog({
           <Button
             variant="primary"
             onClick={submit}
-            disabled={!sensor || selected.size === 0 || create.isPending}
+            disabled={!sensor || selected.size === 0 || create.isPending || renewingHelpers}
           >
             {t('deployments.start')}
           </Button>

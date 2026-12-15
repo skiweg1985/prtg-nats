@@ -9,6 +9,8 @@ import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import { Badge, Banner, Button, Dialog } from '@/components/ui/primitives'
 import { useProbeNames } from '@/features/probes/probeName'
 
+import { aliasChanges } from './iperfProfiles'
+
 /**
  * Which probes measure against this endpoint.
  *
@@ -46,12 +48,8 @@ export function IperfProbesDialog({
   const toRemove = selected.filter((name) => holding.has(name))
 
   // Crossing one endpoint takes the "default" alias off that probe, and this
-  // dialog is where that happens. A probe at zero is not affected - it is
-  // about to receive the alias, not lose it.
-  const losingAlias = toAdd.filter((name) => (heldByProbe.get(name) ?? 0) === 1)
-  const regainingAlias = toRemove.filter(
-    (name) => (heldByProbe.get(name) ?? 0) === 2,
-  )
+  // dialog is where that happens.
+  const { losingAlias, regainingAlias } = aliasChanges(toAdd, toRemove, heldByProbe)
 
   const toggle = (name: string) =>
     setSelected((current) =>

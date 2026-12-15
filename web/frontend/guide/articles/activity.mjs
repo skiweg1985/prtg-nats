@@ -64,8 +64,8 @@ export const activity = {
         {
           title: L('Die Seite eines Jobs', 'A job’s page'),
           text: L(
-            '<p>Oben stehen die Schritte des Jobs und welcher gerade läuft, darunter das {ui:jobs.log}. Solange der Job läuft, kommen neue Zeilen von selbst dazu. Unter {ui:jobs.result} steht, wann er begann, wie lange er dauerte und wer ihn gestartet hat; bei einem Rollout zusätzlich, auf welchen Probes er gelang.</p>',
-            '<p>At the top are the job’s steps and which one is running, below them the {ui:jobs.log}. While the job runs, new lines appear on their own. {ui:jobs.result} shows when it started, how long it took and who started it; for a rollout also on which probes it succeeded.</p>',
+            '<p>Oben stehen die Schritte des Jobs und welcher gerade läuft, darunter das {ui:jobs.log}. Solange der Job läuft, kommen neue Zeilen von selbst dazu. Unter {ui:jobs.result} steht, wann er begann, wie lange er dauerte und wer ihn gestartet hat; bei einem Rollout zusätzlich, auf welchen Probes er gelang. Der Link unter der Überschrift führt zum Ziel des Jobs: zu einer Probe in dem Reiter, aus dem du die Aktion gestartet hast, zu einem Rollout als aufgeklappte Zeile unter {ui:jobs.filters.rollouts}, zu einem Messpunkt auf dessen Seite.</p>',
+            '<p>At the top are the job’s steps and which one is running, below them the {ui:jobs.log}. While the job runs, new lines appear on their own. {ui:jobs.result} shows when it started, how long it took and who started it; for a rollout also on which probes it succeeded. The link under the heading leads to the job’s target: to a probe on the tab you started the action from, to a rollout as an unfolded row under {ui:jobs.filters.rollouts}, to an endpoint on its page.</p>',
           ),
           image: 'activity-job-detail',
           alt: L(

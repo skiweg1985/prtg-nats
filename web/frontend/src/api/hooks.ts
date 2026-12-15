@@ -1,5 +1,6 @@
 import {
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -253,6 +254,35 @@ export function useProbe(id: string | undefined) {
     },
     enabled: Boolean(id),
     refetchInterval: (query) => probeRefetchInterval(query.state.data),
+  })
+}
+
+/**
+ * Several probes' details at once, under the same keys as useProbe so the
+ * probe page and this share one cache. For the step after a rollout, which
+ * needs to know per probe whether it is still open.
+ */
+/**
+ * Several probes' details at once.
+ *
+ * `refetchInterval` decides per probe whether to ask again; the first answer
+ * is always fetched on mount, because a cached detail may predate whatever
+ * the caller is about to judge.
+ */
+export function useProbeDetails(
+  ids: string[],
+  refetchInterval?: (detail: ProbeDetail | undefined) => number | false,
+) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: keys.probe(id),
+      queryFn: () => api.get<ProbeDetail>(`/probes/${id}`),
+      refetchOnMount: 'always' as const,
+      refetchInterval: refetchInterval
+        ? (query: { state: { data: ProbeDetail | undefined } }) =>
+            refetchInterval(query.state.data)
+        : undefined,
+    })),
   })
 }
 
