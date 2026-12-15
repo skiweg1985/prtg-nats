@@ -155,10 +155,15 @@ only to those who may use it. A stack update, a stack setup and a job whose
 type a newer release no longer has cannot be run again; start them anew from
 where they came from, which checks again whether that is safe right now.
 
-Only a finished job can be retried. A running one can be cancelled: a queued
-job stops immediately, and a running one is asked to stop and checks between
-targets, so a rollout stops after the current probe rather than in the middle
-of an SSH transaction.
+Only a finished job can be retried.
+
+## Cancelling
+
+A queued job stops immediately. If a worker has already taken it, the job
+stays **running** until the worker stops or finishes. A rollout checks for
+cancellation before each probe and finishes the current SSH transaction.
+Probes it never reached show **cancelled**. If the last probe was already in
+progress, the rollout can still finish normally.
 
 ## Reading a failure
 

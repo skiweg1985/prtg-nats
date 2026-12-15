@@ -152,10 +152,11 @@ class JobRunner:
 
                 blocking_job_id = await jobs.try_acquire_locks(job)
                 if blocking_job_id is not None:
-                    # Not an error: the job waits its turn and the interface
-                    # says so. Rare now that the claim skips blocked jobs -
-                    # this is the worker that lost the race for the lock.
-                    await jobs.release_to_queue(job, blocking_job_id)
+                    # The claim has not committed. A failed lock insert may
+                    # already have rolled it back, letting a cancel or another
+                    # worker win. Never write queued over that outcome.
+                    await db.rollback()
+                    await jobs.note_blocked(claimed_id, blocking_job_id)
                     return False
 
                 await jobs.mark_running(job)
@@ -173,11 +174,12 @@ class JobRunner:
                 self._active.discard(claimed_id)
 
     async def _run_job(self, job_id: str) -> None:
-        secrets = job_secrets.take(job_id)
         touched: list[str] = []
         async with session_scope() as db:
             jobs = JobService(db, self._broadcaster, autocommit=True)
-            job = await db.get(Job, job_id)
+            job = await db.scalar(
+                select(Job).where(Job.id == job_id, Job.status == JobStatus.RUNNING)
+            )
             if job is None:
                 return
             definition = get_definition(job.type)
@@ -199,7 +201,7 @@ class JobRunner:
                 helper=self._helper,
                 catalog=self._catalog,
                 docker=self._docker,
-                secrets=secrets,
+                secrets=job_secrets.take(job_id),
             )
 
             await jobs.log(
@@ -209,7 +211,13 @@ class JobRunner:
             )
 
             try:
-                result = await definition.handler(context)
+                # The claim can win just before a cancel request arrives.
+                # Even a single-target job can still stop before dispatch.
+                if await context.cancelled():
+                    touched = []
+                    result = {}
+                else:
+                    result = await definition.handler(context)
             except AppError as error:
                 await self._mark_steps_failed(jobs, job)
                 await jobs.log(

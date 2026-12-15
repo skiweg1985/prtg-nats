@@ -50,8 +50,7 @@ async def over_targets(context: JobContext, action: ProbeAction) -> dict[str, An
     succeeded: list[str] = []
     failed: list[dict[str, Any]] = []
     for username in names:
-        if context.cancelled:
-            await context.log("jobs.cancelled", level=LogLevel.WARNING)
+        if await context.cancelled():
             break
         try:
             await action(context, username)

@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, NotFoundError, PermissionDeniedError
 from app.core.ids import new_id
@@ -22,6 +23,7 @@ from app.core.logging import get_correlation_id, get_logger
 from app.core.permissions import Permission
 from app.core.redaction import redact, redact_text
 from app.domain.enums import JobStatus, JobStepStatus, LogLevel
+from app.persistence.models.inventory import Deployment
 from app.persistence.models.jobs import Job, JobEvent, JobStep, ResourceLock
 from app.services import job_secrets
 from app.services.auth import Principal
@@ -223,23 +225,75 @@ class JobService:
         await self._publish_status(job)
 
     async def request_cancel(self, job_id: str) -> Job:
-        job = await self.get(job_id)
-        if job.status.is_terminal:
-            raise ConflictError(
-                params={"job_id": job_id, "status": job.status.value},
-                details="the job has already finished",
+        # Compete with the claim at the write, not on a snapshot that may
+        # still say queued while the worker is committing its locks.
+        change = (
+            update(Job)
+            .where(Job.id == job_id)
+            .returning(Job)
+            .execution_options(populate_existing=True)
+        )
+        job = await self._db.scalar(
+            change.where(Job.status == JobStatus.QUEUED).values(
+                status=JobStatus.CANCELLED,
+                finished_at=datetime.now(UTC),
+                blocked_reason_key=None,
+                blocked_by_job_id=None,
             )
-        if job.status is JobStatus.QUEUED:
-            # Nothing has started, so it can go straight to cancelled.
-            # A queued job has not taken its transient values yet. Leaving
-            # them behind would retain a credential for a run that can never
-            # consume it.
-            job_secrets.discard(job.id)
-            await self.finish(job, JobStatus.CANCELLED)
+        )
+        if job is not None:
+            await self._cancel_pending_deployment(job)
+            self._announce_cancellation_on_commit(job)
+            await self._persist()
             return job
-        job.cancel_requested = True
-        await self._db.flush()
-        return job
+
+        # The worker may even have finished. Only work still in progress
+        # accepts a request, and only its owner announces the outcome.
+        job = await self._db.scalar(
+            change.where(
+                Job.status.in_((JobStatus.RUNNING, JobStatus.DETACHED))
+            ).values(cancel_requested=True)
+        )
+        if job is not None:
+            await self._persist()
+            return job
+
+        status = await self._db.scalar(select(Job.status).where(Job.id == job_id))
+        if status is None:
+            raise NotFoundError.of("job", job_id)
+        raise ConflictError(
+            params={"job_id": job_id, "status": status.value},
+            details="the job has already finished",
+        )
+
+    def _announce_cancellation_on_commit(self, job: Job) -> None:
+        # If the request (including its audit entry) rolls back, the worker
+        # still needs the secret and the live stream must stay open.
+        transaction = self._db.sync_session.get_transaction()
+        notification = self._status_event(job)
+        job_id = job.id
+
+        @event.listens_for(self._db.sync_session, "after_commit", once=True)
+        def committed(session: Session) -> None:
+            if session.get_transaction() is transaction:
+                job_secrets.discard(job_id)
+                self._events.publish_nowait(notification)
+
+    async def _cancel_pending_deployment(self, job: Job) -> None:
+        # If the handler never starts it cannot close the rollout itself.
+        if job.type != "sensor.deploy":
+            return
+        deployment = await self._db.scalar(
+            select(Deployment).where(
+                Deployment.job_id == job.id, Deployment.status == JobStatus.QUEUED
+            )
+        )
+        if deployment is not None:
+            deployment.status = JobStatus.CANCELLED
+            for target in deployment.targets:
+                if target.status is JobStatus.QUEUED:
+                    target.status = JobStatus.CANCELLED
+                    target.finished_at = job.finished_at
 
     # --- Reading ------------------------------------------------------------
 
@@ -316,35 +370,43 @@ class JobService:
             blocking_job_id = _blocking_job_id(job_id, payload, busy)
             if blocking_job_id is not None:
                 if reason_key != BLOCKED_RESOURCE_BUSY or blocked_by != blocking_job_id:
-                    await self._note_blocked(job_id, blocking_job_id)
+                    await self.note_blocked(job_id, blocking_job_id)
                 continue
 
-            claimed = await self._db.execute(
+            claimed = await self._db.scalar(
                 update(Job)
                 .where(Job.id == job_id, Job.status == JobStatus.QUEUED)
                 .values(status=JobStatus.RUNNING, started_at=datetime.now(UTC))
+                .returning(Job)
+                .execution_options(populate_existing=True)
             )
-            if claimed.rowcount != 1:  # type: ignore[attr-defined]
+            if claimed is None:
                 # Another worker got there first. Try the next candidate; its
                 # own claim decides whether this worker has anything to do.
                 continue
 
-            job: Job | None = await self._db.get(Job, job_id)
-            return job
+            return claimed
         return None
 
-    async def _note_blocked(self, job_id: str, blocking_job_id: str) -> None:
+    async def note_blocked(self, job_id: str, blocking_job_id: str) -> None:
         """Record what a queued job is waiting for.
 
         The caller only gets here when the reason changed: every worker sees
         the same blocked job on every poll, and rewriting the same row would
         put back exactly the write loop that skipping the job avoids.
         """
-        job = await self._db.get(Job, job_id)
+        job = await self._db.scalar(
+            update(Job)
+            .where(Job.id == job_id, Job.status == JobStatus.QUEUED)
+            .values(
+                blocked_reason_key=BLOCKED_RESOURCE_BUSY,
+                blocked_by_job_id=blocking_job_id,
+            )
+            .returning(Job)
+            .execution_options(populate_existing=True)
+        )
         if job is None:
             return
-        job.blocked_reason_key = BLOCKED_RESOURCE_BUSY
-        job.blocked_by_job_id = blocking_job_id
         await self._persist()
         await self._publish_status(job)
 
@@ -462,19 +524,6 @@ class JobService:
         await self._persist()
         await self._publish_status(job)
 
-    async def release_to_queue(self, job: Job, blocking_job_id: str) -> None:
-        """Hand a claimed job back because a resource it needs is taken.
-
-        It returns to `queued` carrying the reason, so an operator sees why it
-        is waiting rather than a row that simply sits there.
-        """
-        job.status = JobStatus.QUEUED
-        job.started_at = None
-        job.blocked_reason_key = BLOCKED_RESOURCE_BUSY
-        job.blocked_by_job_id = blocking_job_id
-        await self._persist()
-        await self._publish_status(job)
-
     async def finish(
         self,
         job: Job,
@@ -492,6 +541,8 @@ class JobService:
         job.error_code = error_code
         job.error_params = redact(error_params) if error_params else None
         job.error_details = redact_text(error_details) if error_details else None
+        if status is JobStatus.CANCELLED:
+            await self._cancel_pending_deployment(job)
         await self._persist()
         await self._publish_status(job)
 
@@ -587,6 +638,10 @@ class JobService:
         return (current or 0) + 1
 
     async def _publish_status(self, job: Job) -> None:
+        await self._events.publish(self._status_event(job))
+
+    @staticmethod
+    def _status_event(job: Job) -> StreamEvent:
         payload = {
             "id": job.id,
             "type": job.type,
@@ -601,9 +656,7 @@ class JobService:
                 {"name": step.name, "status": step.status.value} for step in job.steps
             ],
         }
-        await self._events.publish(
-            StreamEvent(topic=job_topic(job.id), kind="job.status", payload=payload)
-        )
+        return StreamEvent(topic=job_topic(job.id), kind="job.status", payload=payload)
 
 
 def _blocking_job_id(

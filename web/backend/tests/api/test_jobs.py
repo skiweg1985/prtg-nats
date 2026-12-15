@@ -36,6 +36,7 @@ from app.infrastructure.probe_helper import ProbeHelperClient
 from app.infrastructure.probe_helper.protocol import CURRENT_HELPER_VERSION
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
+from app.persistence.models.audit import AuditEvent
 from app.persistence.models.inventory import Deployment
 from app.persistence.models.jobs import Job, JobEvent, ResourceLock
 from app.services import job_secrets
@@ -107,7 +108,7 @@ async def test_two_jobs_on_the_same_probe_do_not_run_together(
         blocking = await jobs.try_acquire_locks(second)
         assert blocking == first.id
 
-        await jobs.release_to_queue(second, blocking)
+        await jobs.note_blocked(second.id, blocking)
         assert second.status is JobStatus.QUEUED
         assert second.started_at is None
         assert second.blocked_reason_key == "jobs.blocked.resource_busy"
@@ -1257,6 +1258,133 @@ async def test_cancelling_a_queued_job_stops_it_immediately(
     assert response.status_code == 200
     assert response.json()["status"] == "cancelled"
     assert job_secrets.take(job_id) == {}
+
+
+@pytest.mark.parametrize(
+    ("when", "committed"),
+    [("queued", 0), ("claimed", 0), ("first_probe", 1), ("last_probe", 2)],
+)
+async def test_cancelling_a_rollout_stops_before_the_next_probe(
+    client: AsyncClient,
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    project_dir,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    when: str,
+    committed: int,
+) -> None:
+    write_probe_inventory(project_dir, "mpp-berlin-01")
+    write_probe_inventory(
+        project_dir, "mpp-berlin-02", probe_id="22222222-2222-3333-4444-555555555555"
+    )
+    write_sensor(project_dir, "dns-check")
+    await sign_in(client)
+    probes = (await client.get("/api/v1/probes")).json()
+    created = await client.post(
+        "/api/v1/deployments",
+        json={"sensor": "dns-check", "probe_ids": [p["id"] for p in probes]},
+    )
+    assert created.status_code == 202, created.text
+    job_id = created.json()["job_id"]
+    url = f"/api/v1/jobs/{job_id}/cancel"
+    runner = build_runner(settings, transport)
+    responses = []
+
+    if when == "queued":
+        responses.append(await client.post(url))
+    elif when == "claimed":
+        run_job = runner._run_job
+
+        async def cancel_before_dispatch(claimed_id: str) -> None:
+            responses.append(await client.post(url))
+            await run_job(claimed_id)
+
+        monkeypatch.setattr(runner, "_run_job", cancel_before_dispatch)
+    else:
+        run = transport.run
+
+        async def cancel_during_activation(connection, request, timeout):
+            if (
+                request.command.value == "sensor-activate"
+                and transport.commands().count("sensor-commit") == committed - 1
+            ):
+                responses.append(await client.post(url))
+            return await run(connection, request, timeout)
+
+        monkeypatch.setattr(transport, "run", cancel_during_activation)
+
+    assert await runner._claim_and_run() is (when != "queued")
+    assert len(responses) == 1 and responses[0].status_code == 200
+    assert responses[0].json()["status"] == (
+        "cancelled" if when == "queued" else "running"
+    )
+    assert transport.commands().count("sensor-commit") == committed
+    if not committed:
+        assert transport.calls == []
+    assert (await client.post(url)).status_code == 409
+    outcome = JobStatus.SUCCESSFUL if when == "last_probe" else JobStatus.CANCELLED
+    async with session_factory() as db:
+        job = await db.get(Job, job_id)
+        assert job is not None and job.status is outcome
+        assert job.finished_at is not None
+        assert await db.scalar(select(ResourceLock)) is None
+        deployment = await db.get(Deployment, created.json()["id"])
+        assert deployment is not None and deployment.status is outcome
+        assert len(deployment.targets) == 2
+        assert all(target.finished_at for target in deployment.targets)
+        statuses = [target.status for target in deployment.targets]
+        assert statuses.count(JobStatus.SUCCESSFUL) == committed
+        assert statuses.count(JobStatus.CANCELLED) == 2 - committed
+        codes = [
+            entry.code
+            for entry in await JobService(db, get_broadcaster()).events(job_id)
+        ]
+        assert codes.count("jobs.cancelled") == int(when in {"claimed", "first_probe"})
+        audits = await db.scalars(
+            select(AuditEvent).where(AuditEvent.action == "job.cancel")
+        )
+        assert audits.one().object_id == job_id
+
+
+async def test_a_rolled_back_claim_cannot_requeue_a_cancelled_job(
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An expired lease no longer blocks the claim, but its unique key still
+    # blocks the insert until the reaper removes it. That rolls back the claim.
+    async with session_factory.begin() as db:
+        jobs = JobService(db, get_broadcaster())
+        request = JobRequest(
+            type="probe.validate",
+            steps=("check",),
+            resources=(ResourceRef("probe", "probe-1"),),
+        )
+        holder = await jobs.create(request)
+        await jobs.claim_next_queued()
+        assert await jobs.try_acquire_locks(holder) is None
+        lock = await db.scalar(select(ResourceLock))
+        assert lock is not None
+        lock.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        waiting = await jobs.create(request)
+
+    acquire = JobService.try_acquire_locks
+
+    async def cancel_after_rollback(self: JobService, job: Job) -> str | None:
+        blocked = await acquire(self, job)
+        assert blocked is not None
+        async with session_factory.begin() as api:
+            await JobService(api, get_broadcaster()).request_cancel(waiting.id)
+        return blocked
+
+    monkeypatch.setattr(JobService, "try_acquire_locks", cancel_after_rollback)
+    assert not await build_runner(settings, transport)._claim_and_run()
+    async with session_factory() as db:
+        stored = await db.get(Job, waiting.id)
+        assert stored is not None and stored.status is JobStatus.CANCELLED
+        assert stored.blocked_reason_key is None
 
 
 async def test_an_unknown_job_type_fails_the_job_rather_than_the_worker(

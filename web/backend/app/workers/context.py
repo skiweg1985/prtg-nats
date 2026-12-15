@@ -53,8 +53,10 @@ class JobContext:
     def payload(self) -> dict[str, Any]:
         return self.job.payload
 
-    @property
-    def cancelled(self) -> bool:
+    async def cancelled(self) -> bool:
+        # The API sets this in its own session. Worker commits deliberately
+        # keep the rest of the job in memory between targets.
+        await self.db.refresh(self.job, ["cancel_requested"])
         return bool(self.job.cancel_requested)
 
     async def log(

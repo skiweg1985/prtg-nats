@@ -37,8 +37,15 @@ class EventBroadcaster:
 
     async def publish(self, event: StreamEvent) -> None:
         async with self._lock:
-            queues = list(self._subscribers.get(event.topic, ()))
-        for queue in queues:
+            self.publish_nowait(event)
+
+    def publish_nowait(self, event: StreamEvent) -> None:
+        """For synchronous commit hooks on the same event loop.
+
+        No await between looking up subscribers and filling their queues, so
+        a register or unregister cannot interleave with delivery.
+        """
+        for queue in self._subscribers.get(event.topic, ()):
             try:
                 queue.put_nowait(event)
             except asyncio.QueueFull:

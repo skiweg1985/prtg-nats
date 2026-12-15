@@ -425,7 +425,7 @@ async def reconcile_on(context: JobContext, username: str) -> dict[str, Any]:
     await context.step("apply")
     applied: list[str] = []
     for action in plan.actions:
-        if context.cancelled:
+        if await context.cancelled():
             break
         await context.log(
             "jobs.reconcile.action",
