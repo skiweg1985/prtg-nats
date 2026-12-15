@@ -1582,13 +1582,48 @@
     "sensor_outdated": "Sensor {{sensor}} ist veraltet",
     "sensor_drifted": "Sensor {{sensor}} wurde auf der Probe verändert",
     "sensor_unmanaged": "Sensor {{sensor}} ist installiert, steht aber nicht im gewünschten Zustand",
-    "profile_missing": "Ein Zugangsdaten-Profil fehlt",
+    "profile_missing": "Eine zugewiesene Variante oder ein Messpunkt existiert nicht mehr",
+    "profile_missing_variant": "Variante \"{{variant}}\" von {{sensor}} ist der Probe zugewiesen, existiert aber nicht mehr - ein Rollout überspringt sie",
+    "profile_missing_endpoint": "Messpunkt \"{{endpoint}}\" ist der Probe zugewiesen, existiert aber nicht mehr - ein Rollout überspringt ihn",
     "ca_missing": "Das CA-Zertifikat fehlt",
     "ca_mismatched": "Die Probe trägt eine andere CA",
     "service_inactive": "Der Probe-Dienst läuft nicht",
     "probe_name_mismatch": "Der Probe-Name weicht vom gewünschten ab",
     "interface_missing": "Sensor \"{{sensor}}\" braucht ein reserviertes Funk-Interface, hält aber keins",
     "helper_inactive": "Der privilegierte Helfer von \"{{sensor}}\" läuft nicht",
+    "actual": "Ist",
+    "expected": "Soll",
+    "atLeast": "mindestens {{value}}",
+    "aspect": {
+      "service": "Probe-Dienst",
+      "ca_sha256": "CA-Fingerabdruck",
+      "probe_name": "Probe-Name",
+      "sensor_version": "Version",
+      "script_sha256": "Fingerabdruck des Skripts",
+      "helper_sha256": "Fingerabdruck des Helfers",
+      "helper_state": "Helfer",
+      "tool_name": "Tool",
+      "tool_version": "Version von {{tool}}",
+      "tool_min_version": "Version von {{tool}}",
+      "tool_platform": "Plattform von {{tool}}",
+      "tool_source": "Quelle von {{tool}}",
+      "tool_path": "Pfad von {{tool}}",
+      "tool_compatible": "{{tool}} auf der Probe",
+      "tool_sha256": "Fingerabdruck von {{tool}}",
+      "tool_unsupported": "Für die Plattform {{platform}} gibt es keine freigegebene Quelle für {{tool}}",
+      "toolFallback": "das Tool"
+    },
+    "value": {
+      "service": {
+        "active": "läuft",
+        "inactive": "gestoppt",
+        "unknown": "unbekannt"
+      },
+      "helper_state": {
+        "listening": "bereit",
+        "inactive": "gestoppt"
+      }
+    },
     "remediation": {
       "probe": {
         "restart_service": "Behebung: den Probe-Dienst neu starten (Abweichungen beheben).",

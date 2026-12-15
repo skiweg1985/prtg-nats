@@ -302,6 +302,9 @@ class ProbeService:
 
         sensors: tuple[SensorComparison, ...] = ()
         deviations: tuple[Deviation, ...] = ()
+        missing_variants, missing_endpoints = self._runtime.missing_assignments(
+            record.nats_username
+        )
         if observed is not None:
             sensors = tuple(
                 compare_sensors(
@@ -325,6 +328,8 @@ class ProbeService:
                         d.name for d in definitions if d.needs_interface
                     },
                     expected_ca_sha256=expected_ca_sha256,
+                    missing_variants=missing_variants,
+                    missing_endpoints=missing_endpoints,
                 )
             )
 

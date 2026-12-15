@@ -336,3 +336,32 @@ async def test_a_service_still_coming_up_is_asked_again_within_the_minute(
         assert row is not None
         assert row.reachable, "the probe answered; only its service had not"
         assert row.refresh_due, "the next sync pass will not correct this in a minute"
+
+
+async def test_the_detail_names_an_assignment_that_outlived_its_variant(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+) -> None:
+    """A rollout skips it with a log line; the detail has to say so for good."""
+    write_probe_inventory(project_dir, PROBE)
+    write_sensor(project_dir, SENSOR, version=SENSOR_VERSION)
+    transport = Probe(catalogue_sha256(settings))
+    await sign_in(client)
+
+    probe_id = str((await summary_of(client, PROBE))["id"])
+    await deploy(client, probe_id)
+    await drain(build_runner(settings, transport))
+    store = RuntimeFileStore(settings)
+    store.assign_profile(PROBE, SENSOR, "lager-nord")
+    store.remember_iperf(PROBE, "rz-frankfurt")
+
+    detail = (await client.get(f"/api/v1/probes/{probe_id}")).json()
+    missing = [d for d in detail["deviations"] if d["kind"] == "profile_missing"]
+    assert [d["params"] for d in missing] == [
+        {"probe": PROBE, "sensor": SENSOR, "variant": "lager-nord"},
+        {"probe": PROBE, "endpoint": "rz-frankfurt"},
+    ]
+    assert all(d["severity"] == "info" and d["values"] == [] for d in missing)
+    # Information, not a problem: the badge in the table stays quiet.
+    assert (await summary_of(client, PROBE))["deviation_count"] == 0

@@ -1153,6 +1153,33 @@ class RuntimeFileStore:
             if separator and profile and (sensor is None or name == sensor)
         )
 
+    def missing_assignments(
+        self, nats_username: str
+    ) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+        """Variants and endpoints assigned to a probe that no longer exist.
+
+        The first part holds ``(sensor, variant)`` pairs, the second endpoint
+        names. A line no name pattern accepts counts as missing as well: no
+        rollout can deploy it either.
+        """
+        variants: list[tuple[str, str]] = []
+        for entry in self._read_lines(self._sidecar(nats_username, "profiles")):
+            sensor, separator, profile = entry.partition("/")
+            if not separator or not profile:
+                continue
+            try:
+                exists = self.sensor_profile_exists(sensor, profile)
+            except NotFoundError:
+                exists = False
+            if not exists:
+                variants.append((sensor, profile))
+        endpoints = tuple(
+            name
+            for name in self.assigned_iperf(nats_username)
+            if not self.iperf_endpoint_exists(name)
+        )
+        return tuple(variants), endpoints
+
     def _profile_assignments(self) -> dict[tuple[str, str], list[str]]:
         """Every assignment, keyed by variant - the reverse of the sidecars."""
         assignments: dict[tuple[str, str], list[str]] = {}

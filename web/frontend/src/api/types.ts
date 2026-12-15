@@ -150,6 +150,13 @@ export interface SensorState {
   helper_state: string | null
 }
 
+/** One compared aspect of a deviation; `aspect` is a token, never prose. */
+export interface DeviationValue {
+  aspect: string
+  expected: string | null
+  actual: string | null
+}
+
 export interface Deviation {
   kind: string
   severity: DeviationSeverity
@@ -159,6 +166,8 @@ export interface Deviation {
   actual: string | null
   remediation: string | null
   params: Record<string, string>
+  /** Every aspect that differs; `expected`/`actual` repeat the first. */
+  values?: DeviationValue[]
 }
 
 export interface ObservedState {

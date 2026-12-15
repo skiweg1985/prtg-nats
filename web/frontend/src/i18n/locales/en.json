@@ -1582,13 +1582,48 @@
     "sensor_outdated": "Sensor {{sensor}} is outdated",
     "sensor_drifted": "Sensor {{sensor}} was modified on the probe",
     "sensor_unmanaged": "Sensor {{sensor}} is installed but not in the desired state",
-    "profile_missing": "A credential profile is missing",
+    "profile_missing": "An assigned variant or endpoint no longer exists",
+    "profile_missing_variant": "Variant \"{{variant}}\" of {{sensor}} is assigned to this probe but no longer exists - rollouts skip it",
+    "profile_missing_endpoint": "Endpoint \"{{endpoint}}\" is assigned to this probe but no longer exists - rollouts skip it",
     "ca_missing": "The CA certificate is missing",
     "ca_mismatched": "The probe carries a different CA",
     "service_inactive": "The probe service is not running",
     "probe_name_mismatch": "The probe name differs from the desired one",
     "interface_missing": "Sensor \"{{sensor}}\" needs a reserved wireless interface but holds none",
     "helper_inactive": "The privileged helper of \"{{sensor}}\" is not running",
+    "actual": "Actual",
+    "expected": "Expected",
+    "atLeast": "at least {{value}}",
+    "aspect": {
+      "service": "Probe service",
+      "ca_sha256": "CA fingerprint",
+      "probe_name": "Probe name",
+      "sensor_version": "Version",
+      "script_sha256": "Script fingerprint",
+      "helper_sha256": "Helper fingerprint",
+      "helper_state": "Helper",
+      "tool_name": "Tool",
+      "tool_version": "{{tool}} version",
+      "tool_min_version": "{{tool}} version",
+      "tool_platform": "{{tool}} platform",
+      "tool_source": "{{tool}} source",
+      "tool_path": "{{tool}} path",
+      "tool_compatible": "{{tool}} on the probe",
+      "tool_sha256": "{{tool}} fingerprint",
+      "tool_unsupported": "There is no approved source of {{tool}} for platform {{platform}}",
+      "toolFallback": "the tool"
+    },
+    "value": {
+      "service": {
+        "active": "running",
+        "inactive": "stopped",
+        "unknown": "unknown"
+      },
+      "helper_state": {
+        "listening": "ready",
+        "inactive": "stopped"
+      }
+    },
     "remediation": {
       "probe": {
         "restart_service": "Fix: restart the probe service (fix deviations).",

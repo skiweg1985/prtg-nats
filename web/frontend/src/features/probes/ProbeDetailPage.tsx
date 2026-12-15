@@ -31,6 +31,7 @@ import type {
   CaState,
   Deviation,
   DeviationSeverity,
+  DeviationValue,
   PlannedAction,
   ProbeDetail,
   SensorState,
@@ -1335,6 +1336,10 @@ function DeviationsSection({
   const navigate = useNavigate()
   const [preview, setPreview] = useState(false)
   const plan = useProbePlan(probeId, preview)
+  // Information - an unrequested sensor, an assignment that outlived its
+  // variant - is listed but not counted as a fault, the same rule the probe
+  // list's count follows. Only a section of nothing else turns grey.
+  const attention = detail.deviations.filter((d) => d.severity !== 'info')
   const execute = useExecuteReconcile()
 
   return (
@@ -1342,8 +1347,14 @@ function DeviationsSection({
       <Card
         title={
           <AttentionTitle
-            count={detail.deviations.length}
-            tone={detail.deviations.some((d) => d.severity === 'critical') ? 'danger' : 'warn'}
+            count={attention.length || detail.deviations.length}
+            tone={
+              attention.some((d) => d.severity === 'critical')
+                ? 'danger'
+                : attention.length > 0
+                  ? 'warn'
+                  : 'neutral'
+            }
           >
             {t('probes.deviationsTitle')}
           </AttentionTitle>
@@ -1499,17 +1510,31 @@ function DeviationRow({
   // the versions agree, it is the sensor's tool that is behind, and the
   // comparison below says which.
   const inSentence = step?.from && step.to && step.from !== step.to ? step : null
+  // A missing assignment names what is missing - a variant or an endpoint -
+  // in its own sentence; the bare kind stays for a backend that sends neither.
+  const sentenceKey =
+    deviation.kind === 'profile_missing' && deviation.params.endpoint
+      ? 'deviations.profile_missing_endpoint'
+      : deviation.kind === 'profile_missing' && deviation.params.variant
+        ? 'deviations.profile_missing_variant'
+        : `deviations.${deviation.kind}`
+  const values = deviationValues(deviation).filter(
+    // Already in the sentence; saying it twice reads like two findings.
+    (value) => !(inSentence && value.aspect === 'sensor_version'),
+  )
   return (
     <li className="flex items-start gap-3 px-4 py-2.5">
       <span className="pt-1.5">
         <Dot tone={SEVERITY_TONE[deviation.severity]} />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-ink text-sm">
+        <p className="text-ink text-sm wrap-anywhere">
           {known
-            ? t(`deviations.${deviation.kind}`, {
+            ? t(sentenceKey, {
                 ...deviation.params,
-                sensor: deviation.object_ref,
+                // The params name the sensor where the reference is a
+                // compound, as for a variant: "sensor/variant".
+                sensor: deviation.params.sensor ?? deviation.object_ref,
               })
             : t('deviations.unknown')}
           {inSentence &&
@@ -1520,12 +1545,19 @@ function DeviationRow({
             {deviation.object_ref ? `${deviation.kind} · ${deviation.object_ref}` : deviation.kind}
           </p>
         )}
-        {/* The raw comparison stays for whoever has to look closer: a
-            checksum or a tool path, second to the sentence. */}
-        {!inSentence && (deviation.expected || deviation.actual) && (
-          <p className="text-ink-3 mt-0.5 font-mono text-xs break-all">
-            {shortFingerprint(deviation.actual) ?? '—'} → {shortFingerprint(deviation.expected) ?? '—'}
-          </p>
+        {/* What is set against what is, one aspect per line, each side
+            whole. Only a SHA-256 digest is shortened - its full value is a
+            hover away - because a cut name or path is a different one. */}
+        {values.length > 0 && (
+          <dl className="mt-1 space-y-1 text-xs">
+            {values.map((value, index) => (
+              <DeviationValueLine
+                key={`${value.aspect}-${index}`}
+                value={value}
+                tool={deviation.params.tool}
+              />
+            ))}
+          </dl>
         )}
         {/* Set for every finding since the beginning, shown nowhere: what to
             do about it stayed the reader's own conclusion. */}
@@ -1535,6 +1567,91 @@ function DeviationRow({
       </div>
     </li>
   )
+}
+
+/**
+ * The compared values of a finding. A backend that predates `values` still
+ * sends its one pair, which reads the same way under a neutral label.
+ */
+function deviationValues(deviation: Deviation): DeviationValue[] {
+  if (deviation.values && deviation.values.length > 0) return deviation.values
+  if (!deviation.expected && !deviation.actual) return []
+  return [{ aspect: '', expected: deviation.expected, actual: deviation.actual }]
+}
+
+const SHA256 = /^[0-9a-f]{64}$/i
+
+function DeviationValueLine({ value, tool }: { value: DeviationValue; tool?: string }) {
+  const { t, i18n } = useTranslation()
+  const toolName = tool || t('deviations.aspect.toolFallback')
+  if (value.aspect === 'tool_unsupported') {
+    return (
+      <div className="text-ink-3 wrap-anywhere">
+        {t('deviations.aspect.tool_unsupported', {
+          tool: toolName,
+          platform: value.actual ?? '—',
+        })}
+      </div>
+    )
+  }
+  const labelKey = `deviations.aspect.${value.aspect}`
+  const label = value.aspect
+    ? i18n.exists(labelKey)
+      ? t(labelKey, { tool: toolName })
+      : value.aspect
+    : null
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+      {label && <dt className="text-ink-2 w-full sm:w-auto">{label}</dt>}
+      <dd className="min-w-0">
+        <span className="text-ink-3">{t('deviations.actual')}: </span>
+        <DeviationValueText aspect={value.aspect} value={value.actual} />
+      </dd>
+      {value.expected !== null && (
+        <dd className="min-w-0">
+          <span className="text-ink-3">{t('deviations.expected')}: </span>
+          {value.aspect === 'tool_min_version' ? (
+            <span className="text-ink font-mono break-all">
+              {t('deviations.atLeast', { value: value.expected })}
+            </span>
+          ) : (
+            <DeviationValueText aspect={value.aspect} value={value.expected} />
+          )}
+        </dd>
+      )}
+    </div>
+  )
+}
+
+function DeviationValueText({ aspect, value }: { aspect: string; value: string | null }) {
+  const { t, i18n } = useTranslation()
+  // Before the empty fallback: a probe that did not report whether it can use
+  // the tool has not checked it, which is a statement and not a missing value.
+  if (aspect === 'tool_compatible') {
+    const key =
+      value === 'true'
+        ? 'probes.sensorTool.compatible'
+        : value === 'false'
+          ? 'probes.sensorTool.incompatible'
+          : 'probes.sensorTool.notVerified'
+    return <span className="text-ink">{t(key)}</span>
+  }
+  if (value === null || value === '') return <span className="text-ink-3">—</span>
+  if (aspect === 'tool_source' && i18n.exists(`probes.sensorTool.source.${value}`)) {
+    return <span className="text-ink">{t(`probes.sensorTool.source.${value}`)}</span>
+  }
+  const valueKey = `deviations.value.${aspect}.${value}`
+  if (aspect && i18n.exists(valueKey)) {
+    return <span className="text-ink">{t(valueKey)}</span>
+  }
+  if (SHA256.test(value)) {
+    return (
+      <span className="text-ink font-mono" title={value}>
+        {shortFingerprint(value)}
+      </span>
+    )
+  }
+  return <span className="text-ink font-mono break-all">{value}</span>
 }
 
 function DiagnosticsTab({ detail }: { detail: ProbeDetail }) {
