@@ -48,6 +48,7 @@ from app.api.schemas.system import SensorJobOut, WirelessInterfaceOut
 from app.core.errors import NotFoundError, PermissionDeniedError
 from app.core.permissions import Permission
 from app.domain.models import DesiredProbeState, DesiredSensor, ProbeSummary
+from app.infrastructure.nats import TrafficCounter
 from app.infrastructure.runtime_files import NAME_PATTERN
 from app.persistence.models.inventory import ProbeDesiredState, ProbeRecord
 from app.services.audit import AuditWriter
@@ -191,6 +192,16 @@ async def list_probes(
         connected, expected_ca_sha256=system.expected_ca_fingerprint()
     )
     return [_summary_out(summary) for summary in summaries]
+
+
+@router.get("/traffic", response_model=list[TrafficCounter])
+async def probe_traffic(
+    runtime: RuntimeDep,
+    nats: NatsDep,
+    _: Annotated[object, Depends(require_permission(Permission.PROBE_READ))],
+) -> list[TrafficCounter]:
+    """Directional broker counters for enrolled probe accounts only."""
+    return await nats.probe_traffic(set(runtime.list_probe_usernames()))
 
 
 # --- Actions on a selection -------------------------------------------------

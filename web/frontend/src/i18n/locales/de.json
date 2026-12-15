@@ -211,6 +211,14 @@
       }
     }
   },
+  "topology": {
+    "trace": "Pfad verfolgen", "pause": "Animation pausieren", "resume": "Animation fortsetzen", "toHub": "An NATS (Nachrichten/s)", "fromHub": "Von NATS (Nachrichten/s)",
+    "title": "Topologie", "list": "Liste", "nats": "NATS-Hub", "core": "PRTG-Core",
+    "count_one": "{{count}} Probe", "count_other": "{{count}} Probes",
+    "allStates": "Alle Zustände", "zoomIn": "Vergrößern", "zoomOut": "Verkleinern", "fit": "Alles einpassen", "reset": "Ansicht zurücksetzen", "fullscreen": "Vollbild",
+    "openProbe": "Probe öffnen", "rtt": "Pfadlatenz", "addresses": "IP-Adressen", "contact": "Letzte Lieferung", "history": "{{sensor}} · letzte 24 Stunden",
+    "directProbes": "Probes mit Ziel Core", "noMeasurement": "Live-Messung nicht verfügbar.", "fallback": "3D ist in diesem Browser nicht verfügbar. Deine Probes siehst du in der Liste."
+  },
   "probes": {
     "title": "Probes",
     "subtitle": "Die Systeme, auf denen die Überwachungsskripte laufen",

@@ -106,6 +106,18 @@ zero.
 
 ## The demo world
 
+For the interactive topology alone, run `npm run demo:topology` from
+`web/frontend` and open <http://localhost:5483/probes?view=topology>. This
+preview runs the application against five read-only HTTP fixtures, without
+Docker or a database. Hamburg has a sensor warning and a working core
+connection. Append `&fleet=20`, `&fleet=50` or `&fleet=120` to inspect larger
+fleets. Only the probe views have representative data in this preview.
+
+`&scenario=outage` cycles Frankfurt's fixture between connected and
+disconnected on a forty-second loop. Traffic counters in this read-only demo
+are synthetic. `node guide/shots/topology-qa.mjs` drives this preview through
+the checks of the view and measures its frame rate.
+
 All values are from documentation ranges or `.test`; see `world.py`.
 
 | Probe | PRTG status | What to look for |

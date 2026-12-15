@@ -308,6 +308,14 @@ joins no plan.
 Each row of `GET /probes` carries `prtg`. The detail returns the same object
 as `prtg` and `summary.prtg`. Neither endpoint waits for the PRTG core.
 
+`GET /probes/traffic` requires `probe.read`. Each open NATS connection for
+an enrolled account reports `account`, `session`, `to_hub` and `from_hub`.
+The last two are cumulative message counts from the broker's perspective:
+incoming from the probe and outgoing to it. Compare only matching sessions
+in consecutive samples. A missing record or unavailable monitoring yields no
+traffic estimate for that session. The query inspects up to 4096 open NATS
+connections; direct PRTG core sessions are outside its scope.
+
 | Field | Meaning |
 | --- | --- |
 | `source` | `api` when a core URL and token are configured, `manual` otherwise |
