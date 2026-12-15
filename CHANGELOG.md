@@ -3,6 +3,23 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.6 - test version (2026-12-15)
+
+This test version on `dev` fixes the move to `prtgmpprobe` 4.x for probes
+whose tunnel was set up for NATS alone.
+
+- Helper 29 adds the missing route to the PRTG core without restarting the
+  tunnel. The connection check restores the previous routes when it ends.
+  The migration saves the route for future connections.
+- The job log reports the route used by the successful QUIC or TCP check.
+  A connection that already used the tunnel used to be labelled direct.
+- A tunnel-only probe needs the core's IPv4 address in `PRTG_CORE_IP`.
+  The wizard now explains this before you create a 4.x invitation. The
+  migration job checks the setting before it updates the helper.
+
+There is no database migration from `v0.2.0-dev.5`. Updating the platform
+or the helper does not move a probe to 4.x.
+
 ## 0.2.0-dev.5 - test version (2026-12-15)
 
 This test version on `dev` lets you install `prtgmpprobe` 4.x directly on a
