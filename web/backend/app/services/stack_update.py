@@ -34,20 +34,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.domain.enums import UpdateChannel
 from app.infrastructure.docker import (
     UPDATER_IMAGE,
     ComposeProject,
     DockerAdapter,
     UpdaterCommand,
 )
+from app.persistence.models.inventory import Setting
 from app.persistence.models.updates import StackVersion
 
 logger = get_logger(__name__)
 
+# The key in the settings table. One small JSON object rather than a column:
+# the channel is a choice the operator makes, not something a check finds.
+CHANNEL_SETTING = "update_channel"
+
+# The branch each channel moves, as the updater has it in channel_branch. Here
+# only to label a reading the updater could not produce.
+CHANNEL_BRANCH = {
+    UpdateChannel.STABLE: "main",
+    UpdateChannel.PREVIEW: "dev",
+    UpdateChannel.DEVELOPMENT: "dev",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class ProbeResult:
-    """What the updater reported about checkout and branch."""
+    """What the updater reported about checkout and channel."""
 
     branch: str
     head: str
@@ -61,6 +75,13 @@ class ProbeResult:
     changelog: str = ""
     # The newest version the checkout's own changelog names.
     checkout_version: str = ""
+    # The channel the updater looked at - the one asked for, or the one it
+    # derived from the checkout's branch when none was.
+    channel: str = ""
+    # The tag the channel offers. Empty for development, which has none.
+    version: str = ""
+    # How the offered commit relates to the checkout, see cmd_probe.
+    relation: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,18 +128,16 @@ class StackUpdateService:
 
     # --- Asking the updater -------------------------------------------------
 
-    async def probe(self, *, branch: str | None = None) -> ProbeResult:
+    async def probe(self, *, channel: UpdateChannel | None = None) -> ProbeResult:
         """Run the read-only half of the updater and parse what it says."""
         project = await self._docker.compose_project()
         if project is None:
             raise RuntimeError("the checkout could not be located")
 
-        # No branch configured and none asked for: let the updater use the one
-        # the checkout is on. Passing an empty argument instead would have it
-        # look up a branch called "", which fails in a way that reads like the
-        # repository is unreachable.
-        target = branch or self._settings.update_branch
-        arguments = (target,) if target else ()
+        # No channel chosen yet: the updater derives one from the branch the
+        # checkout is on, which keeps the installation where it already is.
+        # An empty argument instead would be an unknown channel.
+        arguments = (channel.value,) if channel else ()
         run = await self._docker.run_updater(
             UpdaterCommand.PROBE,
             arguments,
@@ -127,7 +146,37 @@ class StackUpdateService:
             # leftover from a crashed run must not block the next one.
             name=f"prtg-nats-updater-probe-{int(datetime.now(UTC).timestamp())}",
         )
-        return _parse_probe(run.output, fallback_branch=target or "HEAD")
+        return _parse_probe(
+            run.output,
+            fallback_branch=CHANNEL_BRANCH[channel] if channel else "HEAD",
+        )
+
+    # --- The channel ---------------------------------------------------------
+
+    async def channel(self, db: AsyncSession) -> UpdateChannel | None:
+        """The channel chosen for this installation, if one was.
+
+        None until the first check has run: the default depends on the branch
+        the checkout is on, and only the updater can see that.
+        """
+        row = await db.get(Setting, CHANNEL_SETTING)
+        if row is None or not isinstance(row.value, dict):
+            return None
+        try:
+            return UpdateChannel(str(row.value.get("channel", "")))
+        except ValueError:
+            return None
+
+    async def set_channel(
+        self, db: AsyncSession, channel: UpdateChannel, *, user_id: str | None
+    ) -> None:
+        row = await db.get(Setting, CHANNEL_SETTING)
+        if row is None:
+            row = Setting(key=CHANNEL_SETTING, value={})
+            db.add(row)
+        row.value = {"channel": channel.value}
+        row.updated_by = user_id
+        await db.flush()
 
     # --- The cached answer the interface reads ------------------------------
 
@@ -137,16 +186,27 @@ class StackUpdateService:
         if row is None:
             row = StackVersion()
             db.add(row)
+        row.channel = result.channel
         row.branch = result.branch
         row.checkout_commit = result.head
         row.checkout_dirty = result.dirty
         row.remote_commit = result.remote_head
+        row.remote_version = result.version
+        row.remote_relation = result.relation
         row.reachable = result.reachable
         row.error = result.error
         row.commits = result.commits
         row.changelog = result.changelog
         row.checkout_version = result.checkout_version
         row.checked_at = datetime.now(UTC)
+        # The first check settles the default for good. Written down rather
+        # than derived again on every check, so that moving the checkout to
+        # another branch on the host later does not quietly change which
+        # versions this installation takes.
+        if await self.channel(db) is None and result.channel in {
+            c.value for c in UpdateChannel
+        }:
+            await self.set_channel(db, UpdateChannel(result.channel), user_id=None)
         await db.flush()
         return row
 
@@ -160,7 +220,14 @@ class StackUpdateService:
         return self._settings.git_commit
 
     @staticmethod
-    def state(*, running: str, checkout: str, remote: str, reachable: bool) -> str:
+    def state(
+        *,
+        running: str,
+        checkout: str,
+        remote: str,
+        reachable: bool,
+        relation: str = "",
+    ) -> str:
         """One word for the situation, decided in one place.
 
         The order of these tests is the point, and the first version had it
@@ -175,6 +242,12 @@ class StackUpdateService:
         has moved, which is a comparison between two things that are both
         known. So that question is asked first now, and the stamp only decides
         how confidently the rest can be described.
+
+        A channel behind the checkout is not an update, however different the
+        commits are: after a switch from development to stable the newest
+        release is usually older than what is installed, and installing it
+        would run the database migrations backwards. It is said last, so that
+        a pending rebuild - which the operator can act on - still shows.
         """
         # A repository that did not answer, before any comparison against it -
         # otherwise a broken deploy key reads as "up to date".
@@ -184,11 +257,14 @@ class StackUpdateService:
         # comparison come from the checkout and the remote. Ahead of the
         # rebuild case on purpose - an update does the rebuild too, so
         # offering it is the more useful answer when both are true.
-        if remote and checkout and remote != checkout:
+        if remote and checkout and remote != checkout and relation != "behind":
             return "update_available"
         # A checkout ahead of the running image: pulled, not rebuilt.
         if running and checkout and checkout != running:
             return "rebuild_pending"
+        # The channel has not caught up with what is installed.
+        if relation == "behind":
+            return "channel_behind"
         # Level with the branch, but what is running cannot be established.
         if not running:
             return "unknown"
@@ -309,5 +385,8 @@ def _parse_probe(output: str, *, fallback_branch: str) -> ProbeResult:
         error=str(payload.get("error") or ""),
         commits=commits if isinstance(commits, list) else [],
         changelog=_decode_changelog(payload.get("changelog")),
+        channel=str(payload.get("channel") or ""),
+        version=str(payload.get("version") or ""),
+        relation=str(payload.get("relation") or ""),
         checkout_version=str(payload.get("checkout_version") or ""),
     )

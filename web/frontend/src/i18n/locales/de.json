@@ -1731,7 +1731,28 @@
     "running": "Läuft",
     "running_unknown": "unbekannt - ohne Versionsstempel gebaut; das nächste ./prtg-nats update trägt ihn nach",
     "checkout": "Stand auf dem Host",
-    "branch": "Update-Kanal",
+    "channel": "Update-Kanal",
+    "offered": "Neueste Version im Kanal",
+    "channel_change": "Kanal ändern",
+    "channels": {
+      "stable": {
+        "name": "Stabil",
+        "hint": "Nur freigegebene Releases. Für Produktivinstallationen."
+      },
+      "preview": {
+        "name": "Vorschau",
+        "hint": "Testversionen vor dem Release und alle Releases. Für Testinstallationen."
+      },
+      "development": {
+        "name": "Entwicklung",
+        "hint": "Jeder neue Stand aus der Entwicklung, ohne Freigabe. Für Entwicklungs- und Testsysteme."
+      }
+    },
+    "channel_dialog": {
+      "title": "Update-Kanal wählen",
+      "legend": "Welche Versionen soll diese Installation bekommen?",
+      "note": "Dabei wird nichts installiert. Hat der neue Kanal eine ältere Version als die installierte, gibt es erst wieder ein Update, wenn er aufgeholt hat."
+    },
     "checkout_dir": "Installationsverzeichnis",
     "checked_at": "Zuletzt geprüft",
     "dirty": "geändert",
@@ -1745,11 +1766,16 @@
       "update_available": "Update verfügbar",
       "rebuild_pending": "Neu bauen ausstehend",
       "unreachable": "Repository nicht erreichbar",
-      "unknown": "Unbekannt"
+      "unknown": "Unbekannt",
+      "channel_behind": "Kanal holt auf"
     },
     "rebuild_pending": {
       "title": "Auf dem Host liegt neuerer Code, als läuft",
       "body": "Auf dem Host wurde gepullt, aber nicht neu gebaut - der Stack läuft weiterhin auf dem älteren Code. Neu bauen spielt ein, was im Installationsverzeichnis schon liegt; es wird nichts geholt und nichts umgestellt."
+    },
+    "channel_behind": {
+      "title": "Im Kanal gibt es noch keine neuere Version",
+      "body": "Installiert ist ein neuerer Stand als die neueste Version im Kanal {{channel}}. Sobald der Kanal aufholt, erscheint das Update hier."
     },
     "dirty_blocks": {
       "title": "Im Installationsverzeichnis gibt es uncommittete Änderungen",

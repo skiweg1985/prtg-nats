@@ -27,19 +27,6 @@ class Settings(BaseSettings):
     environment: str = "production"
     debug: bool = False
 
-    # --- Updating this installation from its own checkout -------------------
-    # The branch an update follows. Empty means the one the checkout is on,
-    # which is the right default and was learned the hard way: a fixed "main"
-    # looked like the careful choice - follow what was configured, not what
-    # somebody moved the checkout to - and on an installation tracking dev it
-    # produced "the branch main does not exist on origin" on the first look,
-    # for an installation that was perfectly up to date.
-    #
-    # Set it to pin an installation to a branch on purpose. Left alone, the
-    # checkout decides, which is what an operator who ran `git checkout dev`
-    # already expects.
-    update_branch: str = ""
-
     # --- Which commit this image was built from -----------------------------
     # Stamped in by the build, because a container has no checkout to ask.
     # Empty is a real answer and the honest one: an image built without the

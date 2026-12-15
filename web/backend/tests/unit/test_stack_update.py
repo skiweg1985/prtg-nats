@@ -10,10 +10,14 @@ an image built without a version stamp must not be compared to anything.
 from __future__ import annotations
 
 import base64
-from pathlib import Path
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.domain.enums import UpdateChannel
+from app.infrastructure.docker import DockerAdapter
 from app.services.stack_update import (
+    ProbeResult,
     StackUpdateService,
     _parse_probe,
     installed_version,
@@ -135,22 +139,6 @@ def test_output_without_any_object_is_a_failure_not_an_empty_reading() -> None:
     assert "not a git checkout" in result.error
 
 
-def test_no_branch_configured_means_the_checkout_decides(tmp_path: Path) -> None:
-    """The default that a real installation caught.
-
-    A fixed "main" looked like the careful choice - follow what was
-    configured, not what somebody moved the checkout to. On an installation
-    tracking dev it produced "the branch main does not exist on origin" on the
-    very first look, for an installation that was entirely up to date, and the
-    page said unreachable when nothing was wrong.
-
-    Empty now means the checkout decides, and the updater is asked without a
-    branch argument at all rather than with an empty one - which would have it
-    look up a branch called "" and fail in exactly the same misleading way.
-    """
-    assert Settings(project_dir=tmp_path).update_branch == ""
-
-
 def test_the_probe_falls_back_to_the_checkouts_own_branch() -> None:
     """With no branch asked for, what the updater reports is what counts."""
     output = (
@@ -240,3 +228,117 @@ def test_a_probe_from_an_older_updater_has_no_changelog() -> None:
     result = _parse_probe(output, fallback_branch="HEAD")
     assert result.changelog == ""
     assert result.checkout_version == ""
+
+
+# --- Update channels ---------------------------------------------------------
+
+
+def test_a_channel_behind_the_checkout_is_not_an_update() -> None:
+    """Development to stable: the newest release is older than the checkout.
+
+    The commits differ, which on its own reads as an update. Installing it
+    would be a downgrade whose migrations cannot run backwards, so the state
+    says the channel has not caught up instead.
+    """
+    assert (
+        state(
+            running="abc",
+            checkout="abc",
+            remote="old",
+            reachable=True,
+            relation="behind",
+        )
+        == "channel_behind"
+    )
+
+
+def test_a_commit_not_fetched_yet_is_still_offered() -> None:
+    """The probe could not fetch the tag, so it cannot tell.
+
+    Offered rather than hidden: the update fetches for itself, and the
+    updater refuses a target that does not contain the checkout before
+    anything moves.
+    """
+    assert (
+        state(
+            running="abc",
+            checkout="abc",
+            remote="def",
+            reachable=True,
+            relation="unknown",
+        )
+        == "update_available"
+    )
+
+
+def test_a_pending_rebuild_shows_even_when_the_channel_is_behind() -> None:
+    """The rebuild is something the operator can act on; the channel is not."""
+    assert (
+        state(
+            running="old",
+            checkout="new",
+            remote="older",
+            reachable=True,
+            relation="behind",
+        )
+        == "rebuild_pending"
+    )
+
+
+def test_the_probe_reports_channel_tag_and_relation() -> None:
+    output = (
+        '{"channel":"stable","branch":"main","version":"v0.2.0","head":"aaa",'
+        '"dirty":false,"remote_head":"bbb","relation":"newer","behind":3,'
+        '"ahead":0,"reachable":true,"error":"","commits":[],'
+        '"checkout_version":"0.1.0","changelog":""}'
+    )
+    result = _parse_probe(output, fallback_branch="main")
+    assert result.channel == "stable"
+    assert result.version == "v0.2.0"
+    assert result.relation == "newer"
+    assert result.branch == "main"
+
+
+def _reading(channel: str) -> ProbeResult:
+    return ProbeResult(
+        branch="main" if channel == "stable" else "dev",
+        head="aaa",
+        dirty=False,
+        remote_head="bbb",
+        reachable=True,
+        error="",
+        commits=[],
+        channel=channel,
+        version="v0.2.0" if channel == "stable" else "",
+        relation="newer",
+    )
+
+
+async def test_the_first_check_settles_the_default_channel(
+    settings: Settings, db: AsyncSession
+) -> None:
+    """Derived once from the checkout's branch, then kept.
+
+    Derived again on every check, moving the checkout to another branch on the
+    host would quietly change which versions the installation takes.
+    """
+    service = StackUpdateService(settings, DockerAdapter(settings.docker_socket))
+    assert await service.channel(db) is None
+
+    await service.record(db, _reading("stable"))
+    assert await service.channel(db) is UpdateChannel.STABLE
+
+    await service.record(db, _reading("development"))
+    assert await service.channel(db) is UpdateChannel.STABLE
+
+
+async def test_a_chosen_channel_is_not_overwritten_by_a_check(
+    settings: Settings, db: AsyncSession
+) -> None:
+    service = StackUpdateService(settings, DockerAdapter(settings.docker_socket))
+    await service.set_channel(db, UpdateChannel.PREVIEW, user_id=None)
+
+    row = await service.record(db, _reading("preview"))
+    assert await service.channel(db) is UpdateChannel.PREVIEW
+    assert row.channel == "preview"
+    assert row.remote_relation == "newer"
