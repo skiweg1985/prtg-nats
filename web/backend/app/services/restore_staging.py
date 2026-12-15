@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import functools
 import gzip
 import hashlib
 import os
@@ -18,11 +19,15 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from alembic.config import Config
 from alembic.script import ScriptDirectory
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
 from pydantic import BaseModel
+from sqlalchemy import create_engine
+from sqlalchemy import inspect as inspect_schema
 
+from alembic import command
 from app.core.config import Settings
 from app.core.errors import (
     ConflictError,
@@ -55,27 +60,6 @@ from app.services.runtime_export import (
 MAX_AGE = 3600
 logger = get_logger(__name__)
 UPLOAD_ID = r"^[0-9a-f]{32}$"
-# The first revision had all of these. Later revisions added tables and
-# columns; an older snapshot must still be able to run those migrations.
-INITIAL_TABLES = (
-    "alert",
-    "audit_event",
-    "deployment",
-    "deployment_target",
-    "job",
-    "job_event",
-    "job_step",
-    "login_attempt",
-    "probe_desired_state",
-    "probe_observed_state",
-    "probe_record",
-    "resource_lock",
-    "saved_view",
-    "session",
-    "setting",
-    "user_role",
-    "web_user",
-)
 ACTIVE_ADMIN = (
     "SELECT 1 FROM web_user u JOIN user_role r ON r.user_id = u.id "
     "WHERE u.is_active = 1 AND r.role COLLATE BINARY = :role "
@@ -144,7 +128,44 @@ def _validate_accounts(staged: Settings) -> None:
         _require_file(staged.auth_user_dir / f"{name}.auth")
 
 
-def _validate_snapshot(database: Path, *, at_head: bool) -> None:
+Schema = dict[str, frozenset[str]]
+
+
+def _model_schema() -> Schema:
+    return {
+        name: frozenset(column.name for column in table.columns)
+        for name, table in Base.metadata.tables.items()
+    }
+
+
+@functools.cache
+def _migrated_schema(revision: str) -> Schema:
+    """The tables and columns the migrations had built by this revision.
+
+    Replaying them is the only list that stays right for every revision in
+    between: a hand-kept one has to learn each new migration, and a snapshot
+    from a revision it forgot is either refused or let through half-built.
+    Columns a later revision dropped are part of the answer too, but a
+    snapshot that still has extra columns is fine, so only presence counts.
+    """
+    config = Config()
+    config.set_main_option("script_location", str(SCRIPT_LOCATION))
+    engine = create_engine("sqlite://")
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, revision)
+            schema = inspect_schema(connection)
+            return {
+                name: frozenset(column["name"] for column in schema.get_columns(name))
+                for name in schema.get_table_names()
+                if name != "alembic_version"
+            }
+    finally:
+        engine.dispose()
+
+
+def _validate_snapshot(database: Path, expected: Schema) -> None:
     # Inspect the WAL too, without opening the installation for writes or
     # letting an empty/foreign database fall through to first-run migrations.
     with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
@@ -164,8 +185,7 @@ def _validate_snapshot(database: Path, *, at_head: bool) -> None:
                 raise RestoreInvalidError(details="unexpected database trigger or view")
         if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
             raise RestoreInvalidError(details="web.db failed the integrity check")
-        tables = Base.metadata.tables
-        for name in tables if at_head else INITIAL_TABLES:
+        for name, required in expected.items():
             columns = {
                 row[0]
                 for row in db.execute(
@@ -174,17 +194,6 @@ def _validate_snapshot(database: Path, *, at_head: bool) -> None:
                     (name,),
                 )
             }
-            required = set(tables[name].columns.keys())
-            if not at_head and name == "probe_record":
-                required -= {
-                    "prtg_registered_at",
-                    "prtg_registered_by",
-                    "prtg_declined_object_ids",
-                    "prtg_status",
-                    "prtg_status_checked_at",
-                }
-            if not at_head and name == "probe_observed_state":
-                required.discard("refresh_due")
             if not columns.issuperset(required):
                 raise RestoreInvalidError(
                     details=f"missing or incomplete table: {name}"
@@ -523,9 +532,12 @@ class RestoreStaging:
             raise RestoreUnsupportedError()
         if database.is_file():
             # Unversioned create_all databases can only be adopted at head.
+            revision = manifest.schema_revision
             _validate_snapshot(
                 database,
-                at_head=manifest.schema_revision in (None, scripts.get_current_head()),
+                _model_schema()
+                if revision in (None, scripts.get_current_head())
+                else _migrated_schema(revision),
             )
         if not manifest.ca_sha256:
             raise RestoreInvalidError(details="cannot read CA fingerprint")
