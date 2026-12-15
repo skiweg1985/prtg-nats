@@ -1,7 +1,7 @@
 ---
 title: Retire the shell management layer
 role: developer
-updated: 2026-08-03
+updated: 2026-12-15
 status: accepted
 ---
 
@@ -77,3 +77,54 @@ feature: the E2E now exercises the exact code the web platform runs.
 configuration transaction in `app.ops` mirrors the rotation job's - because a
 job handler needs its job context and a CLI has none. Twenty lines, marked as
 such in both places.
+
+## Addendum 2026-12-15: the host CLI after the transition
+
+This addendum supersedes the host CLI part of the "remaining shell" list in
+[Decision](#decision). It describes the target, not the commands available
+today. Operators use the web interface for routine administration and the
+versioned API (`/api/v1`) for automation.
+
+The host still needs a way to bring the platform up and recover it when the
+web interface and API are unreachable. The target `prtg-nats` commands are:
+
+- First setup: `setup`, `setup-code`.
+- Compose stack: `start`, `stop`, `restart`, `status`, `logs`, `update`.
+- Emergencies: `renew-certificate` when a broken proxy certificate blocks
+  access, `reset-admin-password` to regain access and `restore` to recover
+  from a backup.
+- Command reference: `help`.
+
+`app.ops` will expose only bootstrap and emergency operations. The runtime
+volume remains the source of truth under
+[ADR 0002](0002-runtime-stays-the-source-of-truth.md). File formats stay the
+same.
+
+The host CLI will no longer open interactive SSH sessions as an administrator
+to roll out probes or measurement endpoints. The platform continues to speak
+the restricted SSH management protocol directly to the helpers, as described
+in [ADR 0001](0001-speak-the-probe-protocol-directly.md). The scripts that
+run on the remote machines stay:
+
+- Probes: `install-mpp.sh`, `libexec/mpp-config.sh`, `libexec/enroll-probe.sh`
+  and `libexec/prtg-nats-probe-helper`.
+- Measurement endpoints: `libexec/iperf-enroll.sh` and
+  `libexec/prtg-nats-iperf-helper`.
+
+### Transition
+
+Before removing any commands, inventory older installations and verify that
+the platform can handle each of these cases:
+
+- NATS accounts defined only in `nats-server.conf`, with no `auth-users/`.
+- iperf endpoint records missing `IPERF_MANAGED` or `IPERF_SSH_PORT`.
+- A missing management SSH key pair.
+
+The end-to-end rollout test will enroll a probe by invitation and manage it
+through the API so it exercises the same path as operators. For one release,
+each retired command will print where to perform the operation instead and
+exit with status 2.
+
+`self` and `completion` will retire last. `prtg-nats self install` wrote
+`source` lines into shell profiles, so `completions/prtg-nats.bash` will
+remain as a no-op during the transition to avoid errors at shell startup.

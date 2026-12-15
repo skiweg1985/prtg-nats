@@ -6,13 +6,17 @@ updated: 2026-12-15
 
 # Command reference
 
-What remains on the command line, and why. Regular administration happens in
-[the web interface](../web/install.md); the shell keeps three jobs:
+This page describes the commands available today. See the
+[ADR 0005 addendum](../architecture/decisions/0005-retire-the-shell-management-layer.md#addendum-2026-12-15-the-host-cli-after-the-transition)
+for the planned scope of the host CLI. For routine administration, use
+[the web interface](../web/install.md) or the [versioned API](api.md).
+
+The current CLI covers three tasks:
 
 1. **Bootstrap** - the things that must work before the platform runs:
    site settings, starting the stack.
-2. **Interactive SSH rollout** - installing a probe needs a bootstrap
-   password prompt and a host-key confirmation, which belong in a terminal.
+2. **Interactive SSH rollout** - the terminal prompts for a bootstrap
+   password and asks you to confirm the host key.
 3. **Recovery** - a thin wrapper over the same Python services the web
    platform runs, for when the platform itself is what broke.
 
@@ -68,7 +72,7 @@ log and an audit trail; see
 
 ## Probe rollout
 
-Unchanged, and staying: these need an interactive terminal.
+For new deployments, [enroll the probe by invitation](../getting-started/add-your-first-probe.md).
 
 | Command | What it does |
 | --- | --- |

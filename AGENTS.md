@@ -15,7 +15,7 @@ NATS server and the tooling around it.
 | Path | What lives there |
 | --- | --- |
 | `prtg-nats` | the only shell entry point; every command is dispatched here |
-| `libexec/` | internal shell implementation, not called directly |
+| `libexec/` | internal shell implementation, including scripts shipped to probes and measurement endpoints |
 | `install-mpp.sh` | runs on the probe, so it has to stand alone |
 | `sensors/` | monitoring scripts rolled out to probes, one directory each |
 | `config/` | templates rendered into the runtime volume during setup |
@@ -132,8 +132,7 @@ docker run --rm -v "$PWD:/repo:ro" aquasec/trivy:0.76.2 fs --include-dev-deps \
 ## Conventions
 
 **Shell.** `set -Eeuo pipefail`, shellcheck-clean, shared helpers in
-`libexec/common.sh`. The TUI needs `whiptail`; without the package
-`check-static.sh` skips the dialog layer silently.
+`libexec/common.sh`.
 
 **Python.** ruff with line length 88, mypy in strict mode, pytest with
 `asyncio_mode = auto`. A change to a model needs an Alembic migration in the
