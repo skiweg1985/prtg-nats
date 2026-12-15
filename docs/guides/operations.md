@@ -35,7 +35,22 @@ the bcrypt hash from `conf/nats-server.conf` at startup or before the first
 account change. The PRTG core keeps its password. If you see
 `nats.registry_conflict`, compare the accounts in that file with
 `credentials/` and `auth-users/`. Restore inconsistent files from the same
-backup. A custom permissions block cannot be converted automatically.
+backup. A custom permissions block cannot be converted automatically. Keep
+only account files in `credentials/*.env`. Each `auth-users/USER.auth` must
+contain one line: username, one tab and the bcrypt hash, without extra spaces.
+
+Each account change takes a snapshot under `archive/` first. If adding a
+probe on an older version removed the core login, look for the matching
+`archive/*-user-add-*/nats-server.conf`. Stop account changes and back up the
+current runtime before repairing it. Check the original core username and
+hash against the saved `credentials/prtg-nats.env`. Restore that account in
+both `conf/nats-server.conf` and `auth-users/USER.auth` (mode `0600`), keeping
+the newer probe accounts. Do not copy the whole old configuration over them.
+Restart NATS and verify the core and probe connections. If the original
+credentials cannot be verified, restore a consistent backup instead.
+
+The API rolls back an interrupted account write at startup or before the
+next account change. Leave `.nats-account-pending` in place for this check.
 
 For an iperf endpoint marked **Management unknown**, open **Adopt endpoint**.
 Choose **Mark as external** to manage the host yourself. If the host already
@@ -44,6 +59,8 @@ Otherwise choose **Set up management access**, confirm
 the SSH host keys and sign in once. The platform checks the measurement
 user, port and public key before it enables password changes. All three
 options keep the measurement password, public key and assigned probes.
+If the endpoint has no saved public key (`.pem`), the platform cannot verify
+the host. Restore the matching public key or manage the endpoint externally.
 
 ## Set up the command line
 

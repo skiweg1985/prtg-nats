@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import bcrypt
 import pytest
@@ -40,6 +43,24 @@ def legacy(settings: Settings) -> str:
     ):
         path.touch()
     return hashed
+
+
+async def test_api_startup_recovers_shell_login_and_management_key(
+    settings: Settings, legacy: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.main import create_app
+
+    for worker in ("InventorySync", "JobRunner", "UpdateCheck", "SensorLogCleanup"):
+        monkeypatch.setattr(f"app.main.{worker}.start", AsyncMock())
+    config = settings.runtime_dir / "conf/nats-server.conf"
+    original = config.read_bytes()
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        entry = settings.auth_user_dir / "prtg-nats.auth"
+        assert entry.read_text() == f"prtg-nats\t{legacy}\n"
+        assert config.read_bytes() == original
+        assert settings.ssh_key_path.is_file()
+        assert settings.ssh_key_path.with_suffix(".pub").is_file()
 
 
 @pytest.mark.parametrize("startup", [False, True])
@@ -90,6 +111,80 @@ def test_single_authorization_pair_survives_the_first_rotation_snapshot(
     assert len(snapshots) == 1
     assert snapshots[0].read_text() == f"prtg-nats\t{legacy}\n"
     assert legacy not in config.read_text()
+
+
+@pytest.mark.parametrize("operation", ["add", "rotate", "delete"])
+def test_failed_config_write_leaves_accounts_usable(
+    settings: Settings, legacy: str, operation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nats = NatsRuntime(settings)
+    password = nats.create_account("probe-1")
+    before = nats.render_server_config()
+
+    def fail(config: str) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nats, "_write_server_config", fail)
+        with pytest.raises(OSError, match="disk full"):
+            if operation == "add":
+                nats.create_account("probe-2")
+            elif operation == "rotate":
+                nats.rotate_account("probe-1")
+            else:
+                nats.delete_account("probe-1")
+    assert nats.read_password("probe-1") == password
+    assert nats.render_server_config() == before
+    assert not nats.account_exists("probe-2")
+    assert nats.rotate_account("probe-1") != password
+
+
+def test_restart_after_kill_between_credential_and_auth_writes(
+    settings: Settings, legacy: str
+) -> None:
+    nats = NatsRuntime(settings)
+    nats.ensure_auth_registry()
+    original = nats.read_password("prtg-nats")
+    # A raised exception would run the context manager's rollback.
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os
+from app.core.config import get_settings
+from app.infrastructure.nats_runtime import NatsRuntime
+nats = NatsRuntime(get_settings())
+nats._write_auth_file = lambda *args: os._exit(42)
+nats.rotate_account('prtg-nats')
+""",
+        ],
+        check=False,
+    )
+    assert process.returncode == 42
+    assert nats.read_password("prtg-nats") != original
+    NatsRuntime(settings).ensure_auth_registry()
+    assert nats.read_password("prtg-nats") == original
+    assert legacy in nats.render_server_config()
+
+
+def test_previously_lost_core_account_is_not_silently_recreated(
+    settings: Settings, legacy: str
+) -> None:
+    nats = NatsRuntime(settings)
+    nats.create_account("probe-1")
+    config = settings.runtime_dir / "conf/nats-server.conf"
+    (settings.auth_user_dir / "prtg-nats.auth").unlink()
+    probe_hash = (settings.auth_user_dir / "probe-1.auth").read_text().split()[1]
+    config.write_text(f'authorization {{ user: "probe-1" password: "{probe_hash}" }}')
+    before = config.read_bytes()
+    with pytest.raises(NatsRegistryConflictError):
+        nats.ensure_auth_registry()
+    with pytest.raises(NatsRegistryConflictError):
+        nats.create_account("probe-2")
+    assert config.read_bytes() == before
+    assert not nats.account_exists("probe-2")
+    assert RuntimeFileStore(settings).health().state == "partial"
 
 
 def test_custom_shell_username_uses_the_original_credential_file(

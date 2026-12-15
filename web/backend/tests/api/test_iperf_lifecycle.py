@@ -286,21 +286,29 @@ async def test_shell_endpoint_adoption_keeps_the_measurement_and_its_holders(
 
 
 @pytest.mark.parametrize("answer", [ENDPOINT_INFO, ProbeRejectedError()])
+@pytest.mark.parametrize("reinstall", [False, True])
 async def test_missing_helper_or_mismatched_key_does_not_grant_management(
     client: AsyncClient,
     settings: Settings,
     shell_endpoint: Path,
     transport: ScriptedTransport,
     answer: object,
+    installer: RecordingInstaller,
+    reinstall: bool,
 ) -> None:
     await _sign_in(client)
     before = shell_endpoint.read_bytes()
     transport.responses["endpoint-info"] = answer
-    response = await client.post(
-        "/api/v1/iperf-endpoints/berlin/adopt", json={"mode": "verify"}
-    )
+    if reinstall:
+        accepted = await _provision(client, takeover=True)
+    else:
+        response = await client.post(
+            "/api/v1/iperf-endpoints/berlin/adopt", json={"mode": "verify"}
+        )
+        accepted = response.json()
     await _drain(*_build_runner(settings, transport))
-    job = (await client.get(f"/api/v1/jobs/{response.json()['job_id']}")).json()
+    job = (await client.get(f"/api/v1/jobs/{accepted['job_id']}")).json()
+    assert len(installer.calls) == int(reinstall)
     assert job["error_code"] == "iperf.access_unverified"
     assert transport.commands() == ["endpoint-info"]
     assert shell_endpoint.read_bytes() == before

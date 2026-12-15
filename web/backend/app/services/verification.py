@@ -213,7 +213,11 @@ class StackVerification:
             return CheckResult("nats_login", False, "NATS_FQDN is not configured")
         try:
             nats = NatsRuntime(self._settings)
-            username = next(a.username for a in nats.list_accounts() if a.is_shared)
+            username = next(
+                (a.username for a in nats.list_accounts() if a.is_shared), None
+            )
+            if username is None:
+                return CheckResult("nats_login", False, "shared NATS account missing")
             password = nats.read_password(username)
         except Exception as exc:
             return CheckResult("nats_login", False, f"no shared credentials: {exc}")

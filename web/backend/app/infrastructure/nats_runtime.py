@@ -15,6 +15,7 @@ import fcntl
 import re
 import secrets
 import shutil
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -39,6 +40,20 @@ BCRYPT_PATTERN = re.compile(r"^\$2[abxy]\$[0-9]{2}\$[./A-Za-z0-9]{53}$")
 BCRYPT_ROUNDS = 11
 
 AUTH_PLACEHOLDER = "@@NATS_AUTH_USERS@@"
+
+
+def _replace_private(path: Path, content: str) -> None:
+    # Never truncate the live file: the undo log keeps its previous inode.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(content.encode("utf-8"))
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
 
 # Only the subset the shell and the platform emit. In particular, a custom
 # permissions block cannot be represented in a two-column .auth file.
@@ -109,6 +124,7 @@ class NatsRuntime:
         self._settings = settings
         self._runtime = RuntimeFileStore(settings)
         self._config = settings.runtime_dir / "conf" / "nats-server.conf"
+        self._pending = settings.runtime_dir / ".nats-account-pending"
 
     # --- Reading ------------------------------------------------------------
 
@@ -147,16 +163,12 @@ class NatsRuntime:
             "NATS_CA_PATH=/etc/paessler/mpprobe/certs/nats-docker-ca.pem\n"
         )
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.touch(mode=0o600, exist_ok=True)
-        path.chmod(0o600)
-        path.write_text(content, encoding="utf-8")
+        _replace_private(path, content)
 
     def _write_auth_file(self, path: Path, username: str, password_hash: str) -> None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.parent.chmod(0o700)
-        path.touch(mode=0o600, exist_ok=True)
-        path.chmod(0o600)
-        path.write_text(f"{username}\t{password_hash}\n", encoding="utf-8")
+        _replace_private(path, f"{username}\t{password_hash}\n")
 
     # --- Server configuration ----------------------------------------------
 
@@ -236,11 +248,57 @@ class NatsRuntime:
         lock.touch(mode=0o600, exist_ok=True)
         with lock.open("r") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
+            self._undo_interrupted_change()
             yield self._checked_registry(migrate=True)
+
+    def _undo_interrupted_change(self) -> None:
+        if not self._pending.is_dir():
+            return
+        for saved in self._pending.iterdir():
+            if saved.name == self._config.name:
+                path = self._config
+            elif saved.suffix == ".env" and NATS_USERNAME_PATTERN.fullmatch(saved.stem):
+                path = self._settings.credential_dir / saved.name
+            elif saved.suffix == ".auth" and NATS_USERNAME_PATTERN.fullmatch(
+                saved.stem
+            ):
+                path = self._settings.auth_user_dir / saved.name
+            else:
+                raise NatsRegistryConflictError(details="invalid account undo record")
+            # Validated account files are never empty. A zero-byte marker
+            # means that the interrupted operation created this file.
+            if saved.stat().st_size == 0:
+                path.unlink(missing_ok=True)
+            else:
+                saved.replace(path)
+            # Renaming a hard link over the same inode is a no-op.
+            saved.unlink(missing_ok=True)
+        self._pending.rmdir()
+
+    @contextmanager
+    def _account_change(self, credential: Path, auth: Path) -> Iterator[None]:
+        # Publish the entire undo log before the first change. Hard links on
+        # the runtime volume allow rollback even when a write fills the disk.
+        with tempfile.TemporaryDirectory(dir=self._settings.runtime_dir) as tmp:
+            undo = Path(tmp) / "undo"
+            undo.mkdir(mode=0o700)
+            for path in (credential, auth, self._config):
+                saved = undo / path.name
+                if path.exists():
+                    saved.hardlink_to(path)
+                else:
+                    saved.touch(mode=0o600)
+            undo.rename(self._pending)
+            try:
+                yield
+                self._pending.rename(undo)
+            except BaseException:
+                self._undo_interrupted_change()
+                raise
 
     def ensure_auth_registry(self) -> None:
         """Recover the single shell account at startup, without a config reload."""
-        if self._config.is_file():
+        if self._config.is_file() or self._pending.is_dir():
             with self._locked_registry():
                 pass
 
@@ -289,9 +347,7 @@ class NatsRuntime:
         path = self._config
         path.parent.mkdir(parents=True, exist_ok=True)
         path.parent.chmod(0o755)
-        path.touch(mode=0o600, exist_ok=True)
-        path.chmod(0o600)
-        path.write_text(config, encoding="utf-8")
+        _replace_private(path, config)
 
     # --- Account operations -------------------------------------------------
 
@@ -323,13 +379,11 @@ class NatsRuntime:
         password = generate_password()
         entries[username] = hash_password(password)
         config = self._render(entries)
-        self._write_credential_file(path, username, password)
-        self._write_auth_file(
-            self._settings.auth_user_dir / f"{username}.auth",
-            username,
-            entries[username],
-        )
-        self._write_server_config(config)
+        auth = self._settings.auth_user_dir / f"{username}.auth"
+        with self._account_change(path, auth):
+            self._write_credential_file(path, username, password)
+            self._write_auth_file(auth, username, entries[username])
+            self._write_server_config(config)
         return password
 
     def is_last_account(self, username: str) -> bool:
@@ -362,9 +416,11 @@ class NatsRuntime:
             self._snapshot(f"user-delete-{username}")
             del entries[username]
             config = self._render(entries)
-            path.unlink()
-            (self._settings.auth_user_dir / f"{username}.auth").unlink()
-            self._write_server_config(config)
+            auth = self._settings.auth_user_dir / f"{username}.auth"
+            with self._account_change(path, auth):
+                path.unlink()
+                auth.unlink()
+                self._write_server_config(config)
 
     def read_password(self, username: str) -> str:
         """The cleartext password, for the deployment path and for an audited
