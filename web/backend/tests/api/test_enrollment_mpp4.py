@@ -179,12 +179,14 @@ async def test_a_4x_invitation_without_a_core_is_refused(
     assert (await client.get("/api/v1/probes/enrollment/tokens")).json() == []
 
 
+@pytest.mark.parametrize("bootstrap", [False, True])
 async def test_tunnel_only_needs_core_ip_even_with_a_core_url(
     client: AsyncClient,
     app: Any,
     settings: Settings,
     project_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
+    bootstrap: bool,
 ) -> None:
     drop_core_address(project_dir, monkeypatch)
     await _sign_in(client)
@@ -192,20 +194,28 @@ async def test_tunnel_only_needs_core_ip_even_with_a_core_url(
     configure_core(settings)
     OverlayRuntime(settings).write_settings(
         OverlaySettings(
-            enabled=True, endpoint_host="vpn.example.test", default_mode="on"
+            enabled=True,
+            endpoint_host="vpn.example.test",
+            default_mode="auto" if bootstrap else "on",
         )
     )
     seen = stub_checker(app, AdapterState.READY)
     body = (await client.get("/api/v1/probes/enrollment/mpp4")).json()
-    assert body["adapter"] == "tunnel_unconfigured"
+    assert body["adapter"] == ("ready" if bootstrap else "tunnel_unconfigured")
+    assert body["overlay_routes_core"] is False
     assert body["recommended_major"] == 3
-    assert not seen
+    assert bool(seen) == bootstrap
     response = await client.post(
         "/api/v1/probes/enrollment/tokens",
-        json={"nats_username": "mpp-berlin", "mpp_major": 4},
+        json={
+            "nats_username": "mpp-berlin",
+            "mpp_major": 4,
+            "overlay_bootstrap": bootstrap,
+        },
     )
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "probe.tunnel_core_missing"
+    assert (await client.get("/api/v1/probes/enrollment/tokens")).json() == []
 
 
 async def test_only_3_and_4_are_generations(

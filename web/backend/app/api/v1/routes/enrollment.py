@@ -439,7 +439,12 @@ async def create_probe_invitation(
     # A 4.x probe is provisioned with the core's address. Without one the
     # invitation could only end in a failed job on the far side.
     if payload.mpp_major == 4:
-        require_core_target(settings, tunnel_only=enrollment_requires_tunnel(settings))
+        # Tunnel bootstrap always provisions in mode 'on', even on auto sites.
+        require_core_target(
+            settings,
+            tunnel_only=payload.overlay_bootstrap
+            or enrollment_requires_tunnel(settings),
+        )
 
     issued = await enrollment.issue(
         EnrolmentTarget(

@@ -6,6 +6,7 @@ import { useAuth } from '@/app/providers'
 import { Spinner } from '@/components/ui/primitives'
 
 const MAJORS: MppMajor[] = [4, 3]
+type Unavailable = 'tunnel_unconfigured' | 'not_configured' | undefined
 
 /**
  * Which prtgmpprobe generation a new probe starts on, with the reason beside
@@ -29,7 +30,7 @@ export function MppGenerationChoice({
   onChange: (major: MppMajor) => void
   readiness: Mpp4Readiness | undefined
   pending: boolean
-  unavailable: boolean
+  unavailable: Unavailable
 }) {
   const { t } = useTranslation()
 
@@ -39,7 +40,7 @@ export function MppGenerationChoice({
         {t('probes.enroll.generation.legend')}
       </legend>
       {MAJORS.map((major) => {
-        const disabled = major === 4 && unavailable
+        const disabled = major === 4 && unavailable !== undefined
         return (
           <label
             key={major}
@@ -64,7 +65,7 @@ export function MppGenerationChoice({
           </label>
         )
       })}
-      <ReadinessNote readiness={readiness} pending={pending} chosen={value} />
+      <ReadinessNote readiness={readiness} pending={pending} chosen={value} unavailable={unavailable} />
     </fieldset>
   )
 }
@@ -73,10 +74,12 @@ function ReadinessNote({
   readiness,
   pending,
   chosen,
+  unavailable,
 }: {
   readiness: Mpp4Readiness | undefined
   pending: boolean
   chosen: MppMajor | null
+  unavailable: Unavailable
 }) {
   const { t } = useTranslation()
   const { can } = useAuth()
@@ -99,14 +102,14 @@ function ReadinessNote({
   }
 
   const lines: string[] = []
-  if (readiness.adapter === 'tunnel_unconfigured') {
+  if (unavailable === 'tunnel_unconfigured') {
     return (
       <p className="text-ink-3 text-xs">
         {t('errors.probe.tunnel_core_missing')} {t('errors.probe.tunnel_core_missing.action')}
       </p>
     )
   }
-  if (readiness.adapter === 'not_configured') {
+  if (unavailable === 'not_configured') {
     return (
       <p className="text-ink-3 text-xs">
         {t('probes.enroll.generation.notConfigured')}{' '}

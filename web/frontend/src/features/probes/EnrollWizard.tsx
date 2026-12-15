@@ -303,15 +303,21 @@ function InvitationForm({
     initial?.mpp_major ?? null,
   )
   const readiness = useMpp4Readiness()
-  const recommended = readiness.data?.recommended_major ?? 3
-  const unavailable = readiness.data?.adapter === 'not_configured'
-    || readiness.data?.adapter === 'tunnel_unconfigured'
-  const mppMajor: MppMajor = unavailable ? 3 : (chosenMajor ?? recommended)
   // Only offered where there is a tunnel to enrol over. Without an overlay the
   // server refuses the request anyway, and a checkbox that cannot be ticked
   // usefully is a question nobody should be asked.
   const overlay = useOverlay()
   const overlayEnabled = overlay.data?.enabled ?? false
+  const tunnelOnly = overlayEnabled && overlayBootstrap
+  const adapter = tunnelOnly && readiness.data?.overlay_routes_core === false
+    ? 'tunnel_unconfigured'
+    : readiness.data?.adapter
+  const unavailable = adapter === 'not_configured' || adapter === 'tunnel_unconfigured'
+    ? adapter
+    : undefined
+  const mppMajor: MppMajor = unavailable
+    ? 3
+    : (chosenMajor ?? readiness.data?.recommended_major ?? 3)
 
   const existing = accounts.find((account) => account.username === username)
   // An account that belongs to an enrolled probe can be enrolled again - the
@@ -348,7 +354,7 @@ function InvitationForm({
             // 4.x always needs the repository; the bootstrap sets it up
             // either way, and the invitation should not say otherwise.
             install_package: mppMajor === 4 || installPackage,
-            overlay_bootstrap: overlayEnabled && overlayBootstrap,
+            overlay_bootstrap: tunnelOnly,
             mpp_major: mppMajor,
             ttl_minutes: ttl,
           })
@@ -408,7 +414,7 @@ function InvitationForm({
             onChange={setOverlayBootstrap}
           />
         ) : null}
-        {overlayEnabled && overlayBootstrap ? (
+        {tunnelOnly ? (
           <Banner tone="warn">
             {t('probes.enroll.fields.overlayBootstrapWarning')}
           </Banner>

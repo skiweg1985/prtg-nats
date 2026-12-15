@@ -637,6 +637,9 @@ so every probe has a way to the adapter through this host; otherwise `3`.
 When new probes must use the tunnel and `PRTG_CORE_IP` is missing, the
 adapter state is `tunnel_unconfigured`. A 4.x invitation is then refused
 with `probe.tunnel_core_missing` (HTTP 409).
+An explicit `overlay_bootstrap` also forces tunnel mode, even on an `auto`
+site. It requires `overlay_routes_core` for 4.x regardless of the adapter
+check from the server.
 
 The creation response for both probes and iperf endpoints carries two SHA-256
 values. `ca_fingerprint` identifies the CA certificate (DER). It matches the

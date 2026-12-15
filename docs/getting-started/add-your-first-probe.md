@@ -71,7 +71,8 @@ wizard says what 4.x is missing; you can still choose it. Without a PRTG core
 
 With the overlay set to `on`, the probe must reach the adapter through the
 tunnel. Set `PRTG_CORE_IP` on the server so the hub can forward that traffic.
-The probe will not fall back to a direct connection in this mode.
+The probe will not fall back to a direct connection in this mode. Choosing
+to enroll through the tunnel forces `on` even if the site defaults to `auto`.
 
 For 4.x the command registers the Paessler repository but installs no
 package, and no NATS account is created. The enrollment job checks the way

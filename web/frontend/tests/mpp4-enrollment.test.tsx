@@ -225,6 +225,28 @@ describe('choosing the probe software for a new probe', () => {
     expect(radio3()).toBeChecked()
   })
 
+  it('requires a routed core only while tunnel bootstrap overrides auto', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    server.use(http.get('/api/v1/overlay', () =>
+      HttpResponse.json({ enabled: true, default_mode: 'auto', peers: [] }),
+    ))
+    answer = () => HttpResponse.json(readiness({
+      overlay_routes_core: false, recommended_major: 3,
+    }))
+    wrapWizard()
+    await screen.findByText(generation.readyWithoutOverlay)
+    await user.click(radio4())
+    const tunnel = await screen.findByLabelText(en.probes.enroll.fields.overlayBootstrap, FIELD)
+    await user.click(tunnel)
+    expect(radio4()).toBeDisabled()
+    expect(screen.getByText(/Set PRTG_CORE_IP/)).toBeVisible()
+    await user.click(tunnel)
+    expect(radio4()).toBeEnabled()
+    expect(radio4()).toBeChecked()
+    expect(screen.queryByText(/Set PRTG_CORE_IP/)).toBeNull()
+  })
+
   it('takes 4.x off the table without a PRTG core', async () => {
     await changeLanguage('en')
     answer = () =>
