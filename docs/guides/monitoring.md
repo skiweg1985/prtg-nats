@@ -140,12 +140,20 @@ of falsely reporting the whole fleet as disconnected.
 
 Under **Probes**, switch from **List** to **Topology** to see the fleet as a
 graph. Each probe lies around the target it talks to: a 3.x probe around the
-NATS hub, a 4.x probe around the PRTG core. The colour of a probe is its
-status, and a probe with more sensors is drawn slightly larger. Select a probe
-to see its status and measure its current path. **Trace path** sends a marker
-along its link, and a confirmed break stops the marker. Double-click a probe
-to move the view to it, and use **Fit to view** to bring the fleet back into
-view. Without WebGL 2 the list stays available.
+NATS hub, a 4.x probe around the PRTG core. A probe that has reported neither
+a version nor a session has no known target; it waits in a row in front of
+the graph, without a link. The colour of a probe is its status, and a probe
+with more sensors is drawn slightly larger. A probe whose observation is out
+of date keeps its colour and turns pale.
+
+Search and the status filter apply to the graph; the other filters of the
+list do not. Select a probe to see its status and measure its current path.
+**Trace path** sends a marker along its link in the colour of the link: blue
+on a confirmed connection, grey where nothing confirms it, and red up to the
+gap of a reported disconnection. The marker follows the drawing and measures
+nothing itself. Double-click a probe to move the view to it, and use **Fit to
+view** to bring the fleet back into view. Without WebGL 2 the list stays
+available.
 
 ### Topology data sources and gaps
 

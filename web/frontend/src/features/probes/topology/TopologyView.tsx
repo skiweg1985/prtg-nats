@@ -1,5 +1,5 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { CircleCheck, CircleDashed, CircleHelp, CircleX, Crosshair, Maximize, Minus, Pause, Play, Plus, RotateCcw, TriangleAlert } from 'lucide-react'
+import { CircleCheck, CircleDashed, CircleX, Crosshair, Maximize, Minus, Pause, Play, Plus, RotateCcw, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSystemStatus } from '@/api/hooks'
 import type { ProbeStatus, ProbeSummary } from '@/api/types'
@@ -49,19 +49,21 @@ export class SceneBoundary extends Component<{ children: ReactNode; onFailure: (
 
 interface Props {
   fleet: ProbeSummary[]
-  filtered: ProbeSummary[]
   nameOf: (p: ProbeSummary) => string
   onFailure: () => void
 }
 
-export default function TopologyView({ fleet, filtered, nameOf, onFailure }: Props) {
+export default function TopologyView({ fleet, nameOf, onFailure }: Props) {
   const { t } = useTranslation()
   const { resolved } = useTheme()
   const { can } = useAuth()
   const system = useSystemStatus(can('system.read'))
   const { params, update } = useUrlState()
   const q = params.get('q') ?? ''
-  const status = params.getAll('status')
+  // Search and status are the filters this view can show. The list has more;
+  // applying those here would thin out the graph without saying why.
+  const status = params.getAll('status').filter((s): s is ProbeStatus => s in marks)
+  const statusKey = status.join(' ')
   const [selected, setSelected] = useState<string | null>(null)
   const [hover, setHover] = useState<string | null>(null)
   const [command, send] = useState<CameraRequest>({ action: 'reset' })
@@ -78,43 +80,49 @@ export default function TopologyView({ fleet, filtered, nameOf, onFailure }: Pro
     const frame = requestAnimationFrame(() => setColors(gpuColors(resolved === 'dark')))
     return () => cancelAnimationFrame(frame)
   }, [resolved])
-  const seats = useRef({ taken: new Map<string, { group: Group; index: number }>(), next: { nats: 0, core: 0, none: 0 } })
+  const seats = useRef({ taken: new Map<string, number>(), next: { nats: 0, core: 0, none: 0 } })
   const nodes = useMemo(() => {
     const sorted = [...fleet].sort((a, b) => a.id.localeCompare(b.id))
-    // A probe keeps its seat until it changes its peer, e.g. after a 4.x
-    // migration; then it moves to the other cluster once.
-    for (const p of sorted) {
-      const group = probeLink(p).target ?? 'none'
-      if (seats.current.taken.get(p.id)?.group !== group) seats.current.taken.set(p.id, { group, index: seats.current.next[group]++ })
+    // A probe has one seat in every cluster it has been in. It moves when its
+    // peer changes, e.g. after a 4.x migration, and returns to its old seat if
+    // it changes back, so a flapping connection cannot grow a cluster.
+    const seatOf = (p: ProbeSummary) => {
+      const group: Group = probeLink(p).target ?? 'none'
+      const key = `${group}/${p.id}`
+      if (!seats.current.taken.has(key)) seats.current.taken.set(key, seats.current.next[group]++)
+      return { group, index: seats.current.taken.get(key)! }
     }
+    const seated = new Map(sorted.map((p) => [p.id, seatOf(p)]))
     const plan = clusterPlan(seats.current.next.nats, seats.current.next.core)
     const result: TopologyNode[] = [
       { id: 'nats', name: t('topology.nats'), position: plan.nats, radius: 0.44, edge: 'unknown', reach: plan.natsReach },
       { id: 'core', name: t('topology.core'), position: plan.core, radius: 0.44, edge: 'unknown', reach: plan.coreReach },
     ]
-    const matching = new Set(filtered.map((row) => row.id))
     const term = q.trim().toLowerCase()
     for (const p of sorted) {
       const name = nameOf(p)
       const searchable = [name, p.host, p.nats_username, p.probe_name, p.display_name].join(' ')
-      if (!matching.has(p.id) || !searchable.toLowerCase().includes(term)) continue
-      const seat = seats.current.taken.get(p.id)!
+      if ((statusKey && !statusKey.split(' ').includes(p.status)) || !searchable.toLowerCase().includes(term)) continue
+      const seat = seated.get(p.id)!
       result.push({ id: p.id, name, probe: p, position: clusterSeat(plan, seat.group, seat.index), radius: 0.32, ...probeLink(p) })
     }
     return result
-  }, [fleet, filtered, nameOf, q, t])
+  }, [fleet, statusKey, nameOf, q, t])
   const picked = nodes.find((n) => n.id === selected)
   const hot = nodes.find((n) => n.id === hover)
+  // A trace belongs to one selection. Kept past it, it would play again
+  // whenever its probe is picked the next time.
+  const choose = useCallback((id: string | null) => { setSelected(id); setTrace(null) }, [])
   const select = useCallback((id: string, focus = false) => {
-    setSelected(id)
+    choose(id)
     send({ action: focus ? 'focus' : 'select', id })
-  }, [])
+  }, [choose])
   useEffect(() => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const updateMotion = () => setReduced(motion.matches)
     const onVisibility = () => setVisible(!document.hidden)
     const onFull = () => setFull(document.fullscreenElement === host.current)
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setSelected(null); setHover(null) } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { choose(null); setHover(null) } }
     updateMotion()
     motion.addEventListener('change', updateMotion)
     document.addEventListener('keydown', onKey)
@@ -126,13 +134,15 @@ export default function TopologyView({ fleet, filtered, nameOf, onFailure }: Pro
       document.removeEventListener('visibilitychange', onVisibility)
       document.removeEventListener('fullscreenchange', onFull)
     }
-  }, [])
+  }, [choose])
   const count = nodes.length - 2
   return <div ref={host} className="border-rule rounded-card bg-surface flex min-h-0 flex-col overflow-hidden border fullscreen:h-screen">
     <div className="border-rule flex flex-wrap items-center gap-2 border-b px-3 py-2">
       <div className="min-w-24 max-w-48 flex-1"><Input className="w-full min-w-0" type="search" aria-label={t('common.search')} placeholder={t('common.search')} value={q} onChange={(e) => update({ q: e.target.value })} /></div>
-      <div className="max-w-44"><Select aria-label={t('probes.columns.status')} value={status.length === 1 ? status[0] : ''} onChange={(e) => update({ status: e.target.value || null })}>
+      <div className="max-w-44"><Select aria-label={t('probes.columns.status')} value={status.length > 1 ? '*' : status[0] ?? ''} onChange={(e) => { if (e.target.value !== '*') update({ status: e.target.value || null }) }}>
         <option value="">{t('topology.allStates')}</option>
+        {/* Several states can come along from the list; the choice names them. */}
+        {status.length > 1 && <option value="*">{status.map((s) => t(`status.probe.${s}`)).join(', ')}</option>}
         {(Object.keys(marks) as ProbeStatus[]).map((s) => <option key={s} value={s}>{t(`status.probe.${s}`)}</option>)}
       </Select></div>
       <span className="text-ink-2 ml-auto text-xs">{t('topology.count', { count })}</span>
@@ -145,13 +155,13 @@ export default function TopologyView({ fleet, filtered, nameOf, onFailure }: Pro
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           {nodes.map((n) => {
             const p = n.probe
-            const Mark = p?.stale ? CircleHelp : p ? marks[p.status] : null
-            const state = p ? t(p.stale ? 'probes.live.unknown' : `status.probe.${p.status}`) : ''
+            const Mark = p ? marks[p.status] : null
+            const state = p ? t(`status.probe.${p.status}`) : ''
             return <button key={n.id} ref={(el) => { if (el) labels.current.set(n.id, el); else labels.current.delete(n.id) }}
               className={`pointer-events-auto absolute top-0 left-0 flex max-w-48 cursor-pointer items-center gap-1 whitespace-nowrap border-rule bg-surface/90 text-ink rounded-inset border px-1.5 py-0.5 text-sm ${p ? 'font-medium' : 'font-display font-semibold'}`}
               style={{ visibility: 'hidden' }} aria-label={[n.name, state].filter(Boolean).join(', ')} aria-pressed={n.id === selected}
               onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(n.id)} onBlur={() => setHover(null)} onClick={() => select(n.id)} onDoubleClick={() => select(n.id, true)}>
-              {Mark && p && <Mark size={13} className={p.stale ? 'text-neutral' : tones[p.status]} />}<span className="truncate">{n.name}</span>
+              {Mark && p && <Mark size={13} className={tones[p.status]} />}<span className="truncate">{n.name}</span>
             </button>
           })}
         </div>
@@ -167,7 +177,7 @@ export default function TopologyView({ fleet, filtered, nameOf, onFailure }: Pro
       </div>
       {picked && <TopologyPanel node={picked} system={system.data} rate={picked.probe && picked.target === 'nats' ? rates?.get(picked.probe.nats_username) : undefined}
         onTrace={picked.target ? () => { setTrace({ id: picked.id, sequence: performance.now() }); send({ action: 'select', id: picked.id }) } : undefined}
-        coreCount={fleet.filter((p) => probeLink(p).target === 'core').length} onClose={() => setSelected(null)} />}
+        coreCount={fleet.filter((p) => probeLink(p).target === 'core').length} onClose={() => choose(null)} />}
     </div>
   </div>
 }

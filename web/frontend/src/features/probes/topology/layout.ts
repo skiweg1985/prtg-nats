@@ -26,6 +26,8 @@ export function probeLink(probe: ProbeSummary): Pick<TopologyNode, 'edge' | 'tar
   if (packageMajor(probe.package_version) === 3 || probe.nats_connection === 'connected') {
     return { target: 'nats', edge: probe.nats_connection }
   }
+  // No version and no session: nothing says whether this probe would talk to
+  // NATS or to the Core, so it gets no link rather than a guessed one.
   return { edge: 'unknown' }
 }
 

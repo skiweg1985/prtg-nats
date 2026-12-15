@@ -342,7 +342,7 @@ export function ProbeListPage() {
       )}
 
       {topology ? <Suspense fallback={<Skeleton className="h-96" />}>
-        {isLoading ? <Skeleton className="h-96" /> : <TopologyView fleet={data ?? []} filtered={rows} nameOf={nameOf} onFailure={() => setUnavailable(true)} />}
+        {isLoading ? <Skeleton className="h-96" /> : <TopologyView fleet={data ?? []} nameOf={nameOf} onFailure={() => setUnavailable(true)} />}
       </Suspense> : <DataTable
         rows={data ? rows : undefined}
         columns={columns}

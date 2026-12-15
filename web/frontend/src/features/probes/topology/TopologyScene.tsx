@@ -47,6 +47,9 @@ function Rig({ nodes, selected, hover, command, labels, reduced, onFailure }: Sc
   homeDistance.current = distance
   const currentNodes = useRef(nodes)
   currentNodes.current = nodes
+  // Read when a command arrives. Pausing must not run the last one again.
+  const still = useRef(reduced)
+  still.current = reduced
   useEffect(() => {
     const canvas = gl.domElement
     canvas.addEventListener('webglcontextlost', onFailure)
@@ -58,7 +61,7 @@ function Rig({ nodes, selected, hover, command, labels, reduced, onFailure }: Sc
     const initial = last.current === null
     const repeated = command === last.current
     last.current = command
-    const smooth = !reduced && !initial
+    const smooth = !still.current && !initial
     const d = homeDistance.current
     const n = currentNodes.current.find((entry) => entry.id === command.id)
     if (command.action === 'reset' || (initial && !n)) {
@@ -76,7 +79,7 @@ function Rig({ nodes, selected, hover, command, labels, reduced, onFailure }: Sc
       void c.dolly(c.distance * (command.action === 'in' ? 0.22 : -0.25), smooth)
     }
     invalidate()
-  }, [command, reduced, invalidate])
+  }, [command, invalidate])
   // A canvas that changes its shape, as when the panel opens beside it, keeps
   // its framing: the camera backs off by as much as the home view does.
   const framed = useRef(distance)
@@ -117,7 +120,7 @@ function Rig({ nodes, selected, hover, command, labels, reduced, onFailure }: Sc
       if (!el) return
       // In a large fleet a healthy probe is named on demand or once the view
       // is close enough; its colour already says it is fine.
-      const quiet = crowded && zoom < 1.7 && n.probe?.status === 'healthy' && !n.probe.stale && n.id !== selected && n.id !== hover
+      const quiet = crowded && zoom < 1.7 && n.probe?.status === 'healthy' && n.id !== selected && n.id !== hover
       if (quiet || (crowded && names.length >= budget)) {
         el.style.visibility = 'hidden'
         return

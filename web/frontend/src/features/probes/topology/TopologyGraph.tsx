@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Line } from '@react-three/drei/core/Line.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import * as THREE from 'three'
-import type { ProbeSummary } from '@/api/types'
+import type { ProbeStatus, ProbeSummary } from '@/api/types'
 import { clusterRings, ringGap, ringRadius, type Point, type TopologyNode } from './layout'
 import type { SceneColors, SceneProps } from './TopologyScene'
 import type { Rate } from './traffic'
@@ -25,12 +25,12 @@ function mix(a: string, b: string, t: number) {
   return `#${new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString()}`
 }
 
-type State = 'healthy' | 'degraded' | 'unreachable' | 'pending' | 'enrolled' | 'unknown'
-const stateOf = (p: ProbeSummary): State => p.stale ? 'unknown' : p.status
-
-function tone(state: State, c: SceneColors) {
-  if (state === 'pending' || state === 'unknown') return c.neutral
-  return state === 'enrolled' ? c.accent : c.fill[state]
+/** The status as the list reports it. An observation that is out of date
+ * keeps its status and turns pale: cached is shown as cached. */
+function tone(p: ProbeSummary, c: SceneColors) {
+  const status: ProbeStatus = p.status
+  const full = status === 'pending' ? c.neutral : status === 'enrolled' ? c.accent : c.fill[status]
+  return p.stale ? mix(full, c.ground, 0.55) : full
 }
 
 /** A hull pushed out in screen space: the contour keeps one width in pixels
@@ -102,7 +102,7 @@ function Probes({ nodes, colors, contour, ball, onSelect, onHover }: Props & { c
       o.position.set(...n.position); o.scale.setScalar(probeRadius(n.probe!)); o.updateMatrix()
       bodies.current?.setMatrixAt(i, o.matrix)
       edges.current?.setMatrixAt(i, o.matrix)
-      bodies.current?.setColorAt(i, c.set(tone(stateOf(n.probe!), colors)))
+      bodies.current?.setColorAt(i, c.set(tone(n.probe!, colors)))
     })
     for (const m of [bodies.current, edges.current]) {
       if (!m) continue
@@ -120,7 +120,7 @@ function Probes({ nodes, colors, contour, ball, onSelect, onHover }: Props & { c
       <meshStandardMaterial {...matte} />
     </instancedMesh>
     <instancedMesh key={`o${probes.length}`} ref={edges} args={[ball, contour, probes.length]} raycast={() => null} />
-    {probes.map((n) => <Ripple key={n.id} node={n} color={tone(stateOf(n.probe!), colors)} />)}
+    {probes.map((n) => <Ripple key={n.id} node={n} color={tone(n.probe!, colors)} />)}
   </>
 }
 
@@ -128,7 +128,7 @@ function Probes({ nodes, colors, contour, ball, onSelect, onHover }: Props & { c
 function Ripple({ node, color }: { node: TopologyNode; color: string }) {
   const ring = useRef<THREE.Mesh>(null)
   const material = useRef<THREE.MeshBasicMaterial>(null)
-  const signature = `${stateOf(node.probe!)}/${node.edge}`
+  const signature = `${node.probe!.status}/${node.edge}`
   const previous = useRef(signature)
   const changedAt = useRef(-Infinity)
   useLayoutEffect(() => {
@@ -250,7 +250,8 @@ function Flow({ links, rates, motion, colors }: { links: Link[]; rates?: Map<str
   </instancedMesh>
 }
 
-/** One marker travels the selected link once, and stops at a break. */
+/** One marker travels the selected link once, in the tone of the link: it
+ * stops at a break and stays grey where nothing confirms the connection. */
 function Tracer({ link, motion, color }: { link: Link; motion: boolean; color: string }) {
   const ref = useRef<THREE.Mesh>(null)
   const born = useRef(performance.now())
@@ -302,7 +303,8 @@ export function TopologyGraph(props: Props) {
     {trunk && <Line points={trunk} dashed dashSize={0.16} gapSize={0.11} color={colors.line} lineWidth={1.6} />}
     <Links links={links} active={active} colors={colors} />
     <Flow links={links} rates={rates} motion={motion} colors={colors} />
-    {traced && <Tracer key={trace.sequence} link={traced} motion={motion} color={colors.accent} />}
+    {traced && <Tracer key={trace.sequence} link={traced} motion={motion}
+      color={traced.node.edge === 'connected' ? colors.accent : traced.node.edge === 'disconnected' ? colors.fill.unreachable : colors.neutral} />}
     {nodes.filter((n) => n.id === active || n.id === peer).map((n) => <mesh key={n.id} position={n.position} scale={n.probe ? probeRadius(n.probe) : 1}
       geometry={n.probe ? shapes.ball : n.id === 'nats' ? shapes.nats : shapes.core} material={halo} raycast={() => null} />)}
   </>
