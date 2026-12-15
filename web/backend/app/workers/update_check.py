@@ -6,9 +6,9 @@ minute, this one talks to a git remote once an hour. Sharing a loop would tie
 the interval of one to the other and put a network call to a code host in the
 middle of a fleet refresh.
 
-The check writes nothing into the checkout. `git ls-remote` answers the only
-question it asks, which means a timer can never leave a half-fetched
-repository behind for an update to trip over.
+The check never moves the checkout. `git ls-remote` says whether the branch
+has moved; only then is the new commit fetched, into a private ref, for its
+release notes - see cmd_probe in web/updater/update.sh.
 """
 
 from __future__ import annotations

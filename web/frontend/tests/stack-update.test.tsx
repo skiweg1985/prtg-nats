@@ -35,6 +35,7 @@ const BASE = {
   reachable: true,
   error: '',
   commits: [],
+  release_notes: [],
   checked_at: '2026-08-27T10:00:00Z',
   last_update_at: null,
   last_update_commit: '',
@@ -238,6 +239,47 @@ describe('UpdatesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Install the update' }))
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Install' }))
     await waitFor(() => expect(starts).toEqual([{ mode: 'update' }]))
+  })
+
+  it('shows the release notes of what the update brings before it starts', async () => {
+    /**
+     * A commit list says what changed for whoever wrote it. The changelog says
+     * what it means for whoever runs it - and the dialog is where somebody
+     * decides whether to take the stack down for it now.
+     */
+    await changeLanguage('en')
+    version = {
+      ...BASE,
+      state: 'update_available',
+      remote_commit: 'cccccccccccc3333',
+      commits: [
+        { sha: 'cccccccccccc3333', subject: 'A new sensor', date: '2026-08-26T09:00:00Z' },
+      ],
+      release_notes: [
+        {
+          version: '0.3.0',
+          title: '0.3.0 - minor release (2027-02-01)',
+          body: 'A new page.\n\n- See [the guide](docs/guide.md) or [the site](https://example.test/).',
+        },
+        { version: '0.2.1', title: '0.2.1 - patch release (2027-01-15)', body: '- A fix.' },
+      ],
+    }
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Install the update' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'Release notes' })).toBeInTheDocument()
+    expect(within(dialog).getByText('0.3.0 - minor release (2027-02-01)')).toBeInTheDocument()
+    expect(within(dialog).getByText('A fix.')).toBeInTheDocument()
+    // A path into the repository leads nowhere in this interface.
+    expect(within(dialog).queryByRole('link', { name: 'the guide' })).toBeNull()
+    expect(within(dialog).getByText('the guide')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'the site' })).toHaveAttribute(
+      'href',
+      'https://example.test/',
+    )
+    expect(within(dialog).getByText(/1 change will be installed/)).toBeInTheDocument()
   })
 
   it('explains itself instead of offering a button it cannot honour', async () => {

@@ -9,10 +9,16 @@ an image built without a version stamp must not be compared to anything.
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
 from app.core.config import Settings
-from app.services.stack_update import StackUpdateService, _parse_probe
+from app.services.stack_update import (
+    StackUpdateService,
+    _parse_probe,
+    installed_version,
+    release_notes,
+)
 
 state = StackUpdateService.state
 
@@ -153,3 +159,84 @@ def test_the_probe_falls_back_to_the_checkouts_own_branch() -> None:
     )
     result = _parse_probe(output, fallback_branch="HEAD")
     assert result.branch == "dev"
+
+
+CHANGELOG = """# Changes in prtg-nats
+
+How versions are numbered is described elsewhere.
+
+## 0.3.0 - minor release (2027-02-01)
+
+A new page.
+
+- First change.
+
+## 0.2.1 - patch release (2027-01-15)
+
+- A fix.
+
+## 0.2.0 - minor release (2027-01-10)
+
+- The installed one.
+
+## 0.1.0 - pilot release (2026-12-14)
+
+- Long ago.
+"""
+
+
+def test_describe_output_names_the_release_it_sits_on() -> None:
+    """Tag, commits past it, hash and dirty mark - only the tag counts."""
+    assert installed_version("v0.2.0") == "0.2.0"
+    assert installed_version("v0.2.0-3-gabc1234") == "0.2.0"
+    assert installed_version("v0.2.0-dev.1-3-gabc1234-dirty") == "0.2.0-dev.1"
+    assert installed_version("v0.2.0-dev.1") == "0.2.0-dev.1"
+    assert installed_version("") == ""
+
+
+def test_the_notes_are_the_sections_above_the_installed_version() -> None:
+    notes = release_notes(CHANGELOG, installed="0.2.0")
+    assert [note.version for note in notes] == ["0.3.0", "0.2.1"]
+    assert notes[0].title == "0.3.0 - minor release (2027-02-01)"
+    assert notes[0].body == "A new page.\n\n- First change."
+
+
+def test_level_with_the_newest_section_there_is_nothing_to_tell() -> None:
+    """An installation on dev past the last release moves to unreleased
+    commits. Repeating the notes of what it already runs would be wrong."""
+    assert release_notes(CHANGELOG, installed="0.3.0") == []
+
+
+def test_a_version_the_changelog_does_not_name_yields_nothing() -> None:
+    """Another branch's history, not news about this installation."""
+    assert release_notes(CHANGELOG, installed="9.9.9") == []
+
+
+def test_without_any_installed_version_the_whole_changelog_is_shown() -> None:
+    notes = release_notes(CHANGELOG, installed="")
+    assert [note.version for note in notes] == ["0.3.0", "0.2.1", "0.2.0", "0.1.0"]
+    assert notes[-1].body == "- Long ago."
+
+
+def test_the_changelog_arrives_encoded_and_is_decoded() -> None:
+    """Base64 on the wire, because escaping would flatten the line breaks."""
+    encoded = base64.b64encode(CHANGELOG.encode()).decode()
+    output = (
+        '{"branch":"dev","head":"aaa","dirty":false,"remote_head":"bbb",'
+        '"behind":1,"ahead":0,"reachable":true,"error":"","commits":[],'
+        f'"checkout_version":"0.2.0","changelog":"{encoded}"}}'
+    )
+    result = _parse_probe(output, fallback_branch="HEAD")
+    assert result.changelog == CHANGELOG
+    assert result.checkout_version == "0.2.0"
+
+
+def test_a_probe_from_an_older_updater_has_no_changelog() -> None:
+    """The first check after an update still runs the old updater image."""
+    output = (
+        '{"branch":"dev","head":"aaa","dirty":false,"remote_head":"bbb",'
+        '"behind":1,"ahead":0,"reachable":true,"error":"","commits":[]}'
+    )
+    result = _parse_probe(output, fallback_branch="HEAD")
+    assert result.changelog == ""
+    assert result.checkout_version == ""

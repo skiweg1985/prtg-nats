@@ -594,6 +594,15 @@ export interface StackCommit {
   date: string
 }
 
+/** One CHANGELOG.md section an update would bring. */
+export interface StackReleaseNote {
+  version: string
+  /** The heading without its marker: "0.2.0 - minor release (2027-01-10)". */
+  title: string
+  /** Markdown, as the changelog has it. */
+  body: string
+}
+
 /**
  * Three commits rather than one version, because they diverge in ways an
  * operator has to be able to tell apart. The most common divergence is a
@@ -617,6 +626,9 @@ export interface StackVersion {
   reachable: boolean
   error: string
   commits: StackCommit[]
+  /** Changelog sections between the installed version and the branch tip,
+      newest first. Empty when no release lies in between. */
+  release_notes: StackReleaseNote[]
   checked_at: string | null
   /** When this installation was last updated from here, and to what. */
   last_update_at: string | null

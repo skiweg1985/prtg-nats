@@ -1718,6 +1718,7 @@
     "check_now": "Jetzt prüfen",
     "progress": "Fortschritt",
     "changes": "Was neu ist",
+    "release_notes": "Versionshinweise",
     "no_changes": "Im Update-Kanal gibt es nichts Neues",
     "install": "Update einspielen",
     "running": "Läuft",

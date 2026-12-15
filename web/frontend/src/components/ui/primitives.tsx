@@ -533,6 +533,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   tone = 'danger',
+  size,
   pending,
   error,
   onConfirm,
@@ -543,13 +544,14 @@ export function ConfirmDialog({
   confirmLabel: string
   cancelLabel: string
   tone?: 'danger' | 'primary'
+  size?: 'sm' | 'md' | 'lg'
   pending?: boolean
   error?: ReactNode
   onConfirm: () => void
   onClose: () => void
 }) {
   return (
-    <Dialog title={title} onClose={onClose}>
+    <Dialog title={title} size={size} onClose={onClose}>
       <div className="space-y-4">
         {typeof body === 'string' ? <Banner tone="warn">{body}</Banner> : body}
         {error}

@@ -51,6 +51,14 @@ class StackVersion(Base, IdMixin, TimestampMixin):
     commits: Mapped[list[dict[str, str]]] = mapped_column(
         JSON, nullable=False, default=list
     )
+    # CHANGELOG.md as the branch tip has it, and the newest version the
+    # checkout's own changelog names. Stored whole rather than as the sections
+    # an update would bring: which of them are new depends on the running
+    # version, and that changes with a rebuild that does not run a check.
+    changelog: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    checkout_version: Mapped[str] = mapped_column(
+        String(64), nullable=False, default=""
+    )
     checked_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
 

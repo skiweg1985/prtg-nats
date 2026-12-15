@@ -21,7 +21,10 @@ socket, and the checkout is on the host.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -53,6 +56,20 @@ class ProbeResult:
     reachable: bool
     error: str
     commits: list[dict[str, str]]
+    # CHANGELOG.md as the branch tip has it, cut to its newest part. Empty
+    # when the tip could not be fetched or has no changelog.
+    changelog: str = ""
+    # The newest version the checkout's own changelog names.
+    checkout_version: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseNote:
+    """One section of CHANGELOG.md."""
+
+    version: str
+    title: str
+    body: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +144,8 @@ class StackUpdateService:
         row.reachable = result.reachable
         row.error = result.error
         row.commits = result.commits
+        row.changelog = result.changelog
+        row.checkout_version = result.checkout_version
         row.checked_at = datetime.now(UTC)
         await db.flush()
         return row
@@ -176,6 +195,81 @@ class StackUpdateService:
         return "current"
 
 
+# A section heading as docs/releases.md has the changelog written:
+# "## 0.2.0-dev.1 - test version (2026-12-15)".
+_SECTION = re.compile(r"^## +(\S+)(.*)$")
+# What `git describe --tags` adds to a tag: commits past it, the abbreviated
+# hash, and a dirty mark.
+_DESCRIBE_SUFFIX = re.compile(r"(-\d+-g[0-9a-f]+)?(-dirty)?$")
+# A probe left alone for years still shows a readable dialog.
+MAX_RELEASE_NOTES = 10
+
+
+def installed_version(running_version: str) -> str:
+    """The release a `git describe` string sits on or after.
+
+    "v0.2.0-dev.1-3-gabc1234-dirty" is three commits past 0.2.0-dev.1, and
+    everything the changelog has above that section is what an update brings.
+    """
+    version = _DESCRIBE_SUFFIX.sub("", running_version.strip(), count=1)
+    return version.removeprefix("v")
+
+
+def release_notes(changelog: str, *, installed: str) -> list[ReleaseNote]:
+    """The changelog sections newer than the installed version, newest first.
+
+    Read from the order of the file rather than by comparing version numbers:
+    the changelog is written newest first, and a test version sorts in ways
+    that are easy to get wrong and pointless to get right here.
+
+    An installed version the changelog does not name - a branch switched to
+    one with a different history - yields nothing rather than everything.
+    Every section of another line's history would read as news that is not.
+    With no installed version known at all, the whole (capped) changelog is
+    the honest answer: nothing here knows which of it is new.
+    """
+    sections: list[ReleaseNote] = []
+    version = ""
+    title = ""
+    body: list[str] = []
+    found = not installed
+
+    def close() -> None:
+        if version:
+            text = "\n".join(body).strip()
+            sections.append(ReleaseNote(version=version, title=title, body=text))
+
+    for line in changelog.splitlines():
+        match = _SECTION.match(line)
+        if match is None:
+            if version:
+                body.append(line)
+            continue
+        close()
+        version = match.group(1)
+        if installed and version == installed:
+            found = True
+            version = ""
+            break
+        title = (version + match.group(2)).strip()
+        body = []
+    else:
+        close()
+
+    if not found:
+        return []
+    return sections[:MAX_RELEASE_NOTES]
+
+
+def _decode_changelog(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        return ""
+    try:
+        return base64.b64decode(value, validate=True).decode("utf-8", "replace")
+    except (binascii.Error, ValueError):
+        return ""
+
+
 def _parse_probe(output: str, *, fallback_branch: str) -> ProbeResult:
     """The updater writes one JSON object to stdout and its noise to stderr.
 
@@ -214,4 +308,6 @@ def _parse_probe(output: str, *, fallback_branch: str) -> ProbeResult:
         reachable=bool(payload.get("reachable")),
         error=str(payload.get("error") or ""),
         commits=commits if isinstance(commits, list) else [],
+        changelog=_decode_changelog(payload.get("changelog")),
+        checkout_version=str(payload.get("checkout_version") or ""),
     )

@@ -6,7 +6,12 @@ import remarkGfm from 'remark-gfm'
 interface MarkdownProps {
   children: string
   resolveHref?: (href: string) => string
+  /** Render relative links as their text. For Markdown from the repository
+      whose relative paths point into a checkout, not into this interface. */
+  relativeLinksAsText?: boolean
 }
+
+const ABSOLUTE_HREF = /^(?:[a-z][a-z\d+.-]*:|\/\/|\/|#)/i
 
 function textContent(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -24,6 +29,25 @@ function headingId(children: ReactNode) {
     .toLocaleLowerCase('en')
     .replace(/[^\p{Letter}\p{Number}\s_-]/gu, '')
     .replace(/\s+/g, '-')
+}
+
+const MarkdownLink: NonNullable<Components['a']> = ({ node: _node, href, ...props }) => {
+  const className =
+    'text-accent underline decoration-transparent transition-colors hover:decoration-current'
+  if (href?.startsWith('/')) {
+    return <Link {...props} to={href} className={className} />
+  }
+
+  const external = Boolean(href && /^(?:https?:)?\/\//i.test(href))
+  return (
+    <a
+      {...props}
+      href={href}
+      className={className}
+      target={external ? '_blank' : undefined}
+      rel={external ? 'noreferrer noopener' : undefined}
+    />
+  )
 }
 
 const components: Components = {
@@ -76,24 +100,7 @@ const components: Components = {
       className="border-accent bg-accent-soft text-ink-2 my-3 border-l-2 px-3 py-2"
     />
   ),
-  a: ({ node: _node, href, ...props }) => {
-    const className =
-      'text-accent underline decoration-transparent transition-colors hover:decoration-current'
-    if (href?.startsWith('/')) {
-      return <Link {...props} to={href} className={className} />
-    }
-
-    const external = Boolean(href && /^(?:https?:)?\/\//i.test(href))
-    return (
-      <a
-        {...props}
-        href={href}
-        className={className}
-        target={external ? '_blank' : undefined}
-        rel={external ? 'noreferrer noopener' : undefined}
-      />
-    )
-  },
+  a: MarkdownLink,
   table: ({ node: _node, children, ...props }) => (
     <div className="border-rule rounded-inset my-3 overflow-x-auto border">
       <table {...props} className="w-full border-collapse text-left text-xs">
@@ -140,13 +147,23 @@ const components: Components = {
 }
 
 /** Render repository-owned Markdown without enabling embedded HTML. */
-export function Markdown({ children, resolveHref }: MarkdownProps) {
+const textLinks: Components = {
+  ...components,
+  a: (props) =>
+    props.href && ABSOLUTE_HREF.test(props.href) ? (
+      <MarkdownLink {...props} />
+    ) : (
+      <span>{props.children}</span>
+    ),
+}
+
+export function Markdown({ children, resolveHref, relativeLinksAsText }: MarkdownProps) {
   return (
     <div className="text-ink-2 min-w-0 text-sm leading-6 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         skipHtml
-        components={components}
+        components={relativeLinksAsText ? textLinks : components}
         urlTransform={(url, key) =>
           defaultUrlTransform(key === 'href' && resolveHref ? resolveHref(url) : url)
         }

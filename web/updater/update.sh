@@ -2,8 +2,9 @@
 #
 # What the updater does inside its container. Two jobs, and the split matters:
 #
-#   probe   read-only. Says where the checkout stands and what the branch has.
-#           Safe to run on a timer, changes nothing, needs no write access.
+#   probe   Says where the checkout stands and what the branch has. Safe to
+#           run on a timer: it never moves the branch, the working tree or
+#           the remote-tracking refs, and writes only a private ref.
 #   apply   the update itself, one phase per invocation so the caller keeps
 #           the job log truthful about where it stopped.
 #
@@ -100,9 +101,8 @@ cmd_probe() {
   dirty=false
   [[ -z "$(git status --porcelain)" ]] || dirty=true
 
-  # ls-remote rather than fetch: it answers the only question a periodic check
-  # asks, and it writes nothing into the checkout - so the timer cannot leave
-  # a half-fetched repository behind for the update to trip over.
+  # ls-remote first: it answers whether there is anything new at all, and a
+  # failure here is unambiguous about the repository being out of reach.
   #
   # A repository that cannot be reached is reported as exactly that. Folding
   # it into "nothing new" would be the worst possible lie here: an
@@ -121,27 +121,65 @@ cmd_probe() {
     printf 'updater: %s\n' "${remote_error}" >&2
   fi
 
+  # The release notes and the commit list both need the remote commit itself,
+  # and ls-remote only reported its name. So it is fetched - into a ref of its
+  # own, never into the branch, the remote-tracking refs, FETCH_HEAD or the
+  # working tree. An interrupted fetch leaves at most objects nothing points
+  # to, which is not a state the update can trip over: it fetches for itself
+  # and moves the checkout by hash.
+  #
+  # Only when the commit is missing, so a timer that finds nothing new costs
+  # one ls-remote as before. And never fatal: an installation that can list
+  # the branch but not fetch it still gets told an update exists, just
+  # without the notes.
+  if [[ -n "${remote_head}" ]] && ! git cat-file -e "${remote_head}^{commit}" 2>/dev/null; then
+    git fetch --quiet --no-tags --no-write-fetch-head origin \
+      "+refs/heads/${target}:refs/prtg-nats/probe" >&2 ||
+      printf 'updater: could not fetch %s for its release notes\n' "${target}" >&2
+  fi
+
   ahead=0
   behind=0
-  local commits='[]'
-  # Counting needs the commit itself, and ls-remote only reported its name.
-  # Without a fetch it is there only if an earlier one brought it in - which
-  # is why "behind" can be 0 while the heads differ, and why the caller
-  # compares the two hashes rather than trusting the count.
+  local commits='[]' changelog=''
+  # Without the commit nothing can be counted - which is why "behind" can be 0
+  # while the heads differ, and why the caller compares the two hashes rather
+  # than trusting the count.
   if [[ -n "${remote_head}" ]] && git cat-file -e "${remote_head}^{commit}" 2>/dev/null; then
     behind="$(git rev-list --count "HEAD..${remote_head}" 2>/dev/null || printf '0')"
     ahead="$(git rev-list --count "${remote_head}..HEAD" 2>/dev/null || printf '0')"
     commits="$(list_commits "HEAD..${remote_head}")"
+    changelog="$(changelog_of "${remote_head}")"
   fi
 
   printf '{"branch":"%s","head":"%s","dirty":%s,"remote_head":"%s",' \
     "$(json_string "${branch}")" "$(json_string "${head}")" "${dirty}" \
     "$(json_string "${remote_head}")"
-  printf '"behind":%s,"ahead":%s,"reachable":%s,"error":"%s","commits":%s}\n' \
+  printf '"behind":%s,"ahead":%s,"reachable":%s,"error":"%s","commits":%s,' \
     "${behind}" "${ahead}" \
     "$([[ -z "${remote_error}" ]] && printf 'true' || printf 'false')" \
     "$(json_string "${remote_error}")" \
     "${commits}"
+  printf '"checkout_version":"%s","changelog":"%s"}\n' \
+    "$(json_string "$(changelog_version HEAD)")" "${changelog}"
+}
+
+# CHANGELOG.md as the given commit has it, base64 on one line. Encoded rather
+# than escaped: json_string flattens newlines, and Markdown without its line
+# breaks is no longer Markdown. Cut to the newest part - the notes only ever
+# need the sections above the installed version, and the whole history would
+# grow the probe's output with every release.
+changelog_of() {
+  local text
+  text="$(git show "$1:CHANGELOG.md" 2>/dev/null)" || return 0
+  printf '%s' "${text:0:65536}" | base64 | tr -d '\n'
+}
+
+# The newest version CHANGELOG.md names at the given commit. What the checkout
+# holds stands in for the running version when the image carries no stamp.
+changelog_version() {
+  local text
+  text="$(git show "$1:CHANGELOG.md" 2>/dev/null)" || return 0
+  awk '/^## /{print $2; exit}' <<<"${text}"
 }
 
 # The commits between here and there, newest first, for the interface to list.
