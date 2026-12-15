@@ -559,15 +559,30 @@ through this API, and nothing outbound happens until the host has answered.
 `mpp_major` (`3` or `4`, default `3`) chooses the generation a new probe is
 enrolled with, and comes back on every invitation. For `4` the bootstrap
 registers only the Paessler repository, whatever `install_package` says and
-also next to a package that is already installed; the job creates no NATS
-account and no access key, checks the probe's own way to the PRTG core's
-probe adapter with a throwaway copy, installs exactly the 4.x release it
-checked and provisions it with `probe-admin-tool provision`. It needs probe
-helper 28. Without `PRTG_CORE_IP` or a PRTG core URL the invitation is
-refused with `probe.migration_core_missing`. A host that already runs a 3.x
-probe is refused with `probe.runs_mpp3` before anything is written: provisioned
-afresh it would turn up in PRTG as a second probe, so it is enrolled on 3.x
-and moved. The job result carries `mpp_major`, and for 4.x `package_version`,
+also next to a package that is already installed. It refuses a system other
+than Debian 12+ or Ubuntu 24.04+ before it changes anything, and a host whose
+architecture the repository offers no 4.x for; the job then fails with
+`probe.package_missing` before the inventory is written. Otherwise the job
+creates no NATS account and no access key, checks the probe's own way to the
+PRTG core's probe adapter with a throwaway copy, installs exactly the 4.x
+release it checked and provisions it with `probe-admin-tool provision`, under
+the probe name resolved as for 3.x: the invitation's, else the inventory's.
+That name goes into the inventory too; a probe already configured on 4.x
+keeps the name it has. It needs probe helper 28. Without `PRTG_CORE_IP` or a
+PRTG core URL the invitation is refused with `probe.migration_core_missing`.
+
+A host whose probe id PRTG may already list is never provisioned afresh,
+since it would turn up in PRTG as a second probe. One that runs a 3.x probe is
+refused with `probe.runs_mpp3` before anything is written: it is enrolled on
+3.x and moved. A 3.x `config.yaml` left beside an unconfigured 4.x, or
+without a package, is refused with `probe.mpp3_config_left`; the move to 4.x
+finishes such a host with the id from that file. The helper also refuses an
+identity key of 4.x without its configuration. A failed provisioning moves
+what it wrote - configuration and a key it made - aside into
+`/var/lib/prtg-nats-probe-state/mpp4-failed/` rather than deleting it, so the
+job can simply be run again.
+
+The job result carries `mpp_major`, and for 4.x `package_version`,
 `protocol`, `via`, `service` and `identity`, the access token to enter in
 PRTG; the probe id in the inventory is the one in that token.
 

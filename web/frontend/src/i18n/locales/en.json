@@ -1643,6 +1643,9 @@
       "migration_core_missing": "The platform does not know where the PRTG core is.",
       "migration_core_missing.cause": "A probe on 4.x connects to the PRTG core directly. Neither PRTG_CORE_IP nor a PRTG core URL is set.",
       "migration_core_missing.action": "Enter the PRTG core URL under Settings > PRTG core, or set PRTG_CORE_IP, then run the job again.",
+      "mpp3_config_left": "The configuration of probe software 3.x is still on \"{{probe}}\".",
+      "mpp3_config_left.cause": "It holds the probe id PRTG knows. Enrolling the host with 4.x would give it a new probe id, and PRTG would lose the existing probe with its sensors and history.",
+      "mpp3_config_left.action": "If the probe is in the probe list, move it to 4.x there. The move keeps the probe id. If the host is to become a new probe, delete /etc/paessler/mpprobe/config.yaml on the host first.",
       "runs_mpp3": "\"{{probe}}\" already runs a probe with probe software {{version}}.",
       "runs_mpp3.cause": "Enrolling it with 4.x would give the host a new probe id, and PRTG would lose the existing probe with its sensors and history.",
       "runs_mpp3.action": "Enroll the host with probe software 3.x and move it to 4.x from the probe list afterwards. The move keeps the probe id."

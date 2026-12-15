@@ -485,6 +485,111 @@ async def test_a_host_running_a_3x_probe_keeps_its_identity(
     assert not NatsRuntime(settings).account_exists("mpp-berlin")
 
 
+@pytest.mark.parametrize(
+    "package", ["4.3.0-1", "none"], ids=["unconfigured-4x", "no-package"]
+)
+async def test_a_3x_configuration_left_on_the_host_keeps_its_identity(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+    package: str,
+) -> None:
+    """4.x installed without its configuration, or no package at all, beside
+    the config.yaml of a 3.x probe: the id in it may be one PRTG lists, and
+    only the move takes it over."""
+    await _sign_in(client)
+    await _initialise(project_dir)
+    configure_core(settings)
+    token = (await _invite(client, mpp_major=4))["token"]
+    transport.responses["probe-info"] = (
+        f"OK probe-info\npackage={package}\nservice=inactive\nhelper_version=28\n"
+        "prtg_identity=none\nconfig=/etc/paessler/mpprobe/config.yaml\n"
+        "id=11111111-2222-3333-4444-555555555555\n"
+    )
+
+    job_id = await report_in(client, token)
+    await _drain(_build_runner(settings, transport))
+
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert job["status"] == "failed"
+    assert job["error_code"] == "probe.mpp3_config_left"
+    assert "mpp-provision" not in transport.commands()
+    assert (await client.get("/api/v1/probes")).json() == []
+
+
+async def test_a_reenrolled_4x_probe_gets_one_name_everywhere(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+) -> None:
+    """Resolved the way the 3.x configuration step resolves it: the name the
+    invitation asks for wins over the one in the inventory, and the same name
+    goes to probe-admin-tool and into the inventory."""
+    await _sign_in(client)
+    await _initialise(project_dir)
+    configure_core(settings)
+    token = (await _invite(client, mpp_major=4))["token"]
+    RuntimeFileStore(settings).write_probe_inventory(
+        nats_username="mpp-berlin",
+        ssh_host="probe.example.test",
+        probe_id="",
+        access_key="",
+        probe_name="Altname",
+    )
+    transport.responses["probe-info"] = [
+        "OK probe-info\npackage=none\nservice=inactive\nhelper_version=28\n",
+        "OK probe-info\npackage=4.3.0-1\nservice=active\nhelper_version=28\n"
+        f"prtg_identity={TOKEN}\nconfig=none\n",
+    ]
+    transport.responses["mpp-provision"] = PROVISIONED
+
+    job_id = await report_in(client, token)
+    await _drain(_build_runner(settings, transport))
+
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert job["status"] == "successful", job.get("error_details")
+    assert provision_request(transport).arguments[2] == "Berlin"
+    assert RuntimeFileStore(settings).read_probe("mpp-berlin").probe_name == "Berlin"
+    assert job["result"]["probe_name"] == "Berlin"
+
+
+async def test_a_probe_already_on_4x_keeps_the_name_it_has(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+) -> None:
+    """The helper leaves a configured 4.x probe as it is, name included, so
+    the inventory takes the name the probe reports rather than the one the
+    invitation asked for."""
+    await _sign_in(client)
+    await _initialise(project_dir)
+    configure_core(settings)
+    token = (await _invite(client, mpp_major=4))["token"]
+    moved = (
+        "OK probe-info\npackage=4.3.0-1\nservice=active\nhelper_version=28\n"
+        f"prtg_identity={TOKEN}\nconfig=/etc/paessler/mpprobe/config.yaml\n"
+        f"id={PROBE_ID}\nname=Hamburg\n"
+    )
+    transport.responses["probe-info"] = [moved, moved]
+    transport.responses["mpp-provision"] = (
+        "OK mpp-provisioned from=4.3.0-1 to=4.3.0-1 state=current protocol=quic "
+        f"via=none service=active\naccess_token={TOKEN}\n"
+    )
+
+    job_id = await report_in(client, token)
+    await _drain(_build_runner(settings, transport))
+
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert job["status"] == "successful", job.get("error_details")
+    inventory = RuntimeFileStore(settings).read_probe("mpp-berlin")
+    assert inventory.probe_name == "Hamburg"
+    assert inventory.probe_id == PROBE_ID
+    assert job["result"]["probe_name"] == "Hamburg"
+
+
 async def test_a_host_the_repository_could_not_reach_is_turned_away(
     client: AsyncClient,
     settings: Settings,

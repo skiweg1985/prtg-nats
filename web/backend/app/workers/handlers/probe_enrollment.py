@@ -25,6 +25,7 @@ from typing import Any
 
 from app.core.errors import (
     HostAlreadyEnrolledError,
+    ProbeMpp3ConfigLeftError,
     ProbePackageMissingError,
     ProbeRunsMpp3Error,
     RuntimeStateError,
@@ -363,26 +364,36 @@ def _require_mpp4_host(
     """
     error = context.payload.get("package_error")
     if error:
-        # The bootstrap could not register the Paessler repository, so there
-        # is nothing to install 4.x from. Its own words say why.
+        # The bootstrap refused the system, or could not register the Paessler
+        # repository or find a 4.x for this architecture in it - so there is
+        # nothing to install 4.x from. Its own words say why.
         raise ProbePackageMissingError(params={"probe": username}, details=error)
     # A 3.x probe is recognised by its configuration as much as by its id:
     # the helper refuses on config.yaml alone, and this has to refuse first.
-    configured_3x = bool(observed.probe_id) or (
-        observed.config_path is not None
-        and observed.config_path.endswith("config.yaml")
+    has_3x_config = observed.config_path is not None and observed.config_path.endswith(
+        "config.yaml"
     )
-    if (
-        observed.package_version
-        and not probe_config.dials_core(observed.package_version)
-        and configured_3x
-    ):
-        raise ProbeRunsMpp3Error(
-            params={"probe": username, "version": observed.package_version},
+    version = observed.package_version
+    if version and not probe_config.dials_core(version):
+        if observed.probe_id or has_3x_config:
+            raise ProbeRunsMpp3Error(
+                params={"probe": username, "version": version},
+                details=(
+                    f"prtgmpprobe {version} already runs here as a 3.x probe; "
+                    "enrol it with 3.x and move it to 4.x, which keeps its "
+                    "probe id"
+                ),
+            )
+    elif has_3x_config and not observed.prtg_identity:
+        # 4.x installed but not configured, or no package at all, beside a 3.x
+        # configuration that still holds a probe id PRTG may list. A fresh
+        # identity would orphan that probe; the move finishes it with the id.
+        raise ProbeMpp3ConfigLeftError(
+            params={"probe": username},
             details=(
-                f"prtgmpprobe {observed.package_version} already runs here as "
-                "a 3.x probe; enrol it with 3.x and move it to 4.x, which keeps "
-                "its probe id"
+                "the 3.x configuration is still on this host and holds its "
+                "probe id; move the probe to 4.x from the probe list, which "
+                "keeps that id"
             ),
         )
     # Checked here too, not only when the invitation was made: the core may
@@ -400,12 +411,23 @@ async def _provision_mpp4(
 ) -> dict[str, Any]:
     """Install and provision 4.x and hand back the access token for PRTG.
 
-    The same request shape as the move from 3.x (mpp-migrate), with the probe
-    name of the invitation and no probe id to keep. A probe whose package or
-    service does not come up is not a failure here either: until its token
-    is in PRTG it is refused and restarted, which the log says.
+    The same request shape as the move from 3.x (mpp-migrate), with no probe
+    id to keep. The name is resolved once, the way the 3.x configuration step
+    resolves it - the invitation's, else the inventory's, else one from the
+    host - and that one name goes to probe-admin-tool and into the inventory.
+    A probe already on 4.x keeps the name it was provisioned with; the
+    helper does not touch it, so the inventory takes the one it reports. A
+    probe whose package or service does not come up is not a failure here
+    either: until its token is in PRTG it is refused and restarted, which the
+    log says.
     """
     target = require_core_target(context.settings)
+    inventory = context.runtime.read_probe(username)
+    resolved_name = (
+        probe_name
+        or inventory.probe_name
+        or probe_config.default_probe_name(inventory.ssh_host)
+    )
     await ensure_current_helper(context, connection, username, info)
     await context.log(
         "jobs.probe.mpp_provision_target",
@@ -419,7 +441,7 @@ async def _provision_mpp4(
         connection,
         address=target.address,
         server_name=target.server_name,
-        probe_name=probe_name,
+        probe_name=resolved_name,
         ca_pem=target.ca_pem,
         finish_pending=bool(context.payload.get("finish_pending")),
     )
@@ -455,13 +477,23 @@ async def _provision_mpp4(
         params={"probe": username, "identity": identity},
     )
 
+    probes = ProbeService(
+        context.db,
+        context.settings,
+        context.runtime,
+        context.helper,
+        context.catalog,
+    )
+    observed = await probes.refresh_observed_state(username)
+    enrolled_name = resolved_name
+    if state == "current" and observed.probe_name:
+        enrolled_name = observed.probe_name
+
     # The inventory holds no new identity before this point - as on 3.x, the
     # step that configures the probe writes it. probe-admin-tool chose the id,
     # and that is the one PRTG lists, so the inventory takes it from the token.
-    # A name the inventory already had stays, as a re-enrolment keeps it.
     with context.runtime.configuration_lock(username):
         inventory = context.runtime.read_probe(username)
-        enrolled_name = inventory.probe_name or probe_name
         # No access key is made up: 4.x has none, and one in the inventory
         # would be offered for PRTG next to the token. A key a 3.x past left
         # behind stays where it is.
@@ -471,15 +503,6 @@ async def _provision_mpp4(
             access_key=context.runtime.read_access_key(username) or "",
             probe_name=enrolled_name,
         )
-
-    probes = ProbeService(
-        context.db,
-        context.settings,
-        context.runtime,
-        context.helper,
-        context.catalog,
-    )
-    observed = await probes.refresh_observed_state(username)
     if observed.service is not ServiceState.ACTIVE:
         await context.log(
             "jobs.probe.mpp_waiting_for_token",
