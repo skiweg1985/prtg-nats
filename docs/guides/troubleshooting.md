@@ -60,6 +60,9 @@ Without a username, it prints usage and exits with status 2:
 sudo ./prtg-nats reset-admin-password
 ```
 
+If the installed image does not recognise the command after a checkout
+update, finish rebuilding the API image before retrying recovery.
+
 Run it again with your administrator username in place of `admin`. If no
 active administrator remains, you can use a new username instead.
 

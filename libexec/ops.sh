@@ -105,12 +105,15 @@ admin_reset_in_docker() {
 
   case "${state}" in
     running)
-      docker exec "${container}" python -m app.ops "$@"
+      docker exec --env PRTG_RECOVERY_MODE=online --env "SUDO_USER=${SUDO_USER:-}" \
+        "${container}" python -m app.ops "$@"
       ;;
     exited|created)
       # Unlike a named volume, --mount type=bind fails if the source disappears
       # after inspection. Never inherit the API's socket or log the password.
       docker run --rm --pull=never --network none --log-driver none --no-healthcheck \
+        --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+        --env PRTG_RECOVERY_MODE=offline --env "SUDO_USER=${SUDO_USER:-}" \
         --mount "type=bind,src=${mountpoint},dst=${target},bind-recursive=disabled" \
         --env "PRTG_NATS_WEB_RUNTIME_DIR=${target}" --env PRTG_NATS_WEB_DATABASE_URL= \
         --entrypoint python "${image}" -m app.ops "$@"
@@ -131,9 +134,6 @@ run_ops() {
       admin_reset_in_docker "$@"
       return
     fi
-    # A client path can mean something else on the Docker host. Only a local
-    # backend can honour it. Do not let a .env redirect it to another database.
-    local -x PRTG_NATS_WEB_DATABASE_URL=""
   elif api_container_running; then
     docker exec "${API_CONTAINER}" python -m app.ops "$@"
     return
@@ -165,6 +165,15 @@ run_ops() {
   case "${1:-}" in
     reset-admin-password | restore) require_installation_runtime_dir || return 1 ;;
   esac
+  if [[ "${1:-}" == reset-admin-password ]]; then
+    # Settings treats environment keys case-insensitively. A second spelling
+    # of the database URL or runtime directory must not redirect the reset.
+    env -i PATH="${PATH}" HOME="${HOME:-/}" SUDO_USER="${SUDO_USER:-}" \
+      PRTG_RECOVERY_MODE=local PRTG_NATS_WEB_DATABASE_URL= \
+      PRTG_NATS_WEB_PROJECT_DIR="${PROJECT_DIR}" PRTG_NATS_WEB_RUNTIME_DIR="${RUNTIME_DIR}" \
+      PYTHONPATH="${PROJECT_DIR}/web/backend" "${interpreter}" -m app.ops "$@"
+    return
+  fi
   PRTG_NATS_WEB_PROJECT_DIR="${PROJECT_DIR}" \
     PRTG_NATS_WEB_RUNTIME_DIR="${RUNTIME_DIR}" \
     PYTHONPATH="${PROJECT_DIR}/web/backend" \

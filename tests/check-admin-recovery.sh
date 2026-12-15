@@ -19,6 +19,7 @@ export CONTAINER_ID IMAGE_ID
 CONTAINER_ID="$(printf '%064d' 1)"
 IMAGE_ID="sha256:$(printf '%064d' 2)"
 export TARGET=/srv/prtg-nats/runtime
+export SUDO_USER=operator
 export MOUNTPOINT='/daemon only/volumes/runtime/_data'
 
 cat > bin/docker <<'STUB'
@@ -52,6 +53,7 @@ if [[ "$1" == -c ]]; then
   [[ -n "${PRTG_NATS_RUNTIME_DIR:-}" ]] || echo 'unexpected host probe' >> calls
   [[ "${LOCAL_BACKEND:-}" == yes ]]
 else
+  [[ -z "${prtg_nats_web_database_url:-}" ]] || exit 98
   printf 'local\n%s\n%s\n' "${PRTG_NATS_WEB_RUNTIME_DIR}" "${PRTG_NATS_WEB_DATABASE_URL}" >> calls
   printf '%s\n' "$@" >> calls
 fi
@@ -74,14 +76,17 @@ recover() {
 # access such as --volumes-from, the Docker socket or a checkout bind mount.
 recover 0 'Web Admin'
 diff -u <(printf '%s\n' run --rm --pull=never --network none --log-driver none \
-  --no-healthcheck --mount "type=bind,src=${MOUNTPOINT},dst=${TARGET},bind-recursive=disabled" \
+  --no-healthcheck --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+  --env PRTG_RECOVERY_MODE=offline --env SUDO_USER=operator \
+  --mount "type=bind,src=${MOUNTPOINT},dst=${TARGET},bind-recursive=disabled" \
   --env "PRTG_NATS_WEB_RUNTIME_DIR=${TARGET}" --env PRTG_NATS_WEB_DATABASE_URL= \
   --entrypoint python "${IMAGE_ID}" -m app.ops reset-admin-password 'Web Admin') calls
 grep -qx 'operation output' stdout
 printf '  ok    stopped API: installed image, runtime only, no site settings or host backend\n'
 
 STATE=running OPS_STATUS=2 recover 2
-diff -u <(printf '%s\n' exec "${CONTAINER_ID}" python -m app.ops reset-admin-password) calls
+diff -u <(printf '%s\n' exec --env PRTG_RECOVERY_MODE=online --env SUDO_USER=operator \
+  "${CONTAINER_ID}" python -m app.ops reset-admin-password) calls
 printf '  ok    running API: verified container, list without username, exit status preserved\n'
 
 EXPECTED_VOLUME=restored MOUNTED_VOLUME=restored PRTG_NATS_RUNTIME_VOLUME=restored \
@@ -110,6 +115,6 @@ mkdir 'explicit runtime'
 STATE=running PRTG_NATS_RUNTIME_DIR="${fixture}/explicit runtime" \
   refuse 'explicit directory without a local backend'
 STATE=running PRTG_NATS_RUNTIME_DIR="${fixture}/explicit runtime" LOCAL_BACKEND=yes \
-  PRTG_NATS_WEB_DATABASE_URL=unexpected recover 0 admin
+  PRTG_NATS_WEB_DATABASE_URL=unexpected prtg_nats_web_database_url=other recover 0 admin
 diff -u <(printf '%s\n' local "${fixture}/explicit runtime" '' -m app.ops reset-admin-password admin) calls
 printf '  ok    explicit directory: local backend only, even when the API is running\n'

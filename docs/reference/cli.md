@@ -340,7 +340,8 @@ web/backend/.venv/bin/pip install --no-deps -e web/backend
 and locked status, prints usage and exits with status 2. With a username, it
 reactivates the account, clears failed sign-ins and any lock, and ends all its
 sessions. The terminal shows the password only once. The audit log records
-the recovery without the password. You must change it when you sign in.
+the recovery path and the invoking sudo user, if available, without the
+password. You must change it when you sign in.
 
 If no active administrator remains, the command can create one under a new
 username. A temporarily locked account still counts as active. The command
@@ -350,7 +351,8 @@ lists the administrator usernames. See
 
 Docker recovery requires the standard Compose installation with its API
 container and a local runtime volume without driver options.
-If the container is stopped, the command runs its exact image once with only
+Offline recovery needs Docker Engine and CLI 25 or later for a non-recursive
+bind mount. If the container is stopped, the command runs its image once with only
 the runtime mounted, no network and no Docker socket. It does not need `.env`,
 Compose or Python on the host. If `docker compose down` removed the container,
 the command cannot identify the installed image and stops.

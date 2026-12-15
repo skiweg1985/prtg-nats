@@ -62,20 +62,23 @@ async def _check_password_and_audit(
     assert event.object_type == "web_user"
     assert event.object_id == user.id
     assert event.object_label == user.username
-    assert event.after_state == {"created": created}
+    assert event.after_state["created"] is created
     assert password not in repr(vars(event))
     assert user.password_hash not in repr(vars(event))
     return password
 
 
-@pytest.mark.parametrize("state", ["active", "locked", "disabled"])
+@pytest.mark.parametrize("state", ["active", "locked", "expired", "disabled"])
 async def test_reset_restores_access_and_ends_only_this_users_sessions(
     db: AsyncSession,
     auth: AuthService,
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
     state: str,
 ) -> None:
+    monkeypatch.setenv("PRTG_RECOVERY_MODE", "offline")
+    monkeypatch.setenv("SUDO_USER", "operator")
     admin = await auth.create_initial_administrator("Admin", OLD_PASSWORD)
     other = await auth.create_user(
         username="other", password=OLD_PASSWORD, roles={ADMIN}
@@ -88,6 +91,8 @@ async def test_reset_restores_access_and_ends_only_this_users_sessions(
         admin.locked_until = datetime.now(UTC) + timedelta(hours=1)
     if state == "disabled":
         admin.is_active = False
+    if state == "expired":
+        admin.locked_until = datetime.now(UTC) - timedelta(hours=1)
 
     await _reset(db, " admin ")
 
@@ -104,6 +109,11 @@ async def test_reset_restores_access_and_ends_only_this_users_sessions(
     assert event.before_state == {
         "is_active": state != "disabled",
         "locked": state == "locked",
+    }
+    assert event.after_state == {
+        "created": False,
+        "mode": "offline",
+        "sudo_user": "operator",
     }
     assert await auth.resolve_session(first.token) is None
     assert await auth.resolve_session(second.token) is None

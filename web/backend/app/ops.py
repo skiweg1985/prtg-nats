@@ -146,6 +146,7 @@ async def _admin_reset_target(db: AsyncSession, username: str) -> WebUser | None
 
 async def _cmd_admin_reset(args: argparse.Namespace) -> None:
     import secrets
+    from datetime import UTC, datetime
 
     from sqlalchemy import text
     from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -187,7 +188,8 @@ async def _cmd_admin_reset(args: argparse.Namespace) -> None:
                 # disabled it on purpose.
                 before = {
                     "is_active": user.is_active,
-                    "locked": user.locked_until is not None,
+                    "locked": user.locked_until is not None
+                    and user.locked_until > datetime.now(UTC),
                 }
                 user.password_hash = hash_password(password)
                 user.must_change_password = True
@@ -203,7 +205,11 @@ async def _cmd_admin_reset(args: argparse.Namespace) -> None:
                 object_id=user.id,
                 object_label=user.username,
                 before=before,
-                after={"created": created},
+                after={
+                    "created": created,
+                    "mode": os.environ.get("PRTG_RECOVERY_MODE", "direct"),
+                    "sudo_user": os.environ.get("SUDO_USER") or None,
+                },
             )
     except OperationalError as exc:
         if "locked" in str(exc).lower():
