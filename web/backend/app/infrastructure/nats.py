@@ -7,14 +7,19 @@ with awk in libexec/common.sh; here it becomes typed data.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
+from app.core.errors import ProbeNatsUnconfirmedError
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+CONNECTION_TIMEOUT = 30.0
+CONNECTION_POLL_INTERVAL = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +125,24 @@ class NatsMonitoringClient:
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             connz = await self._get(client, "/connz?auth=1&state=open")
         return _parse_connected_users(connz)
+
+    async def wait_for_user(self, username: str) -> None:
+        """Bound the whole check, including a slow monitoring request."""
+        try:
+            async with asyncio.timeout(CONNECTION_TIMEOUT):
+                while username not in await self.connected_users():
+                    await asyncio.sleep(CONNECTION_POLL_INTERVAL)
+        except TimeoutError as exc:
+            raise ProbeNatsUnconfirmedError(
+                params={"probe": username},
+                details=f"No open NATS connection confirmed for {username} "
+                f"within {CONNECTION_TIMEOUT:g} seconds",
+            ) from exc
+        except Exception as exc:
+            raise ProbeNatsUnconfirmedError(
+                params={"probe": username},
+                details=f"NATS monitoring failed: {type(exc).__name__}",
+            ) from exc
 
 
 def _parse_jetstream(jsz: dict[str, Any] | None) -> JetStreamState | None:

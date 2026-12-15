@@ -381,6 +381,27 @@ class ProvisioningService:
         await self._reload_server()
         return password
 
+    async def rotate_for_probe(
+        self, username: str, transaction: str, password: str
+    ) -> None:
+        # A cancelled await does not stop a filesystem writer. Join it before
+        # the caller rolls the transaction back.
+        writer = asyncio.create_task(
+            asyncio.to_thread(
+                self._nats.rotate_for_probe, username, transaction, password
+            )
+        )
+        try:
+            await asyncio.shield(writer)
+        except asyncio.CancelledError:
+            await writer
+            raise
+        await self._reload_server()
+
+    async def restore_probe_rotation(self, username: str, transaction: str) -> None:
+        if await asyncio.to_thread(self._nats.restore_rotation, username, transaction):
+            await self._reload_server()
+
     async def delete_account(self, username: str) -> None:
         await asyncio.to_thread(self._nats.delete_account, username)
         await self._reload_server()

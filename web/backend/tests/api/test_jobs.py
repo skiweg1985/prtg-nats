@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
@@ -21,12 +22,16 @@ from app.api import sse as sse_module
 from app.api.v1.routes import jobs as jobs_route
 from app.core.config import Settings
 from app.core.errors import (
+    ProbeCommandInterruptedError,
     ProbeProtocolError,
     ProbeRejectedError,
     ProbeUnreachableError,
 )
 from app.domain.enums import JobStatus, JobStepStatus
+from app.infrastructure import nats
 from app.infrastructure.docker import DockerAdapter
+from app.infrastructure.nats import NatsMonitoringClient
+from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.probe_helper import ProbeHelperClient
 from app.infrastructure.probe_helper.protocol import CURRENT_HELPER_VERSION
 from app.infrastructure.runtime_files import RuntimeFileStore
@@ -669,6 +674,141 @@ async def test_configuring_a_probe_without_the_package_stages_nothing(
 
 
 @pytest.mark.parametrize("confirmed", [True, False])
+async def test_active_service_without_a_nats_connection_rolls_back(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    confirmed: bool,
+) -> None:
+    username = "mpp-berlin-01"
+    write_probe_inventory(project_dir, username, probe_name="Berlin")
+    transport.responses["probe-info"] = (
+        "OK probe-info\npackage=3.10.0-1\nservice=active\n"
+    )
+    if not confirmed:
+        transport.responses["rollback"] = TimeoutError()
+    monkeypatch.setattr(nats, "CONNECTION_TIMEOUT", 0.02)
+    monkeypatch.setattr(
+        NatsMonitoringClient,
+        "connected_users",
+        AsyncMock(return_value={"another-probe"}),
+    )
+    await sign_in(client)
+    probe_id = (await client.get("/api/v1/probes")).json()[0]["id"]
+    accepted = await client.post(
+        "/api/v1/probes/actions/configure",
+        json={"probe_ids": [probe_id], "probe_name": "Renamed"},
+    )
+    job_id = accepted.json()["job_id"]
+    await drain(build_runner(settings, transport))
+
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert "activate" in transport.commands()
+    assert "commit" not in transport.commands()
+    assert "rollback" in transport.commands()
+    assert job["status"] == "failed"
+    assert job["error_code"] == "probe.nats_unconfirmed"
+    steps = {step["name"]: step["status"] for step in job["steps"]}
+    assert steps["verify"] == "failed"
+    assert steps["commit"] == "skipped"
+    inventory = RuntimeFileStore(settings).read_probe(username)
+    assert inventory.probe_name == "Berlin"
+    assert bool(inventory.pending_transaction) is not confirmed
+
+
+@pytest.mark.parametrize(
+    "outcome", ["connected", "error", "timeout", "direct", "old-helper"]
+)
+async def test_rotation_commits_only_after_nats_accepts_the_probe(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    username = "mpp-berlin-01"
+    runtime = NatsRuntime(settings)
+    # Use a real server config so a rollback has to restore the hash as well.
+    password = runtime.create_account(username)
+    write_probe_inventory(project_dir, username, probe_name="Berlin", password=password)
+    config = settings.runtime_dir / "conf" / "nats-server.conf"
+    before = config.read_bytes()
+    version = "4.0.0-1" if outcome == "direct" else "3.10.0-1"
+    helper = 25 if outcome == "old-helper" else CURRENT_HELPER_VERSION
+    transport.responses["probe-info"] = (
+        f"OK probe-info\npackage={version}\nservice=active\nhelper_version={helper}\n"
+    )
+    monkeypatch.setattr(nats, "CONNECTION_POLL_INTERVAL", 0)
+    monkeypatch.setattr(nats, "CONNECTION_TIMEOUT", 0.1)
+
+    async def connected_users() -> frozenset[str]:
+        assert transport.commands()[-1] == "activate"
+        assert runtime.read_password(username) != password
+        if outcome == "error":
+            raise ValueError("bad monitoring response")
+        if outcome == "timeout":
+            await asyncio.Event().wait()
+        return frozenset({username if connected.await_count > 1 else "another-probe"})
+
+    connected = AsyncMock(side_effect=connected_users)
+    monkeypatch.setattr(NatsMonitoringClient, "connected_users", connected)
+    await sign_in(client)
+    accepted = await client.post(f"/api/v1/credentials/{username}/rotate")
+    job_id = accepted.json()["job_id"]
+    await asyncio.wait_for(drain(build_runner(settings, transport)), timeout=5)
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    steps = {step["name"]: step["status"] for step in job["steps"]}
+    if outcome == "connected":
+        assert job["status"] == "successful", job["error_details"]
+        assert connected.await_count == 2
+        assert "commit" in transport.commands()
+        assert "rollback" not in transport.commands()
+        assert runtime.read_password(username) != password
+        assert config.read_bytes() != before
+        assert steps["verify"] == "succeeded"
+        return
+
+    assert job["status"] == "failed"
+    assert "commit" not in transport.commands()
+    assert runtime.read_password(username) == password
+    assert config.read_bytes() == before
+    if outcome in {"direct", "old-helper"}:
+        if outcome == "old-helper":
+            assert job["error_code"] == "probe.helper_outdated"
+        connected.assert_not_awaited()
+        assert "write-config" not in transport.commands()
+    else:
+        assert job["error_code"] == "probe.nats_unconfirmed"
+        assert steps["verify"] == "failed"
+        assert "rollback" in transport.commands()
+        connected.assert_awaited_once()
+
+
+async def test_rotating_the_core_account_needs_no_probe_connection(
+    client: AsyncClient,
+    settings: Settings,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = NatsRuntime(settings)
+    password = runtime.create_account("prtg-nats")
+    connected = AsyncMock(return_value=frozenset())
+    monkeypatch.setattr(NatsMonitoringClient, "connected_users", connected)
+    await sign_in(client)
+    accepted = await client.post("/api/v1/credentials/prtg-nats/rotate")
+    job_id = accepted.json()["job_id"]
+    await drain(build_runner(settings, transport))
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert job["status"] == "successful"
+    assert runtime.read_password("prtg-nats") != password
+    connected.assert_not_awaited()
+    assert not transport.calls
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
 async def test_a_failed_activation_rolls_back_and_reports(
     client: AsyncClient,
     settings: Settings,
@@ -904,14 +1044,22 @@ async def test_stale_recovery_never_follows_the_new_transaction(
     )
 
 
+@pytest.mark.parametrize(
+    "lost_answer",
+    [
+        ProbeUnreachableError.of("mpp-berlin-01", details="timed out"),
+        ProbeCommandInterruptedError(details="connection lost"),
+    ],
+)
 async def test_lost_recovery_answer_rechecks_only_the_original_transaction(
     client: AsyncClient,
     settings: Settings,
     transport: ScriptedTransport,
     recovery_url: str,
+    lost_answer: Exception,
 ) -> None:
     transport.responses["sensor-recover"] = [
-        ProbeUnreachableError.of("mpp-berlin-01", details="timed out"),
+        lost_answer,
         "OK sensor-recovered internet-speed transaction=tx-2 already-committed\n",
         TimeoutError(),
         "OK sensor-recovered internet-speed transaction=tx-1 already-committed\n",

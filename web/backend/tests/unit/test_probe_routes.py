@@ -9,11 +9,18 @@ answer leaves no doubt about it.
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, Mock
 
+import asyncssh
 import pytest
 
 from app.core.config import Settings
-from app.infrastructure.probe_helper.client import ProbeConnection
+from app.core.errors import (
+    ProbeCommandInterruptedError,
+    ProbeRejectedError,
+    ProbeUnreachableError,
+)
+from app.infrastructure.probe_helper.client import ProbeConnection, SshHelperTransport
 from app.infrastructure.probe_helper.management_transport import (
     inventory_route_observer,
 )
@@ -65,6 +72,107 @@ def test_the_connection_verifies_the_key_against_the_probe(
 ) -> None:
     connection = ProbeConnection.for_probe(_store(settings).read_probe("mpp-a"))
     assert connection.host_key_alias == "prtg-nats-probe-mpp-a"
+
+
+@pytest.fixture
+def ssh_transport(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> tuple[SshHelperTransport, MagicMock, Mock]:
+    settings.ssh_key_path.touch()
+    observe = Mock()
+    transport = SshHelperTransport(
+        key_path=settings.ssh_key_path,
+        known_hosts_path=settings.ssh_known_hosts_path,
+        connect_timeout=7,
+        on_answer=observe,
+    )
+    connect = MagicMock()
+    monkeypatch.setattr(asyncssh, "connect", connect)
+    return transport, connect, observe
+
+
+@pytest.mark.parametrize(
+    "failure", [TimeoutError(), asyncssh.ConnectionLost("lost"), ConnectionResetError()]
+)
+async def test_a_failed_connection_moves_the_change_to_the_next_route(
+    settings: Settings, ssh_transport, failure: Exception
+) -> None:
+    transport, connect, observe = ssh_transport
+    connection = ProbeConnection.for_probe(_with_overlay(settings).read_probe("mpp-a"))
+    request = HelperRequest(HelperCommand.ACTIVATE, ("txn-1",))
+    ssh = AsyncMock()
+    ssh.run.return_value = Mock(exit_status=0, stdout="OK active\n", stderr="")
+    connect.return_value.__aenter__.side_effect = [failure, ssh]
+
+    assert await transport.run(connection, request, 30) == "OK active\n"
+    assert [call.args[0] for call in connect.call_args_list] == [
+        connection.host,
+        connection.fallback_host,
+    ]
+    observe.assert_called_once_with(
+        connection, connection.fallback_host, request, "OK active\n"
+    )
+    ssh.run.assert_awaited_once_with("", input="activate\ttxn-1\n", check=False)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        TimeoutError(),
+        asyncssh.ConnectionLost("lost"),
+        ConnectionResetError(),
+        Mock(exit_status=None),
+        Mock(exit_status=-1),
+    ],
+    ids=["timeout", "lost", "reset", "no-status", "signal"],
+)
+async def test_a_lost_answer_never_replays_a_change(
+    settings: Settings, ssh_transport, failure: object
+) -> None:
+    transport, connect, observe = ssh_transport
+    connection = ProbeConnection.for_probe(_with_overlay(settings).read_probe("mpp-a"))
+    request = HelperRequest(HelperCommand.ACTIVATE, ("txn-1",))
+    ssh = connect.return_value.__aenter__.return_value
+    ssh.run.side_effect = [
+        failure,
+        Mock(exit_status=0, stdout="OK active\n", stderr=""),
+    ]
+
+    with pytest.raises(ProbeCommandInterruptedError) as raised:
+        await transport.run(connection, request, 30)
+    assert raised.value.code == "probe.command_interrupted"
+    assert not raised.value.retryable
+    assert raised.value.params["command"] == "activate"
+    assert raised.value.params["probe"] == "mpp-a"
+    if isinstance(failure, TimeoutError):
+        assert raised.value.params["timeout"] == 30
+    assert connect.call_count == 1
+    observe.assert_not_called()
+    ssh.run.assert_awaited_once_with("", input="activate\ttxn-1\n", check=False)
+
+
+async def test_a_helper_refusal_is_final(settings: Settings, ssh_transport) -> None:
+    transport, connect, _ = ssh_transport
+    connection = ProbeConnection.for_probe(_with_overlay(settings).read_probe("mpp-a"))
+    ssh = connect.return_value.__aenter__.return_value
+    ssh.run.return_value = Mock(exit_status=1, stdout="", stderr="refused")
+    with pytest.raises(ProbeRejectedError) as raised:
+        await transport.run(connection, HelperRequest(HelperCommand.STATUS), 30)
+    assert raised.value.details == "refused"
+    assert connect.call_count == 1
+
+
+async def test_connect_timeout_uses_the_connection_budget(
+    settings: Settings, ssh_transport
+) -> None:
+    transport, connect, _ = ssh_transport
+    connection = ProbeConnection.for_probe(_store(settings).read_probe("mpp-a"))
+    connect.return_value.__aenter__.side_effect = TimeoutError()
+    with pytest.raises(ProbeUnreachableError) as raised:
+        await transport.run(connection, HelperRequest(HelperCommand.STATUS), 30)
+    assert raised.value.retryable
+    assert raised.value.params["timeout"] == 7
+    assert raised.value.details
 
 
 def test_a_probe_reached_over_the_tunnel_brings_its_new_address(

@@ -5,6 +5,9 @@ umask 077
 
 STATE_DIR="/var/lib/prtg-nats-probe-state"
 TRANSACTION_DIR="${STATE_DIR}/transactions"
+CONFIGURATION_STAGING="${STATE_DIR}/configuration.staging"
+CONFIGURATION_ACTIVE="${STATE_DIR}/configuration.active"
+CONFIGURATION_RESULT="${STATE_DIR}/configuration.result"
 SENSOR_TRANSACTION_STATE_DIR="${STATE_DIR}/sensor-transactions"
 SENSOR_COMMIT_TOMBSTONE_DIR="${SENSOR_TRANSACTION_STATE_DIR}/committed"
 MAXIMUM_SENSOR_COMMIT_TOMBSTONES=1024
@@ -49,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=25
+HELPER_VERSION=26
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -447,21 +450,77 @@ rewrite_yaml() {
     die "Could not locate unique NATS authentication entries in YAML config"
 }
 
+# Each request runs in a new process. The flock protects one request, including
+# the service restart. Between requests the complete snapshot owns the probe's
+# configuration, independently of sensor transactions with the same id.
+lock_configuration() {
+  local expected="${1:-}" owner=""
+
+  exec {configuration_fd}> "${STATE_DIR}/configuration.lock" || die "Cannot open configuration lock"
+  flock -x -w 15 "${configuration_fd}" || die "Cannot lock the probe configuration"
+  if [[ -e "${CONFIGURATION_ACTIVE}" ]]; then
+    owner="$(<"${CONFIGURATION_ACTIVE}/id")" || die "Missing configuration owner"
+    validate_token "${owner}" || die "Invalid configuration owner"
+    [[ "${owner}" == "${expected}" ]] ||
+      die "Configuration transaction ${owner} is active; commit or roll it back first"
+  elif [[ -n "${expected}" ]]; then
+    # A reply can be lost after a successful restart or commit. Report only
+    # the exact transaction's outcome, never guess from an absent snapshot.
+    if [[ "${command_name}" == commit && -f "${CONFIGURATION_RESULT}" &&
+          "$(<"${CONFIGURATION_RESULT}")" == "committed ${expected}" ]]; then
+      printf 'OK committed %s\n' "${expected}"
+      exit 0
+    fi
+    if [[ "${command_name}" == rollback && -f "${CONFIGURATION_RESULT}" ]]; then
+      case "$(<"${CONFIGURATION_RESULT}")" in
+        "rolled-back ${expected}") printf 'OK rolled-back %s\n' "${expected}"; exit 0 ;;
+        "committed ${expected}")
+          if [[ "${argument_two:-}" == recover ]]; then
+            printf 'OK committed %s\n' "${expected}"
+            exit 0
+          fi
+          ;;
+      esac
+    fi
+    if [[ "${command_name}" == rollback && "${argument_two:-}" == recover ]]; then
+      printf 'OK no-active %s\n' "${expected}"
+      exit 0
+    fi
+    die "No active configuration transaction"
+  fi
+}
+
+begin_configuration() {
+  # Never publish a partial snapshot, even if the helper is killed. Only the
+  # next holder of the lock may discard an abandoned staging directory.
+  rm -rf -- "${CONFIGURATION_STAGING}"
+  mkdir -m 0700 "${CONFIGURATION_STAGING}"
+  trap 'rm -rf -- "${CONFIGURATION_STAGING}"' EXIT
+  printf '%s\n' "$1" > "${CONFIGURATION_STAGING}/id"
+}
+
+finish_configuration() {
+  # While the active directory exists it wins over this receipt, including
+  # after a crash between the two renames.
+  printf '%s %s\n' "$1" "$2" > "${CONFIGURATION_RESULT}.new"
+  mv -f -- "${CONFIGURATION_RESULT}.new" "${CONFIGURATION_RESULT}"
+  mv -T -- "${CONFIGURATION_ACTIVE}" "${CONFIGURATION_STAGING}"
+  rm -rf -- "${CONFIGURATION_STAGING}"
+}
+
 stage_credentials() {
   local transaction_id="$1"
   local username="$2"
   local password="$3"
   local config_path=""
-  local transaction=""
+  local transaction="${CONFIGURATION_STAGING}"
 
   validate_token "${transaction_id}" || die "Invalid transaction ID"
   validate_token "${username}" || die "Invalid NATS username"
   [[ "${password}" =~ ^[[:xdigit:]]{64}$ ]] || die "Invalid generated password"
 
   config_path="$(active_config)"
-  transaction="${TRANSACTION_DIR}/${transaction_id}"
-  [[ ! -e "${transaction}" ]] || die "Transaction already exists"
-  install -d -o root -g root -m 0700 "${TRANSACTION_DIR}" "${transaction}"
+  begin_configuration "${transaction_id}"
   cp -p "${config_path}" "${transaction}/original"
   cp -p "${config_path}" "${transaction}/candidate"
   printf '%s\n' "${config_path}" > "${transaction}/config-path"
@@ -483,6 +542,7 @@ stage_credentials() {
   chmod --reference="${transaction}/original" "${transaction}/candidate.new"
   chown --reference="${transaction}/original" "${transaction}/candidate.new"
   mv "${transaction}/candidate.new" "${transaction}/candidate"
+  mv -T -- "${transaction}" "${CONFIGURATION_ACTIVE}"
   printf 'OK staged %s\n' "${transaction_id}"
 }
 
@@ -492,13 +552,11 @@ stage_credentials() {
 stage_configuration() {
   local transaction_id="$1"
   local config_path=""
-  local transaction=""
+  local transaction="${CONFIGURATION_STAGING}"
 
   validate_token "${transaction_id}" || die "Invalid transaction ID"
   config_path="$(target_config)"
-  transaction="${TRANSACTION_DIR}/${transaction_id}"
-  [[ ! -e "${transaction}" ]] || die "Transaction already exists"
-  install -d -o root -g root -m 0700 "${TRANSACTION_DIR}" "${transaction}"
+  begin_configuration "${transaction_id}"
 
   read_limited_input "${transaction}/candidate"
   validate_configuration_payload "${transaction}/candidate"
@@ -512,6 +570,7 @@ stage_configuration() {
   fi
   printf '%s\n' "${config_path}" > "${transaction}/config-path"
   chmod 0600 "${transaction}/config-path"
+  mv -T -- "${transaction}" "${CONFIGURATION_ACTIVE}"
   printf 'OK staged-config %s\n' "${transaction_id}"
 }
 
@@ -567,16 +626,19 @@ restore_previous_configuration() {
   if [[ -f "${transaction}/original" ]]; then
     install_configuration \
       "${transaction}/original" "${config_path}" "${transaction_id}"
-    systemctl restart "${MPP_SERVICE}" || true
+    if ! systemctl restart "${MPP_SERVICE}" ||
+      ! systemctl is-active --quiet "${MPP_SERVICE}"; then
+      die "MPP service is inactive after rollback"
+    fi
   else
     rm -f -- "${config_path}"
-    systemctl stop "${MPP_SERVICE}" || true
+    systemctl stop "${MPP_SERVICE}" || die "Could not stop MPP after rollback"
   fi
 }
 
 activate_credentials() {
   local transaction_id="$1"
-  local transaction="${TRANSACTION_DIR}/${transaction_id}"
+  local transaction="${CONFIGURATION_ACTIVE}"
   local config_path=""
 
   validate_token "${transaction_id}" || die "Invalid transaction ID"
@@ -588,21 +650,25 @@ activate_credentials() {
     die "Unknown or incomplete transaction"
   config_path="$(transaction_config_path "${transaction}")"
 
+  # An interruption after the rename needs a rollback, but a commit is safe
+  # only after the service check. Never reactivate a half-restored snapshot.
+  [[ ! -e "${transaction}/changing" ]] || die "Activation already started"
+  : > "${transaction}/changing"
   install_configuration \
     "${transaction}/candidate" "${config_path}" "${transaction_id}"
   systemctl enable "${MPP_SERVICE}" >/dev/null 2>&1 || true
   if ! systemctl restart "${MPP_SERVICE}" ||
     ! systemctl is-active --quiet "${MPP_SERVICE}"; then
-    restore_previous_configuration \
-      "${transaction}" "${config_path}" "${transaction_id}"
+    rollback_credentials "${transaction_id}" >/dev/null
     die "MPP activation failed and the previous state was restored"
   fi
+  : > "${transaction}/ready"
   printf 'OK activated %s\n' "${transaction_id}"
 }
 
 rollback_credentials() {
   local transaction_id="$1"
-  local transaction="${TRANSACTION_DIR}/${transaction_id}"
+  local transaction="${CONFIGURATION_ACTIVE}"
   local config_path=""
 
   validate_token "${transaction_id}" || die "Invalid transaction ID"
@@ -612,24 +678,21 @@ rollback_credentials() {
      -f "${transaction}/original-absent" ]] ||
     die "Unknown or incomplete transaction"
   config_path="$(transaction_config_path "${transaction}")"
-  restore_previous_configuration \
-    "${transaction}" "${config_path}" "${transaction_id}"
-  if [[ -f "${transaction}/original" ]]; then
-    systemctl is-active --quiet "${MPP_SERVICE}" ||
-      die "MPP service is inactive after rollback"
+  if [[ -f "${transaction}/changing" ]]; then
+    rm -f -- "${transaction}/ready"
+    restore_previous_configuration \
+      "${transaction}" "${config_path}" "${transaction_id}"
   fi
+  finish_configuration rolled-back "${transaction_id}"
   printf 'OK rolled-back %s\n' "${transaction_id}"
 }
 
 commit_credentials() {
   local transaction_id="$1"
-  local transaction="${TRANSACTION_DIR}/${transaction_id}"
 
   validate_token "${transaction_id}" || die "Invalid transaction ID"
-  [[ "${transaction}" == "${TRANSACTION_DIR}/"* ]] ||
-    die "Unsafe transaction path"
-  [[ -d "${transaction}" ]] || die "Unknown transaction"
-  rm -rf -- "${transaction}"
+  [[ -f "${CONFIGURATION_ACTIVE}/ready" ]] || die "Configuration is not active"
+  finish_configuration committed "${transaction_id}"
   printf 'OK committed %s\n' "${transaction_id}"
 }
 
@@ -5091,6 +5154,11 @@ migrate_mpp() {
 # at any time without moving the route that is carrying traffic.
 # ---------------------------------------------------------------------------
 
+lock_overlay() {
+  exec 8> "${STATE_DIR}/overlay.lock" || die "Cannot open overlay lock"
+  flock -x -w 15 8 || die "Cannot lock the overlay"
+}
+
 overlay_mode() {
   [[ -f "${OVERLAY_CONFIG_ENV}" ]] || {
     printf 'off'
@@ -5224,6 +5292,18 @@ set -Eeuo pipefail
 
 CONFIG="/etc/prtg-nats/overlay.env"
 STATE="/var/lib/prtg-nats-probe-state/overlay-state"
+# configure_overlay invokes us with its locked descriptor. The timer and
+# wg-quick's PostUp have their own. Never wait here: the lock holder may be
+# waiting for wg-quick itself, and will apply the rules before it returns.
+lock="${STATE%/*}/overlay.lock"
+if [[ ! /proc/self/fd/8 -ef "${lock}" ]]; then
+  exec 8> "${lock}"
+fi
+flock -n -E 75 8 || {
+  rc=$?
+  [[ "${rc}" == 75 ]] && exit 0
+  exit "${rc}"
+}
 [[ -f "${CONFIG}" ]] || exit 0
 # shellcheck source=/dev/null
 source "${CONFIG}"
@@ -5555,9 +5635,8 @@ reresolve_endpoint() {
 # waited out wg's own name resolution retries, and repeating that every minute
 # helps nobody.
 #
-# The attempt is recorded before it is made. A start that succeeds runs this
-# script again from PostUp, and that run, which makes this minute's decision
-# about the rule, has to carry the record on.
+# Record the attempt before starting so an interrupted restart is rate-limited
+# too. PostUp skips a busy lock, so this run makes the routing decision.
 restart_interface() {
   local now="" last="${restart_attempt}"
 
@@ -5590,8 +5669,8 @@ restart_interface() {
 restart_attempt="$(state_value RESTART_ATTEMPT)"
 read -r target target_host target_port target_protocol < <(direct_target)
 
-if [[ "${MODE}" != "off" ]] && ! interface_present && restart_interface; then
-  exit 0
+if [[ "${MODE}" != "off" ]] && ! interface_present; then
+  restart_interface || true
 fi
 
 ip route replace "${NATS_HOST_IP}/32" dev "${INTERFACE}" table "${TABLE}" \
@@ -5735,7 +5814,14 @@ package_major() {
 # installing the part of a new one that fitted.
 keep_overlay_watch_current() {
   [[ -f "${OVERLAY_CONFIG_ENV}" && -f "${OVERLAY_WATCH_PATH}" ]] || return 0
-  write_overlay_watch 2>/dev/null
+  # Best effort only. Do not delay unrelated requests or put a watcher back
+  # after a concurrent removal. The subshell closes the descriptor on return.
+  (
+    exec 8> "${STATE_DIR}/overlay.lock" || exit 1
+    flock -n 8 || exit 0
+    [[ -f "${OVERLAY_CONFIG_ENV}" && -f "${OVERLAY_WATCH_PATH}" ]] || exit 0
+    write_overlay_watch
+  ) 2>/dev/null
 }
 
 write_overlay_units() {
@@ -5921,7 +6007,7 @@ configure_overlay() {
     # address it was written with, and only from an interface that was up; a
     # rule left over from an earlier removal would otherwise send NATS into
     # the tunnel the moment it exists, whatever the mode. The watcher that
-    # PostUp runs puts the rule back where the mode wants it.
+    # runs under our lock puts the rule back where the mode wants it.
     remove_overlay_rules
     # Restart rather than start: a configuration change has to take effect,
     # and the interface may already be up from a previous mode.
@@ -6100,6 +6186,7 @@ case "${command_name}" in
     [[ -n "${argument_one:-}" && -n "${argument_two:-}" &&
        -z "${argument_three:-}" ]] ||
       die "stage requires transaction and username"
+    lock_configuration
     refuse_nats_configuration
     IFS= read -r secret_password || die "stage requires a password on stdin"
     stage_credentials "${argument_one}" "${argument_two}" "${secret_password}"
@@ -6107,20 +6194,24 @@ case "${command_name}" in
   write-config)
     [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||
       die "write-config requires one transaction"
+    lock_configuration
     refuse_nats_configuration
     stage_configuration "${argument_one}"
     ;;
   install-ca)
     [[ -z "${argument_one:-}" ]] || die "install-ca takes no arguments"
+    lock_configuration
     install_ca
     ;;
   overlay-configure)
     [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||
       die "overlay-configure requires one mode"
+    lock_overlay
     configure_overlay "${argument_one}"
     ;;
   overlay-refresh)
     [[ -z "${argument_one:-}" ]] || die "overlay-refresh takes no arguments"
+    lock_overlay
     refresh_overlay_watch
     ;;
   overlay-info)
@@ -6129,6 +6220,7 @@ case "${command_name}" in
     ;;
   overlay-remove)
     [[ -z "${argument_one:-}" ]] || die "overlay-remove takes no arguments"
+    lock_overlay
     remove_overlay
     ;;
   access-source)
@@ -6139,16 +6231,20 @@ case "${command_name}" in
   activate)
     [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||
       die "activate requires one transaction"
+    lock_configuration "${argument_one}"
     activate_credentials "${argument_one}"
     ;;
   rollback)
-    [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||
-      die "rollback requires one transaction"
+    validate_token "${argument_one:-}" && [[ -z "${argument_three:-}" &&
+      ( -z "${argument_two:-}" || "${argument_two}" == recover ) ]] ||
+      die "rollback requires a transaction and optionally recover"
+    lock_configuration "${argument_one}"
     rollback_credentials "${argument_one}"
     ;;
   commit)
     [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||
       die "commit requires one transaction"
+    lock_configuration "${argument_one}"
     commit_credentials "${argument_one}"
     ;;
   sensor-stage)
@@ -6275,12 +6371,14 @@ case "${command_name}" in
     ;;
   mpp-uninstall)
     [[ -z "${argument_one:-}" ]] || die "mpp-uninstall takes no arguments"
+    lock_configuration
     uninstall_mpp
     ;;
   mpp-upgrade)
     [[ -z "${argument_one:-}" || "${argument_one}" == "finish-pending" ]] &&
       [[ -z "${argument_two:-}" ]] ||
       die "mpp-upgrade takes at most the word finish-pending"
+    lock_configuration
     upgrade_mpp "${argument_one:-}"
     ;;
   mpp-migrate)
@@ -6288,10 +6386,14 @@ case "${command_name}" in
       [[ -z "${argument_three:-}" || "${argument_three}" == "finish-pending" ||
         "${argument_three}" == "check" ]] ||
       die "mpp-migrate requires the core address and server name (- for none), and at most the word check or finish-pending"
+    lock_configuration
+    lock_overlay
     migrate_mpp "${argument_one}" "${argument_two}" "${argument_three:-}"
     ;;
   unenroll)
     [[ -z "${argument_one:-}" ]] || die "unenroll takes no arguments"
+    lock_configuration
+    lock_overlay
     remove_access
     ;;
   *)

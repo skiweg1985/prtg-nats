@@ -209,6 +209,13 @@ class ProbeUnreachableError(AppError):
         return cls(params={"probe": probe}, details=details)
 
 
+class ProbeCommandInterruptedError(AppError):
+    """The helper may have applied the change before its answer was lost."""
+
+    code = "probe.command_interrupted"
+    http_status = status.HTTP_502_BAD_GATEWAY
+
+
 class ProbeProtocolError(AppError):
     """The probe answered, but not the way its helper protocol prescribes."""
 
@@ -310,6 +317,12 @@ class EnrollmentTokenInvalidError(AppError):
 
     code = "enrollment.token_invalid"
     http_status = status.HTTP_404_NOT_FOUND
+
+
+class ProbeNatsUnconfirmedError(AppError):
+    code = "probe.nats_unconfirmed"
+    http_status = status.HTTP_504_GATEWAY_TIMEOUT
+    retryable = True
 
 
 class IperfAccessUnverifiedError(ConflictError):

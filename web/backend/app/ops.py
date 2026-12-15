@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.core.config import Settings
+    from app.domain.enums import LogLevel
+    from app.infrastructure.docker import DockerAdapter
     from app.infrastructure.probe_helper import ProbeHelperClient
     from app.infrastructure.runtime_files import RuntimeFileStore
     from app.persistence.models.identity import WebUser
@@ -547,13 +549,27 @@ class _ChannelCommand:
     runtime: RuntimeFileStore
     helper: ProbeHelperClient
 
+    @property
+    def docker(self) -> DockerAdapter:
+        from app.infrastructure.docker import DockerAdapter
+
+        return DockerAdapter(self.settings.docker_socket)
+
+    async def step(self, name: str) -> None:
+        pass  # The CLI has no persisted job steps.
+
     async def log(
         self,
         code: str,
         *,
         params: dict[str, Any] | None = None,
         target: str | None = None,
+        level: LogLevel | None = None,
+        raw: str | None = None,
     ) -> None:
+        if raw and code in {"jobs.probe.config_activated", "jobs.probe.configured"}:
+            print(raw)
+            return
         details = " ".join(f"{key}={value}" for key, value in (params or {}).items())
         print(f"{code.removeprefix('jobs.')} {details}".rstrip())
 
@@ -607,74 +623,24 @@ def _helper_client(settings: Settings) -> ProbeHelperClient:
 
 
 async def _rotate(username: str, *, server_only: bool) -> None:
-    """Rotate server-side, then reconfigure the enrolled probe.
-
-    The same sequence the web platform's rotation job runs; here it prints the
-    probe helper's own answers instead of writing a job log.
-    """
-    from app.domain import probe_config
+    """Use the job's transaction and recovery rules on enrolled probes."""
     from app.infrastructure.docker import DockerAdapter
-    from app.infrastructure.nats_runtime import NatsRuntime
-    from app.infrastructure.probe_helper import (
-        ProbeConnection,
-    )
     from app.infrastructure.runtime_files import RuntimeFileStore
     from app.services.provisioning import ProvisioningService
+    from app.workers.handlers.probe_lifecycle import run_config_transaction
 
     settings = _settings()
     runtime = RuntimeFileStore(settings)
     provisioning = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
 
-    await provisioning.rotate_account(username)
-    print(f"Server-side credentials for {username} rotated.")
-
     if server_only or username not in runtime.list_probe_usernames():
+        await provisioning.rotate_account(username)
+        print(f"Server-side credentials for {username} rotated.")
         print("No enrolled probe to reconfigure; update the remaining client yourself.")
         return
 
-    inventory = runtime.read_probe(username)
-    site = runtime.site_settings()
-    if not site.nats_fqdn:
-        _fail("NATS_FQDN is not configured")
-        raise AssertionError  # unreachable; _fail exits
-
-    values = probe_config.ProbeConfigValues(
-        probe_id=inventory.probe_id or probe_config.generate_probe_id(),
-        access_key=runtime.read_access_key(username)
-        or probe_config.default_access_key(
-            inventory.probe_name or probe_config.default_probe_name(inventory.ssh_host)
-        ),
-        probe_name=inventory.probe_name
-        or probe_config.default_probe_name(inventory.ssh_host),
-        # As in probe_lifecycle: a probe whose site cannot resolve NATS_FQDN
-        # carries the address it should use instead.
-        nats_host=inventory.nats_host_override or site.nats_fqdn,
-        nats_port=site.nats_port,
-        nats_user=username,
-        nats_password=NatsRuntime(settings).read_password(username),
-    )
-    rendered = probe_config.render_probe_config(
-        settings.template_dir / "mpprobe-config.yaml.template", values
-    )
-
-    helper = _helper_client(settings)
-    connection = ProbeConnection.for_probe(inventory)
-    transaction = probe_config.new_transaction_id()
-    try:
-        # write_config opens the transaction; the rendered configuration
-        # already carries the new credentials.
-        await helper.write_config(connection, transaction, rendered)
-        response = await helper.activate(connection, transaction)
-        print(response.raw.strip())
-        response = await helper.commit(connection, transaction)
-        print(response.raw.strip())
-    except Exception:
-        try:
-            await helper.rollback(connection, transaction)
-            print("The probe restored its previous configuration.", file=sys.stderr)
-        except Exception:  # noqa: S110 - the original error is the story
-            pass
-        raise
+    context = _ChannelCommand(settings, runtime, _helper_client(settings))
+    await run_config_transaction(context, username, probe_name=None, rotate=True)
     print(f"Probe {username} reconfigured with the new credentials.")
 
 

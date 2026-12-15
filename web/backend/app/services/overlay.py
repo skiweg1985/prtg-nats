@@ -21,6 +21,7 @@ from app.core.config import Settings
 from app.core.errors import (
     ConflictError,
     OverlayDisabledError,
+    ProbeCommandInterruptedError,
     ProbeHelperOutdatedError,
     ProbeUnreachableError,
     RuntimeStateError,
@@ -460,7 +461,7 @@ class OverlayService:
         )
         try:
             await self._helper.probe_info(connection)
-        except ProbeUnreachableError as error:
+        except (ProbeUnreachableError, ProbeCommandInterruptedError) as error:
             raise ConflictError(
                 params={
                     "probe": inventory.nats_username,

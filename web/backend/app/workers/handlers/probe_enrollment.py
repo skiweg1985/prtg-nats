@@ -234,11 +234,18 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
     # inventory yet, so an operator who has to start over is not cleaning up
     # after this run first. The bootstrap's own words carry the reason the
     # package never made it, which is otherwise lost by the time it matters.
-    probe_lifecycle.require_package(
-        username, observed, details=payload.get("package_error") or None
+    probe_config.require_nats_package(
+        username, observed.package_version, details=payload.get("package_error") or None
     )
 
     # --- 4. The inventory ---------------------------------------------------
+    if (
+        username in context.runtime.list_probe_usernames()
+        and context.runtime.read_probe(username).pending_transaction
+    ):
+        raise RuntimeStateError(
+            details="resolve the pending configuration before re-enrolment"
+        )
     await context.step("write_inventory")
     probe_name: str = payload.get("probe_name") or probe_config.default_probe_name(host)
     # Keep whatever the probe already carries: re-enrolling a host that PRTG

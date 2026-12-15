@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from cryptography import x509
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.permissions import RoleName
 from app.infrastructure.docker import DockerAdapter
+from app.infrastructure.nats import NatsMonitoringClient
 from app.infrastructure.probe_helper import HelperRequest, ProbeHelperClient
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
@@ -35,6 +37,15 @@ from app.workers.job_runner import JobRunner
 from tests.conftest import SETUP_CODE, ScriptedTransport, channel_csr_answer, probe_csr
 
 PASSWORD = "correct-horse-battery"
+
+
+@pytest.fixture(autouse=True)
+def _nats_accepts_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        NatsMonitoringClient,
+        "connected_users",
+        AsyncMock(return_value=frozenset({"mpp-berlin"})),
+    )
 
 
 def _build_runner(settings: Settings, transport: ScriptedTransport) -> JobRunner:

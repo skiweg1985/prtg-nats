@@ -23,6 +23,7 @@ from typing import Protocol
 import asyncssh
 
 from app.core.errors import (
+    ProbeCommandInterruptedError,
     ProbeHelperOutdatedError,
     ProbePackageOperationsPendingError,
     ProbeProtocolError,
@@ -266,6 +267,8 @@ class SshHelperTransport:
                 host,
                 connection.port,
             )
+        connected = False
+        params = {"probe": connection.label, "command": request.command.value}
         try:
             async with asyncssh.connect(
                 host,
@@ -278,6 +281,9 @@ class SshHelperTransport:
                 keepalive_interval=5,
                 keepalive_count_max=3,
             ) as ssh:
+                # From here on even a lost connection during cleanup must not
+                # cause a second execution over the fallback route (ADR 0011).
+                connected = True
                 # The forced command ignores whatever we would pass as a
                 # command line; the request travels on stdin.
                 stdin_payload = request.encode()
@@ -287,19 +293,32 @@ class SshHelperTransport:
                     ssh.run("", input=stdin_payload, check=False),
                     timeout=timeout,
                 )
-        except asyncssh.HostKeyNotVerifiable as exc:
+        except TimeoutError as exc:
+            if connected:
+                raise ProbeCommandInterruptedError(
+                    params={**params, "timeout": timeout},
+                    details=f"no command result within {timeout} seconds",
+                ) from exc
             raise ProbeUnreachableError(
-                params={"probe": connection.label, "host": host},
-                details=f"host key is not pinned in known_hosts: {exc}",
+                params={"probe": connection.label, "timeout": self._connect_timeout},
+                details=f"SSH connect timed out after {self._connect_timeout} seconds",
             ) from exc
         except (OSError, asyncssh.Error) as exc:
+            if connected:
+                raise ProbeCommandInterruptedError(
+                    params=params, details=str(exc) or type(exc).__name__
+                ) from exc
+            if isinstance(exc, asyncssh.HostKeyNotVerifiable):
+                raise ProbeUnreachableError(
+                    params={"probe": connection.label, "host": host},
+                    details=f"host key is not pinned in known_hosts: {exc}",
+                ) from exc
             raise ProbeUnreachableError.of(connection.label, details=str(exc)) from exc
-        except TimeoutError as exc:
-            raise ProbeUnreachableError(
-                params={"probe": connection.label, "timeout": timeout},
-                details="the host did not answer within the timeout",
-            ) from exc
 
+        if result.exit_status in (None, -1):
+            raise ProbeCommandInterruptedError(
+                params=params, details="SSH session ended without an exit status"
+            )
         stdout = result.stdout if isinstance(result.stdout, str) else ""
         stderr = result.stderr if isinstance(result.stderr, str) else ""
         if result.exit_status != 0:
@@ -404,6 +423,7 @@ class ProbeHelperClient:
         try:
             await self.probe_info(connection)
         except (
+            ProbeCommandInterruptedError,
             ProbeUnreachableError,
             ProbeRejectedError,
             ProbeProtocolError,
@@ -599,10 +619,14 @@ class ProbeHelperClient:
         return await self._call(connection, HelperCommand.COMMIT, transaction)
 
     async def rollback(
-        self, connection: ProbeConnection, transaction: str
+        self, connection: ProbeConnection, transaction: str, *, recover: bool = False
     ) -> HelperResponse:
         return await self._call(
-            connection, HelperCommand.ROLLBACK, transaction, timeout=180
+            connection,
+            HelperCommand.ROLLBACK,
+            transaction,
+            *(("recover",) if recover else ()),
+            timeout=180,
         )
 
     # --- Sensor transaction -------------------------------------------------

@@ -549,6 +549,18 @@ to restart and the transaction can only fail. This is the state a retirement
 with `uninstall_mpp=true` leaves behind: the way back is a fresh invitation,
 not another run of the same job.
 
+After activation the job checks for the probe's account in the open NATS
+connections before committing. If monitoring cannot confirm the connection
+within 30 seconds, the job requests a rollback and reports
+`probe.nats_unconfirmed`. A failed rollback leaves `pending_transaction` in
+the inventory. The next configuration job resolves that transaction before
+staging a new one. Helper 26 recognises the last commit or rollback by id,
+so a lost reply does not undo a successful password change. Rotation on an
+enrolled probe requires this support and otherwise returns
+`probe.helper_outdated` before changing the account.
+A probe on prtgmpprobe 4.x connects to the core directly and
+refuses NATS configuration before staging.
+
 The reverse proxy publishes these under `/enroll/*` and rewrites them onto the
 API prefix. That URL is typed into a one-liner and lands in runbooks, so it
 carries no API version.
@@ -1253,6 +1265,13 @@ One envelope, always:
 The server never returns a translated sentence. `message_key` and `params` are
 resolved by the client; `details` is technical output and is never translated.
 See [Languages and translation](../web/i18n.md).
+
+For probe helper requests, the platform tries the next address only if it
+cannot establish the SSH connection. If no address works, it reports
+`probe.unreachable`. Once connected, a timeout or a lost session leaves the
+outcome unknown. The platform reports `probe.command_interrupted` (HTTP 502,
+`retryable: false`) and does not send the command over another route. Check
+the probe's state before repeating the command.
 
 `correlation_id` is echoed in the `X-Correlation-ID` response header and
 appears in the server logs, in the job the request started and in the audit

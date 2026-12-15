@@ -16,13 +16,15 @@ import hashlib
 import ipaddress
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 from app.core.config import Settings
 from app.core.errors import (
+    ConflictError,
     NotFoundError,
     RuntimeStateError,
     ValidationFailedError,
@@ -552,6 +554,44 @@ class RuntimeFileStore:
     # The platform is a full peer of the retired management scripts now, so it
     # writes the same files with the same modes. Only these paths are written;
     # certificates and credentials go through Pki and NatsRuntime.
+
+    @contextmanager
+    def configuration_lock(self, username: str) -> Iterator[None]:
+        # The recovery CLI shares the inventory but not the worker's job lease.
+        # A pending id is recoverable only after its original writer has gone.
+        if not NATS_USERNAME_PATTERN.fullmatch(username):
+            raise NotFoundError.of("probe", username)
+        lock = self._settings.probe_dir / f".{username}.configuration.lock"
+        lock.touch(mode=0o600, exist_ok=True)
+        with lock.open("r") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ConflictError(
+                    details="probe configuration already in progress"
+                ) from exc
+            yield
+
+    def set_pending_transaction(self, username: str, transaction: str) -> None:
+        self._update_probe_values(username, {"PENDING_TRANSACTION": transaction})
+
+    def confirm_probe_name(self, username: str, probe_name: str) -> None:
+        self._update_probe_values(
+            username, {"PROBE_NAME": probe_name, "PENDING_TRANSACTION": ""}
+        )
+
+    def confirm_probe_configuration(
+        self, username: str, *, probe_id: str, access_key: str, probe_name: str
+    ) -> None:
+        self._update_probe_values(
+            username,
+            {
+                "PROBE_ID": probe_id,
+                "ACCESS_KEY": access_key,
+                "PROBE_NAME": probe_name,
+                "PENDING_TRANSACTION": "",
+            },
+        )
 
     def write_probe_inventory(
         self,

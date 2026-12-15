@@ -7,6 +7,7 @@ from typing import Any
 from app.core.errors import (
     AppError,
     NotFoundError,
+    ProbeCommandInterruptedError,
     ProbeProtocolError,
     ProbeUnreachableError,
     SensorRecoveryRemovedError,
@@ -26,6 +27,12 @@ REMOVE_JOB_TYPE = "sensor.remove"
 
 RECOVER_STEPS: tuple[str, ...] = ("recover", "bookkeeping")
 RECOVER_JOB_TYPE = "sensor.recover"
+_UNCERTAIN_RECOVERY = (
+    ProbeUnreachableError,
+    ProbeCommandInterruptedError,
+    ProbeProtocolError,
+    TimeoutError,
+)
 _RECOVERY_MESSAGES = {
     SensorRecovery.ALREADY_COMMITTED: "jobs.sensor.already_committed",
     SensorRecovery.NO_ACTIVE: "jobs.sensor.no_active",
@@ -97,7 +104,7 @@ async def recover(context: JobContext) -> dict[str, Any]:
     await context.step("recover")
     try:
         outcome = await context.helper.sensor_recover(connection, sensor, transaction)
-    except (ProbeUnreachableError, ProbeProtocolError, TimeoutError):
+    except _UNCERTAIN_RECOVERY:
         # Only this idempotent request can check the commit marker. The list
         # of installed sensors cannot tell two deployments of a version apart.
         await context.log(
@@ -110,7 +117,7 @@ async def recover(context: JobContext) -> dict[str, Any]:
             outcome = await context.helper.sensor_recover(
                 connection, sensor, transaction
             )
-        except (ProbeUnreachableError, ProbeProtocolError, TimeoutError) as error:
+        except _UNCERTAIN_RECOVERY as error:
             raise SensorRecoveryUnknownError(
                 params=params,
                 details=error.details if isinstance(error, AppError) else str(error),

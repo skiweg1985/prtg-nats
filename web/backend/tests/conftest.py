@@ -321,6 +321,10 @@ class ScriptedTransport:
             # The shipped version, not a written-down one: a helper bump used
             # to fail every test that never mentions a version.
             default += f"helper_version={CURRENT_HELPER_VERSION}\n"
+        elif request.command.value == "commit":
+            default = f"OK committed {request.arguments[0]}\n"
+        elif request.command.value == "rollback":
+            default = f"OK rolled-back {request.arguments[0]}\n"
         elif request.command.value == "channel-csr":
             # A fresh key per request, as on the probe: an empty answer here
             # would fail every enrolment test that never mentions the channel.
@@ -353,6 +357,7 @@ def write_probe_inventory(
     probe_id: str = "11111111-2222-3333-4444-555555555555",
     access_key: str = "ACCESSKEY123",
     probe_name: str = "Example Probe",
+    password: str = "0123456789abcdef0123456789abcdef",  # noqa: S107
     sensors: tuple[str, ...] = (),
     endpoints: tuple[str, ...] = (),
 ) -> None:
@@ -382,7 +387,7 @@ def write_probe_inventory(
         "NATS_FQDN=nats.example.test\n"
         "NATS_PORT=23561\n"
         f"NATS_USERNAME={username}\n"
-        "NATS_PASSWORD=0123456789abcdef0123456789abcdef\n",
+        f"NATS_PASSWORD={password}\n",
         encoding="utf-8",
     )
 

@@ -12,6 +12,7 @@ container, which removes the last reason this path needed Docker.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import re
 import secrets
 import shutil
@@ -375,8 +376,62 @@ class NatsRuntime:
             self._snapshot(f"user-rotate-{username}")
             return self._set_password(entries, username, path)
 
-    def _set_password(self, entries: dict[str, str], username: str, path: Path) -> str:
-        password = generate_password()
+    def _rotation_path(self, username: str, transaction: str) -> Path:
+        self._require_valid(username)
+        if not re.fullmatch(r"web-[0-9a-f]{16}", transaction):
+            raise ConflictError(details="not a platform configuration transaction")
+        return self._settings.runtime_dir / "archive" / f"{transaction}-{username}"
+
+    def rotate_for_probe(self, username: str, transaction: str, password: str) -> None:
+        target = self._rotation_path(username, transaction)
+        with self._locked_registry() as entries:
+            path = self._credential_path(username)
+            snapshot = self._snapshot(f"user-rotate-{username}")
+            # Publish the recovery record before the first write. A restarted
+            # worker can undo this rotation without copying the new password.
+            _replace_private(
+                snapshot / "candidate", hashlib.sha256(password.encode()).hexdigest()
+            )
+            snapshot.rename(target)
+            self._set_password(entries, username, path, password)
+
+    def has_rotation(self, username: str, transaction: str) -> bool:
+        return self._rotation_path(username, transaction).is_dir()
+
+    def restore_rotation(self, username: str, transaction: str) -> bool:
+        snapshot = self._rotation_path(username, transaction)
+        if not snapshot.is_dir():
+            return False
+        with self._locked_registry() as entries:
+            credential = self._credential_path(username)
+            auth = self._settings.auth_user_dir / f"{username}.auth"
+            previous = (snapshot / credential.parent.name / credential.name).read_text()
+            saved = (snapshot / auth.parent.name / auth.name).read_text()
+            if credential.read_text() == previous and auth.read_text() == saved:
+                return True  # A previous attempt may still need the reload.
+            current = hashlib.sha256(self.read_password(username).encode()).hexdigest()
+            if current != (snapshot / "candidate").read_text():
+                raise ConflictError(details="NATS account changed during rotation")
+            owner, _, old_hash = saved.removesuffix("\n").partition("\t")
+            if owner != username or not BCRYPT_PATTERN.fullmatch(old_hash):
+                raise NatsRegistryConflictError(
+                    details="invalid NATS rotation snapshot"
+                )
+            entries[username] = old_hash
+            with self._account_change(credential, auth):
+                _replace_private(credential, previous)
+                _replace_private(auth, saved)
+                self._write_server_config(self._render(entries))
+            return True
+
+    def _set_password(
+        self,
+        entries: dict[str, str],
+        username: str,
+        path: Path,
+        password: str | None = None,
+    ) -> str:
+        password = password or generate_password()
         entries[username] = hash_password(password)
         config = self._render(entries)
         auth = self._settings.auth_user_dir / f"{username}.auth"
@@ -436,10 +491,10 @@ class NatsRuntime:
 
     # --- Helpers ------------------------------------------------------------
 
-    def _snapshot(self, reason: str) -> None:
+    def _snapshot(self, reason: str) -> Path:
         """Copy auth-users/, credentials/ and the config aside before changing
         them - the rollback the shell tooling kept, preserved."""
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         target = self._settings.runtime_dir / "archive" / f"{stamp}-{reason}"
         target.mkdir(parents=True, exist_ok=True)
         target.chmod(0o700)
@@ -448,6 +503,7 @@ class NatsRuntime:
                 shutil.copytree(source, target / source.name, dirs_exist_ok=True)
         if self._config.is_file():
             shutil.copy2(self._config, target / "nats-server.conf")
+        return target
 
     @staticmethod
     def _require_valid(username: str) -> None:
