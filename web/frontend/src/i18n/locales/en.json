@@ -142,7 +142,74 @@
       "more_one": "and one more",
       "more_other": "and {{count}} more"
     },
-    "pending": "Enrollment open"
+    "pending": "Enrollment open",
+    "setup": {
+      "title": "First setup",
+      "progress": "{{done}} of {{total}}",
+      "hide": "Hide checklist",
+      "optional": "optional",
+      "completedOn": "Completed on {{date}}. Once hidden, only the guide brings it back.",
+      "notAllowed": {
+        "administrator": "Someone with administrator rights does this.",
+        "operator": "Someone with operator or administrator rights does this."
+      },
+      "state": {
+        "done": "done",
+        "open": "open",
+        "unknown": "state unknown"
+      },
+      "actions": {
+        "stack": "Open maintenance",
+        "prtgCore": "Enter PRTG core",
+        "enroll": "Enroll probe",
+        "openProbe": "Open probe",
+        "openInPrtg": "Open in PRTG",
+        "sensors": "Open sensors"
+      },
+      "steps": {
+        "sign_in": {
+          "title": "First sign-in"
+        },
+        "stack": {
+          "title": "NATS server set up",
+          "not_configured": "The setup on the server is still to do: \"sudo ./prtg-nats setup\".",
+          "runtime_incomplete": "Files are missing from the runtime directory; \"Initialise now\" above adds them.",
+          "nats_unavailable": "The NATS server does not answer."
+        },
+        "prtg_core": {
+          "title": "PRTG core entered",
+          "open": "The PRTG core URL and preferably an API token, so the platform can read the PRTG status.",
+          "done": {
+            "api": "With an API token: the PRTG status comes from PRTG.",
+            "manual": "Without an API token: you confirm each probe as registered on its page."
+          }
+        },
+        "probe_enrolled": {
+          "title": "First probe enrolled",
+          "open": "By invitation or over the management access.",
+          "pending": "The enrollment has not finished yet."
+        },
+        "probe_connected": {
+          "title": "First probe connected in PRTG",
+          "open": "Follows once a probe is enrolled.",
+          "pending_approval": "Waiting for your approval in the PRTG core.",
+          "disconnected": "PRTG reports the probe as disconnected.",
+          "not_found": "PRTG no longer knows the linked object.",
+          "not_linked": "Link the probe to its object in PRTG on its page.",
+          "not_checked": "PRTG has not been asked yet.",
+          "prtg_unreachable": "PRTG cannot be reached or refuses the API token.",
+          "prtg_stale": "PRTG's last answer is out of date.",
+          "not_registered": "Approve the probe in PRTG and confirm on its page that it is registered.",
+          "not_working": "Confirmed as registered, but the probe reports no connection yet.",
+          "ambiguous": "Several objects in PRTG match; choose the right one on the probe's page.",
+          "connection_unknown": "The probe does not report right now whether it is connected."
+        },
+        "first_sensor": {
+          "title": "First sensor deployed",
+          "open": "Not needed for the first setup."
+        }
+      }
+    }
   },
   "probes": {
     "title": "Probes",

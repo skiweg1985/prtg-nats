@@ -27,6 +27,7 @@ import { PermissionGate } from '@/app/providers'
 import { JobStatusIcon } from '@/components/ui/status'
 import { formatBytes, formatJobTarget, formatNumber } from '@/utils/format'
 import { AttentionList, useAttentionItems } from '@/features/dashboard/AttentionList'
+import { SetupChecklistCard, useSetupChecklist } from '@/features/dashboard/SetupChecklist'
 
 /**
  * One question: is the platform operational, and is there anything to do?
@@ -41,6 +42,7 @@ export function DashboardPage() {
   const { data, isLoading, error, refetch } = useDashboard()
   const setup = useSetupStack()
   const attention = useAttentionItems(data)
+  const checklist = useSetupChecklist(data?.setup)
 
   if (isLoading) {
     // The page's own shape, so nothing jumps when the numbers arrive.
@@ -107,6 +109,9 @@ export function DashboardPage() {
         )}
       {!data.system.nats.available && data.system.site.is_configured && (
         <Banner tone="danger">{t('dashboard.natsUnavailable')}</Banner>
+      )}
+      {checklist.visible && data.setup && (
+        <SetupChecklistCard checklist={data.setup} onHide={checklist.hide} />
       )}
       {!missingAccount && attention.length === 0 && data.system.nats.healthy && (
         // One quiet line: a green banner across the page celebrated the

@@ -142,7 +142,74 @@
       "more_one": "und eine weitere",
       "more_other": "und {{count}} weitere"
     },
-    "pending": "Einbindung offen"
+    "pending": "Einbindung offen",
+    "setup": {
+      "title": "Ersteinrichtung",
+      "progress": "{{done}} von {{total}}",
+      "hide": "Checkliste ausblenden",
+      "optional": "optional",
+      "completedOn": "Abgeschlossen am {{date}}. Einmal ausgeblendet, holst du sie nur über die Anleitung zurück.",
+      "notAllowed": {
+        "administrator": "Erledigt jemand mit Administratorrechten.",
+        "operator": "Erledigt jemand mit Operator- oder Administratorrechten."
+      },
+      "state": {
+        "done": "erledigt",
+        "open": "offen",
+        "unknown": "Stand unbekannt"
+      },
+      "actions": {
+        "stack": "Wartung öffnen",
+        "prtgCore": "PRTG-Core eintragen",
+        "enroll": "Probe einbinden",
+        "openProbe": "Probe öffnen",
+        "openInPrtg": "In PRTG öffnen",
+        "sensors": "Sensoren öffnen"
+      },
+      "steps": {
+        "sign_in": {
+          "title": "Erste Anmeldung"
+        },
+        "stack": {
+          "title": "NATS-Server eingerichtet",
+          "not_configured": "Die Einrichtung auf dem Server steht aus: „sudo ./prtg-nats setup“.",
+          "runtime_incomplete": "Im Laufzeitverzeichnis fehlen Dateien; „Jetzt initialisieren“ oben ergänzt sie.",
+          "nats_unavailable": "Der NATS-Server antwortet nicht."
+        },
+        "prtg_core": {
+          "title": "PRTG-Core eingetragen",
+          "open": "Adresse des PRTG-Core und am besten ein API-Token, damit die Plattform den PRTG-Status lesen kann.",
+          "done": {
+            "api": "Mit API-Token: Der PRTG-Status kommt aus PRTG.",
+            "manual": "Ohne API-Token: Du bestätigst jede Probe auf ihrer Seite als eingetragen."
+          }
+        },
+        "probe_enrolled": {
+          "title": "Erste Probe eingebunden",
+          "open": "Per Einladung oder über den Management-Zugang.",
+          "pending": "Die Einbindung ist noch nicht abgeschlossen."
+        },
+        "probe_connected": {
+          "title": "Erste Probe in PRTG verbunden",
+          "open": "Folgt, sobald eine Probe eingebunden ist.",
+          "pending_approval": "Wartet im PRTG-Core auf deine Genehmigung.",
+          "disconnected": "PRTG meldet die Probe als getrennt.",
+          "not_found": "PRTG kennt das verknüpfte Objekt nicht mehr.",
+          "not_linked": "Verknüpfe die Probe auf ihrer Seite mit ihrem Objekt in PRTG.",
+          "not_checked": "PRTG wurde noch nicht abgefragt.",
+          "prtg_unreachable": "PRTG ist nicht erreichbar oder lehnt das API-Token ab.",
+          "prtg_stale": "Die letzte Antwort von PRTG ist veraltet.",
+          "not_registered": "Genehmige die Probe in PRTG und bestätige auf ihrer Seite, dass sie eingetragen ist.",
+          "not_working": "Als eingetragen bestätigt, aber die Probe meldet noch keine Verbindung.",
+          "ambiguous": "Mehrere Objekte in PRTG passen; wähle auf der Seite der Probe das richtige.",
+          "connection_unknown": "Die Probe meldet gerade nicht, ob sie verbunden ist."
+        },
+        "first_sensor": {
+          "title": "Ersten Sensor ausgerollt",
+          "open": "Für die Ersteinrichtung nicht nötig."
+        }
+      }
+    }
   },
   "probes": {
     "title": "Probes",

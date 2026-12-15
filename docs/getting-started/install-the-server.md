@@ -198,5 +198,16 @@ fail remotely.
 3. [Add a probe](add-your-first-probe.md) with a single-use invitation.
 4. [Set up backups and regular operation](../guides/operations.md).
 
+Until the first probe is connected in PRTG, the dashboard shows a first-setup
+checklist with these steps, each linked to the page where it is done. It
+counts a probe as connected when PRTG reports it `CONNECTED` through the API
+token, or - without a token - when somebody confirmed it as registered on its
+page and the probe itself reports a working connection, over NATS for 3.x or
+to the core for 4.x. Missing or out-of-date status data marks a step as
+unknown rather than done. The platform records that moment once and hides the
+checklist for good: a probe that fails later shows in the attention list, not
+in the checklist. Anyone can hide it earlier in their own browser; the guide's
+article on the dashboard brings it back.
+
 Switching the PRTG core over requires a core restart and belongs in a
 maintenance window.
