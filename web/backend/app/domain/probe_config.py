@@ -45,6 +45,18 @@ DEFAULT_CLIENT_NAME = "prtgmpprobe"
 DEFAULT_CA_PATH = "/etc/paessler/mpprobe/certs/nats-docker-ca.pem"
 
 
+def dials_core(version: str | None) -> bool:
+    """Whether this prtgmpprobe version dials the PRTG core instead of NATS.
+
+    4.x does; 3.x and a probe without a package do not. A Debian epoch
+    ("1:4.3.0-1") precedes the upstream version and is skipped.
+    """
+    if not version:
+        return False
+    major = version.rpartition(":")[2].partition(".")[0]
+    return major.isdecimal() and int(major) >= 4
+
+
 def require_nats_package(
     username: str, version: str | None, *, details: str | None = None
 ) -> None:
@@ -58,8 +70,7 @@ def require_nats_package(
             ),
         )
     # Older helpers do not refuse write-config on a migrated probe themselves.
-    major = version.rpartition(":")[2].partition(".")[0]
-    if major.isdecimal() and int(major) >= 4:
+    if dials_core(version):
         raise ProbeRejectedError(
             params={"probe": username, "command": "write-config"},
             details=f"prtgmpprobe {version} connects directly to the PRTG core "

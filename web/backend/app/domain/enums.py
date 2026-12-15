@@ -92,6 +92,9 @@ class NatsConnectionState(StrEnum):
     CONNECTED = "connected"
     DISCONNECTED = "disconnected"
     UNKNOWN = "unknown"  # the monitoring endpoint did not answer
+    # prtgmpprobe 4.x dials the PRTG core and never connects to NATS, so its
+    # absence there says nothing. Its session with the core takes its place.
+    NOT_USED = "not_used"
 
 
 class CaState(StrEnum):

@@ -86,6 +86,8 @@ const NATS_TONE: Record<NatsConnectionState, Tone> = {
   connected: 'ok',
   disconnected: 'danger',
   unknown: 'neutral',
+  // prtgmpprobe 4.x talks to the PRTG core, not NATS.
+  not_used: 'neutral',
 }
 
 export function ProbeStatusBadge({ status }: { status: ProbeStatus }) {

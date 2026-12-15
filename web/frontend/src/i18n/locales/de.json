@@ -1500,7 +1500,8 @@
     "nats": {
       "connected": "Verbunden",
       "disconnected": "Getrennt",
-      "unknown": "Unbekannt"
+      "unknown": "Unbekannt",
+      "not_used": "Nicht genutzt"
     },
     "audit": {
       "success": "Erfolgreich",
