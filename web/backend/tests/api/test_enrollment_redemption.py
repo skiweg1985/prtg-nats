@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+import app.services.enrollment as enrollment_module
 from app.core.config import Settings
 from app.core.errors import EnrollmentTokenInvalidError
 from app.domain.enums import JobStatus
@@ -382,13 +383,15 @@ async def test_a_prune_during_the_callback_spares_the_reservation(
     _age(overlay, invitation.record.id)
 
     redeem = EnrollmentService.redeem
-    list_open = EnrollmentService.list_open
     concurrent: list[tuple[str, ...]] = []
 
-    async def nothing_open(
-        self: EnrollmentService, kind: InvitationKind
-    ) -> list[EnrollmentToken]:
-        return []
+    class AfterExpiry(datetime):
+        # The invitation lives five minutes. The concurrent pass reads the
+        # clock after that, while the claim is still uncommitted.
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> AfterExpiry:
+            later = datetime.now(tz) + timedelta(minutes=6)
+            return cls.fromtimestamp(later.timestamp(), tz)
 
     async def redeem_then_prune(
         self: EnrollmentService,
@@ -398,13 +401,11 @@ async def test_a_prune_during_the_callback_spares_the_reservation(
         reported: dict[str, object],
     ) -> None:
         await redeem(self, record, source_ip=source_ip, reported=reported)
-        # A pass in its own session, which can see neither the claim nor
-        # the job yet, and for which the invitation has just expired.
-        monkeypatch.setattr(EnrollmentService, "list_open", nothing_open)
-        try:
+        # A real pass in its own session: it cannot see the claim or the job
+        # yet, and for it the invitation has already expired.
+        with monkeypatch.context() as clock:
+            clock.setattr(enrollment_module, "datetime", AfterExpiry)
             concurrent.append(await _prune(settings, session_factory))
-        finally:
-            monkeypatch.setattr(EnrollmentService, "list_open", list_open)
 
     monkeypatch.setattr(EnrollmentService, "redeem", redeem_then_prune)
     async with asyncio.timeout(10):
