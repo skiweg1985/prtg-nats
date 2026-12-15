@@ -311,10 +311,11 @@ platform uses. They exist for the situations the interface cannot cover -
 setting a machine up and recovery when the platform itself is what broke.
 Automation belongs to the API, and these are not a second implementation.
 
-They normally run in the `prtg-nats-web-api` container. If it is stopped,
-[web administrator recovery](#web-administrator-recovery) uses its image.
-The other commands fall back to a checkout with `web/backend` installed in
-a local virtual environment, which is also what the end-to-end test uses.
+Except for `restore`, these commands normally run in the `prtg-nats-web-api`
+container. If it is stopped, [web administrator recovery](#web-administrator-recovery)
+uses its image. [Restore](#restore-a-runtime-export) requires a stopped API
+and runs in a one-off container. The remaining commands fall back to a local
+virtual environment, which is also what the end-to-end test uses.
 
 | Command | What it does |
 | --- | --- |
@@ -324,6 +325,7 @@ a local virtual environment, which is also what the end-to-end test uses.
 | `verify [--offline]` | the stack checks, ending in an authenticated NATS login |
 | `renew-certificate` | renew the server certificate and restart NATS |
 | `backup` | consistent JetStream backup with checksum |
+| `restore ARCHIVE` | restore a runtime export with the API stopped |
 | `return-channel USER [--if-missing]` | issue a probe's return channel certificate; what `probe return-channel` calls |
 
 For the local fallback, install the backend once:
@@ -363,12 +365,23 @@ API is running. To work on a directory instead, set `PRTG_NATS_RUNTIME_DIR`.
 This explicitly selects the local backend and the database in that directory;
 the path may have a different meaning on the Docker host.
 
-`python -m app.ops restore ARCHIVE [--yes] [--force]` runs directly with the
-API stopped. It prints the resolved runtime directory and preview. `--yes`
-skips the archive name prompt. If the CA, its key or the NATS configuration
-is missing, check that the runtime volume is mounted. Only `--force` allows
-such a target. The command needs the runtime volume and Docker socket. See
-[Restore](../guides/operations.md#restore) for the Compose invocation.
+### Restore a runtime export
+
+Use **Infrastructure → Maintenance** while the API is running. If it will
+not start, leave the NATS container in place and run:
+
+```bash
+sudo ./prtg-nats restore /path/to/ARCHIVE.tar.gz
+sudo ./prtg-nats start
+```
+
+`restore` refuses a running API. It runs `python -m app.ops restore` in a
+one-off `web-api` container with the runtime volume and Docker socket. It
+mounts the archive and any `ARCHIVE.tar.gz.sha256` beside it read-only.
+Check the target and preview, then type the archive name without its path.
+The command takes a safety export before replacing the runtime. If the CA,
+its key or the NATS configuration is missing, check the volume mount. See
+[Restore](../guides/operations.md#restore) for the recovery procedure.
 
 ## Shell integration
 
