@@ -200,6 +200,19 @@ class MppUpgradeIn(ProbeActionIn):
     finish_pending: bool = False
 
 
+class MppMigrateIn(ProbeActionIn):
+    """The move to prtgmpprobe 4.x.
+
+    ``check_only`` lets each probe connect to the core with a throwaway
+    configuration and changes nothing - the way to find the probes that
+    cannot reach it before any of them is moved. ``finish_pending`` as for
+    the upgrade.
+    """
+
+    check_only: bool = False
+    finish_pending: bool = False
+
+
 class DesiredSensorIn(ApiModel):
     name: str
     version: str | None = None

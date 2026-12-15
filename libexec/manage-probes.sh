@@ -18,6 +18,7 @@ Usage:
   ./prtg-nats probe install-ca USER
   ./prtg-nats probe helper-update USER|--all
   ./prtg-nats probe mpp-upgrade USER|--all [--finish-pending]
+  ./prtg-nats probe mpp-migrate USER [--check|--finish-pending]
   ./prtg-nats probe return-channel USER [--if-missing]
   ./prtg-nats probe adopt USER
   ./prtg-nats probe apply USER
@@ -643,6 +644,68 @@ upgrade_probe_software() {
   fi
 }
 
+# Where a probe on prtgmpprobe 4.x dials, the way the web platform decides
+# it: PRTG_CORE_IP where it is set, because the overlay routes exactly that
+# address, and the host of the PRTG core URL as the name the adapter
+# certificate is checked against. Prints "ADDRESS SERVER_NAME", with "-" for
+# no server name.
+mpp4_core_target() {
+  local settings="${RUNTIME_DIR}/private/prtg/settings"
+  local url="" host="" address=""
+
+  if [[ -f "${settings}" ]]; then
+    url="$(sed -n 's/^CORE_URL=//p' "${settings}" | head -n 1)"
+  fi
+  host="${url#https://}"
+  host="${host%%/*}"
+  host="${host%%:*}"
+  address="${PRTG_CORE_IP:-${host}}"
+  [[ -n "${address}" ]] ||
+    die "Neither PRTG_CORE_IP nor a PRTG core URL is configured; set one before moving a probe to 4.x"
+  if [[ -z "${host}" || "${host}" == "${address}" ||
+        "${host}" =~ ^[0-9.]+$ ]]; then
+    host="-"
+  fi
+  printf '%s %s\n' "${address}" "${host}"
+}
+
+# Moves a probe from prtgmpprobe 3.x to 4.x and keeps its probe id. The probe
+# checks the connection to the core before it touches the package and goes
+# back to 3.x if the move fails halfway; --check stops after that check. The
+# access token it prints has to be entered in PRTG before the probe connects.
+migrate_probe_software() {
+  local username="$1"
+  local mode="${2:-}"
+  local helper="${SCRIPT_DIR}/prtg-nats-probe-helper"
+  local bundle="${RUNTIME_DIR}/private/prtg/ca-bundle.pem"
+  local shipped="" reported="" answer="" address="" server_name="" target=""
+
+  # Through a variable, not a process substitution: a die in there would end
+  # only the subshell, and the probe would be asked with an empty address.
+  target="$(mpp4_core_target)" || exit 1
+  read -r address server_name <<<"${target}"
+  shipped="$(sed -n 's/^HELPER_VERSION=\([0-9][0-9]*\)$/\1/p' "${helper}" | head -n 1)"
+  [[ -n "${shipped}" ]] || die "Probe helper declares no version: ${helper}"
+  reported="$(
+    printf 'probe-info\n' | managed_ssh "${username}" |
+      sed -n 's/^helper_version=//p'
+  )" || return
+  if [[ ! "${reported}" =~ ^[0-9]+$ ]] || ((reported < shipped)); then
+    update_probe_helper "${username}" >/dev/null || return
+  fi
+  answer="$(
+    {
+      printf 'mpp-migrate\t%s\t%s\t%s\n' "${address}" "${server_name}" "${mode}"
+      if [[ -f "${bundle}" ]]; then cat "${bundle}"; else printf 'system\n'; fi
+    } | managed_ssh "${username}"
+  )" || return
+  printf '%s\n' "$(head -n 1 <<<"${answer}")"
+  if [[ "${answer}" == *"access_token="* ]]; then
+    printf 'Access token for PRTG (Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens):\n  %s\n' \
+      "$(sed -n 's/^access_token=//p' <<<"${answer}")"
+  fi
+}
+
 # One after another, so the probes do not all stop measuring at once, and one
 # failure does not keep the others on the old package.
 upgrade_software_on_all_probes() {
@@ -1120,6 +1183,17 @@ case "${command_name}" in
       require_username "$1"
       upgrade_probe_software "$1" "${upgrade_mode}"
     fi
+    ;;
+  mpp-migrate)
+    require_username "${1:-}"
+    migrate_mode=""
+    case "$#:${2:-}" in
+      1:) ;;
+      2:--check) migrate_mode="check" ;;
+      2:--finish-pending) migrate_mode="finish-pending" ;;
+      *) die "Usage: ./prtg-nats probe mpp-migrate USER [--check|--finish-pending]" ;;
+    esac
+    migrate_probe_software "$1" "${migrate_mode}"
     ;;
   return-channel)
     require_username "${1:-}"

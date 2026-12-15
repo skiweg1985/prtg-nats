@@ -30,6 +30,7 @@ from app.api.schemas.probes import (
     DeviationOut,
     LiveStatusOut,
     ManagementRouteOut,
+    MppMigrateIn,
     MppUpgradeIn,
     ObservedStateOut,
     PlannedActionOut,
@@ -403,6 +404,37 @@ async def upgrade_mpp_on_selected_probes(
         steps=probe_actions.MPP_UPGRADE_STEPS,
         action="probe.mpp_upgrade",
         extra_payload={"finish_pending": payload.finish_pending},
+    )
+
+
+@router.post(
+    "/actions/mpp-migrate",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def migrate_mpp_on_selected_probes(
+    payload: MppMigrateIn,
+    probes: ProbeServiceDep,
+    jobs: JobServiceDep,
+    audit: AuditDep,
+    principal: Annotated[
+        PrincipalDep, Depends(require_permission(Permission.PROBE_UPDATE))
+    ],
+) -> JobAccepted:
+    """Move a selection to prtgmpprobe 4.x, one probe after another."""
+    records = await _selected_records(probes, payload)
+    return await _fleet_job(
+        records,
+        jobs,
+        audit,
+        principal,
+        job_type=probe_actions.MPP_MIGRATE_JOB_TYPE,
+        steps=probe_actions.MPP_MIGRATE_STEPS,
+        action="probe.mpp_migrate_check" if payload.check_only else "probe.mpp_migrate",
+        extra_payload={
+            "check_only": payload.check_only,
+            "finish_pending": payload.finish_pending,
+        },
     )
 
 

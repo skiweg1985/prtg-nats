@@ -25,9 +25,16 @@ MPP_REPOSITORY_FILES=(
 )
 # prtgmpprobe 4.x no longer speaks NATS: it talks to the PRTG core directly,
 # reads a configuration of its own and refuses to start while one carries a
-# [nats] section. An upgrade to it takes a probe off this platform, so the
-# package stays on the 3.x line until the platform supports 4.x.
+# [nats] section. A plain upgrade to it would leave a probe without a working
+# configuration, so the package stays on the major version it has, and a 3.x
+# probe reaches 4.x only through mpp-migrate. 3 is the floor: a probe without
+# the package is installed as 3.x.
 MPP_SUPPORTED_MAJOR=3
+# The oldest 3.x the 4.x package upgrades from; its preinst refuses older ones.
+MPP_MIGRATE_FROM_MINIMUM="3.9"
+MPP_NEW_CONFIG="${MPP_CONFIG_DIR}/prtg-probe.toml"
+MPP_IDENTITY_KEY="/var/lib/paessler/mpprobe/probe-identity.key"
+MPP_ADMIN_TOOL="/opt/paessler/mpprobe/probe-admin-tool"
 MPP_APT_PIN="/etc/apt/preferences.d/prtg-nats-mpprobe"
 MAXIMUM_INPUT_BYTES=65536
 # Sensor scripts are larger than a configuration, but they stay text.
@@ -42,7 +49,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=23
+HELPER_VERSION=24
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -4573,6 +4580,46 @@ finish_pending_packages() {
   )"
 }
 
+# An interrupted system update leaves packages unpacked but not configured,
+# and apt then refuses every install. Finishing it touches far more than this
+# package, so it is named here and left to the operator, the way
+# install-mpp.sh does - unless the request says to finish it.
+refuse_pending_packages() {
+  local mode="$1"
+  local again="$2"
+  local pending=0
+
+  pending="$(pending_package_count)"
+  ((pending > 0)) || return 0
+  [[ "${mode}" == "finish-pending" ]] ||
+    die "An earlier system update on this probe did not finish: ${pending} package(s) are unpacked but not configured, and apt refuses every install until that is done. Run \"sudo dpkg --configure -a\" on the probe, or ${again} with the option to finish it"
+  finish_pending_packages
+  pending="$(pending_package_count)"
+  ((pending == 0)) ||
+    die "The interrupted system update is still not finished: ${pending} package(s) remain unconfigured. Run \"sudo dpkg --audit\" on the probe for details"
+}
+
+# apt exits 0 when a source cannot be fetched and only prints a warning.
+# Taken at its word, an unreachable mirror would read as "already current",
+# so any W: or E: line counts as a failed refresh. Only the Paessler source is
+# refreshed, so the rest of the host's package lists stay as they were.
+refresh_paessler_repository() {
+  local output=""
+
+  output="$(
+    LC_ALL=C apt-get update \
+      -o DPkg::Lock::Timeout=300 \
+      -o Dir::Etc::sourcelist="${MPP_REPOSITORY_FILES[0]}" \
+      -o Dir::Etc::sourceparts=- \
+      -o APT::Get::List-Cleanup=0 2>&1
+  )" || die "Could not refresh the Paessler repository"
+  if grep -qE '^(W|E|Err):' <<<"${output}"; then
+    die "Could not refresh the Paessler repository: $(
+      grep -E '^(W|E|Err):' <<<"${output}" | head -n 1
+    )"
+  fi
+}
+
 upgrade_mpp() {
   local mode="${1:-}"
   local finished=0
@@ -4581,11 +4628,9 @@ upgrade_mpp() {
   local state="upgraded"
   local service_state="inactive"
   local was_active="false"
-  local refresh_output=""
   local install_output=""
   local candidate=""
   local candidate_major=""
-  local pending=0
   local attempt=0
 
   before="$(installed_package_version)"
@@ -4596,43 +4641,20 @@ upgrade_mpp() {
   if command -v apt-get >/dev/null 2>&1; then
     [[ -f "${MPP_REPOSITORY_FILES[0]}" ]] ||
       die "The Paessler repository is not registered on this probe"
-    # An interrupted system update leaves packages unpacked but not
-    # configured, and apt then refuses every install. Finishing it touches
-    # far more than this package, so it is named here and left to the
-    # operator, the way install-mpp.sh does.
-    pending="$(pending_package_count)"
-    if ((pending > 0)); then
-      [[ "${mode}" == "finish-pending" ]] ||
-        die "An earlier system update on this probe did not finish: ${pending} package(s) are unpacked but not configured, and apt refuses every install until that is done. Run \"sudo dpkg --configure -a\" on the probe, or upgrade again with the option to finish it"
-      finish_pending_packages
-      finished="${pending}"
-      pending="$(pending_package_count)"
-      ((pending == 0)) ||
-        die "The interrupted system update is still not finished: ${pending} package(s) remain unconfigured. Run \"sudo dpkg --audit\" on the probe for details"
+    if [[ "${mode}" == "finish-pending" ]]; then
+      finished="$(pending_package_count)"
     fi
-    # apt exits 0 when a source cannot be fetched and only prints a warning.
-    # Taken at its word, an unreachable mirror would read as "already
-    # current", so any W: or E: line counts as a failed refresh.
-    refresh_output="$(
-      LC_ALL=C apt-get update \
-        -o DPkg::Lock::Timeout=300 \
-        -o Dir::Etc::sourcelist="${MPP_REPOSITORY_FILES[0]}" \
-        -o Dir::Etc::sourceparts=- \
-        -o APT::Get::List-Cleanup=0 2>&1
-    )" || die "Could not refresh the Paessler repository"
-    if grep -qE '^(W|E|Err):' <<<"${refresh_output}"; then
-      die "Could not refresh the Paessler repository: $(
-        grep -E '^(W|E|Err):' <<<"${refresh_output}" | head -n 1
-      )"
-    fi
-    # The pin already makes a 3.x the candidate. Checked here as well, because
-    # the pin is a file on the probe that anybody can delete, and the upgrade
-    # is the one request that would act on its absence.
+    refuse_pending_packages "${mode}" "upgrade again"
+    refresh_paessler_repository
+    # The pin already makes the installed major version the candidate.
+    # Checked here as well, because the pin is a file on the probe that
+    # anybody can delete, and the upgrade is the one request that would act on
+    # its absence.
     candidate="$(available_package_version)"
     candidate_major="$(package_major "${candidate}")"
     if [[ -n "${candidate_major}" ]] &&
-       ((candidate_major > MPP_SUPPORTED_MAJOR)); then
-      die "${MPP_PACKAGE} ${candidate} no longer speaks NATS and would take this probe off the platform; it stays on ${MPP_SUPPORTED_MAJOR}.x"
+       ((candidate_major > $(pinned_major))); then
+      die "${MPP_PACKAGE} ${candidate} is a new major version; a probe moves to it through the migration, not an upgrade, and stays on $(pinned_major).x until then"
     fi
     # apt's own reason travels with the failure: "could not upgrade" alone
     # sends the operator to the probe to find out what this already knew.
@@ -4645,7 +4667,7 @@ upgrade_mpp() {
         tail -n 1 <<<"${install_output}"
     )"
   elif command -v dnf >/dev/null 2>&1; then
-    dnf upgrade -y --refresh "${MPP_PACKAGE}-${MPP_SUPPORTED_MAJOR}.*" \
+    dnf upgrade -y --refresh "${MPP_PACKAGE}-$(pinned_major).*" \
       >/dev/null 2>&1 ||
       die "Could not upgrade the ${MPP_PACKAGE} package"
   else
@@ -4683,6 +4705,308 @@ upgrade_mpp() {
     "${before}" "${after}" "${state}" "${service_state}" \
     "$([[ "${was_active}" == "true" ]] && printf active || printf inactive)" \
     "${finished}"
+}
+
+# ---------------------------------------------------------------------------
+# The move from prtgmpprobe 3.x to 4.x
+#
+# 4.x reads no config.yaml: probe-admin-tool writes prtg-probe.toml and an
+# identity key, and the probe dials the PRTG core instead of NATS. The move is
+# one request so that it can be undone in one place:
+#
+#   1. Provision a throwaway copy with the 4.x tool, taken from the package
+#      file, and let it connect to the core once - while 3.x still runs. A
+#      core this probe cannot reach stops the move before anything changed.
+#   2. Install exactly the 4.x release that was checked.
+#   3. Provision for real with --migrate-from, which keeps the probe id, so
+#      PRTG keeps the probe, its sensors and their history.
+#   4. Start the service and hand back the access token for PRTG.
+#
+# "check" stops after step 1 and changes nothing.
+#
+# A failure in 2 or 3 puts the 3.x release back. config.yaml is never touched,
+# so 3.x comes back as it was. A service that does not stay up after 4 is not
+# a failure: a 4.x probe waits for its token in PRTG and is reported as such.
+# ---------------------------------------------------------------------------
+
+# The NATS credentials and config.yaml are 3.x things. On a 4.x probe they
+# would be written where nothing reads them, and the job would report a
+# configuration rolled out that the probe never uses.
+refuse_nats_configuration() {
+  (($(pinned_major) < 4)) ||
+    die "${MPP_PACKAGE} $(installed_package_version) is configured by probe-admin-tool and does not read config.yaml; there is no NATS configuration to roll out"
+}
+
+# Paessler builds 4.x for Debian 12+, Ubuntu 24.04+ and RHEL 10; everything
+# older stays on 3.x. Raspberry Pi OS reports itself as Debian.
+os_release_value() {
+  [[ -r /etc/os-release ]] || return 0
+  sed -n "s/^$1=//p" /etc/os-release | head -n 1 | tr -d "\"'"
+}
+
+supports_mpp4() {
+  local id="" version="" like=""
+
+  id="$(os_release_value ID)"
+  like="$(os_release_value ID_LIKE)"
+  version="$(os_release_value VERSION_ID)"
+  version="${version%%.*}"
+  [[ "${version}" =~ ^[0-9]+$ ]] || return 1
+  case "${id}" in
+    debian | raspbian) ((version >= 12)) ;;
+    ubuntu) ((version >= 24)) ;;
+    rhel | rocky | almalinux | centos) ((version >= 10)) ;;
+    *)
+      [[ " ${like} " == *" debian "* ]] && ((version >= 12))
+      ;;
+  esac
+}
+
+operating_system_name() {
+  local name=""
+
+  name="$(os_release_value PRETTY_NAME)"
+  printf '%s' "${name:-unknown}"
+}
+
+# The newest 4.x the Paessler repository offers, or nothing.
+newest_mpp4_version() {
+  LC_ALL=C apt-cache madison "${MPP_PACKAGE}" 2>/dev/null |
+    awk -F'|' '{ gsub(/[[:space:]]/, "", $2); if ($2 ~ /^4\./) print $2 }' |
+    sort -V | tail -n 1
+}
+
+# A host name or an IPv4 address: what probe-admin-tool takes for --address
+# and --server-name. Anything else would reach its command line.
+valid_core_name() {
+  [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]]
+}
+
+# The core's adapter rules of the overlay, added for the check in step 1 when
+# the direct path does not reach the core. Only while the tunnel handshakes:
+# a rule into a dead tunnel proves nothing.
+add_core_overlay_rules() {
+  local core="" port="" table="" priority="" age=""
+
+  core="$(overlay_config_value CORE_HOST_IP)"
+  port="$(overlay_config_value CORE_PORT)"
+  table="$(overlay_config_value TABLE)"
+  priority="$(overlay_config_value PRIORITY)"
+  [[ -n "${core}" && -n "${port}" && -n "${table}" && -n "${priority}" ]] ||
+    return 1
+  age="$(overlay_handshake_age)"
+  [[ "${age}" =~ ^[0-9]+$ ]] && ((age <= 180)) || return 1
+  ip rule add to "${core}" ipproto udp dport "${port}" lookup "${table}" \
+    priority "${priority}" 2>/dev/null || return 1
+  ip rule add to "${core}" ipproto tcp dport "${port}" lookup "${table}" \
+    priority "${priority}" 2>/dev/null || true
+}
+
+remove_core_overlay_rules() {
+  local core="" port="" table="" priority=""
+
+  core="$(overlay_config_value CORE_HOST_IP)"
+  port="$(overlay_config_value CORE_PORT)"
+  table="$(overlay_config_value TABLE)"
+  priority="$(overlay_config_value PRIORITY)"
+  [[ -n "${core}" ]] || return 0
+  ip rule del to "${core}" ipproto udp dport "${port}" lookup "${table}" \
+    priority "${priority}" 2>/dev/null || true
+  ip rule del to "${core}" ipproto tcp dport "${port}" lookup "${table}" \
+    priority "${priority}" 2>/dev/null || true
+}
+
+# Back to the 3.x release the probe had. Best effort: the request fails
+# anyway, and the message says whether the way back worked.
+restore_mpp3() {
+  local version="$1"
+
+  rm -f -- "${MPP_NEW_CONFIG}" "${MPP_IDENTITY_KEY}"
+  LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y \
+    --allow-downgrades -o DPkg::Lock::Timeout=300 \
+    -o Dpkg::Options::=--force-confold "${MPP_PACKAGE}=${version}" \
+    </dev/null >/dev/null 2>&1 || return 1
+  keep_mpp_pin 2>/dev/null || true
+  systemctl restart "${MPP_SERVICE}" >/dev/null 2>&1 || true
+}
+
+migrate_mpp() {
+  local address="$1"
+  local server_name="$2"
+  local mode="${3:-}"
+  local before="" target="" name="" protocol="" via="direct" token=""
+  local work="" tool="" error_file="" service_state="inactive" attempt=0
+  local output=""
+  local -a trust=() common=()
+
+  valid_core_name "${address}" || die "Invalid PRTG core address"
+  [[ "${server_name}" == "-" ]] || valid_core_name "${server_name}" ||
+    die "Invalid PRTG core server name"
+
+  before="$(installed_package_version)"
+  [[ "${before}" != "none" ]] ||
+    die "${MPP_PACKAGE} is not installed on this probe"
+  if (($(pinned_major) >= 4)); then
+    token="$("${MPP_ADMIN_TOOL}" identity show 2>/dev/null)" || token=""
+    systemctl is-active --quiet "${MPP_SERVICE}" && service_state="active"
+    printf 'OK mpp-migrated from=%s to=%s state=current protocol=%s via=%s service=%s\n' \
+      "${before}" "${before}" "$(configured_protocol)" "none" "${service_state}"
+    printf 'access_token=%s\n' "${token:-none}"
+    return 0
+  fi
+  dpkg --compare-versions "${before}" ge "${MPP_MIGRATE_FROM_MINIMUM}~" ||
+    die "${MPP_PACKAGE} ${before} is too old to move to 4.x; upgrade it to ${MPP_MIGRATE_FROM_MINIMUM} or later first"
+  [[ -f "${YAML_CONFIG}" ]] ||
+    die "No 3.x configuration at ${YAML_CONFIG} to take the probe id from"
+  command -v apt-get >/dev/null 2>&1 ||
+    die "The move to 4.x is only available on probes that use apt"
+  supports_mpp4 ||
+    die "$(operating_system_name) is not supported by ${MPP_PACKAGE} 4.x; the probe stays on 3.x"
+  [[ -f "${MPP_REPOSITORY_FILES[0]}" ]] ||
+    die "The Paessler repository is not registered on this probe"
+
+  work="$(mktemp -d "${STATE_DIR}/migrate.XXXXXX")"
+  # Removed on every way out, the throwaway identity key included. The helper
+  # serves one request per process, so the trap ends with it. A global, not
+  # the local: the trap runs after this function has returned.
+  MIGRATE_WORK="${work}"
+  trap 'rm -rf -- "${MIGRATE_WORK}"' EXIT
+  error_file="${work}/error"
+
+  # The CA to trust: the PEM the platform sends, or the word "system" for the
+  # host's own store when the core's certificate is publicly trusted.
+  read_limited_input "${work}/trust"
+  if [[ "$(head -n 1 "${work}/trust")" == "system" ]]; then
+    trust=(--system-ca)
+  else
+    grep -q 'BEGIN CERTIFICATE' "${work}/trust" ||
+      die "The CA input is neither PEM certificates nor the word system"
+    if command -v openssl >/dev/null 2>&1; then
+      openssl x509 -in "${work}/trust" -noout >/dev/null 2>&1 ||
+        die "The CA input is not a valid PEM certificate"
+    fi
+    install -o root -g root -m 0644 "${work}/trust" "${work}/ca.pem"
+    trust=(--ca-pem-path "${work}/ca.pem")
+  fi
+
+  [[ "${mode}" == "check" ]] ||
+    refuse_pending_packages "${mode}" "start the move again"
+  refresh_paessler_repository
+  target="$(newest_mpp4_version)"
+  [[ -n "${target}" ]] ||
+    die "The Paessler repository offers no ${MPP_PACKAGE} 4.x for this probe"
+
+  # Step 1: the 4.x tool from the package file, against a throwaway copy.
+  output="$(
+    cd "${work}" &&
+      LC_ALL=C apt-get download -o DPkg::Lock::Timeout=300 \
+        "${MPP_PACKAGE}=${target}" 2>&1
+  )" || die "Could not download ${MPP_PACKAGE} ${target}: $(
+    grep -E '^E:' <<<"${output}" | head -n 1 || tail -n 1 <<<"${output}"
+  )"
+  dpkg-deb -x "${work}"/"${MPP_PACKAGE}"_*.deb "${work}/root" ||
+    die "Could not unpack ${MPP_PACKAGE} ${target}"
+  tool="${work}/root${MPP_ADMIN_TOOL}"
+  [[ -x "${tool}" ]] || die "${MPP_PACKAGE} ${target} carries no probe-admin-tool"
+
+  name="$(read_scalar "${YAML_CONFIG}" name || true)"
+  common=(--migrate-from "${YAML_CONFIG}" --address "${address}" "${trust[@]}")
+  [[ "${server_name}" == "-" ]] || common+=(--server-name "${server_name}")
+  [[ -z "${name}" ]] || common+=(--name "${name}")
+
+  # QUIC first, the transport 4.x prefers; TCP where a firewall drops UDP.
+  try_protocols() {
+    local candidate=""
+    for candidate in quic tcp; do
+      rm -f -- "${work}/check.toml" "${work}/check.key"
+      if "${tool}" provision --config-path "${work}/check.toml" \
+        --secret-path "${work}/check.key" "${common[@]}" \
+        --protocol "${candidate}" --verify-connection \
+        >/dev/null 2>"${error_file}"; then
+        protocol="${candidate}"
+        return 0
+      fi
+    done
+    return 1
+  }
+  if ! try_protocols; then
+    # A probe that reaches the core only through the tunnel: the overlay
+    # routes the core for 4.x only, so it is routed by hand for the check and
+    # left in place when the move goes ahead - the watcher takes it from there.
+    if add_core_overlay_rules && try_protocols; then
+      via="tunnel"
+    else
+      remove_core_overlay_rules
+      die "The check against the PRTG core at ${address}:23563 failed over QUIC and TCP: $(
+        tr -s '\n' ' ' < "${error_file}" | cut -c1-300
+      )"
+    fi
+  fi
+
+  if [[ "${mode}" == "check" ]]; then
+    [[ "${via}" == "tunnel" ]] && remove_core_overlay_rules
+    printf 'OK mpp-migrate-checked from=%s to=%s state=checked protocol=%s via=%s\n' \
+      "${before}" "${target}" "${protocol}" "${via}"
+    return 0
+  fi
+
+  # Step 2: exactly the release that was checked. An explicit version is not
+  # held back by the pin, which follows the installed major version from here.
+  output="$(
+    LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold \
+      "${MPP_PACKAGE}=${target}" </dev/null 2>&1
+  )" || {
+    restore_mpp3 "${before}" || true
+    [[ "${via}" == "tunnel" ]] && remove_core_overlay_rules
+    die "Could not install ${MPP_PACKAGE} ${target}: $(
+      grep -E '^E:' <<<"${output}" | head -n 1 || tail -n 1 <<<"${output}"
+    )"
+  }
+  keep_mpp_pin 2>/dev/null || true
+
+  # Step 3: the real configuration, with the probe id of 3.x.
+  if ! token="$(
+    "${MPP_ADMIN_TOOL}" provision "${common[@]}" --protocol "${protocol}" \
+      --verify-connection 2>"${error_file}"
+  )" || [[ -z "${token}" ]]; then
+    output="$(tr -s '\n' ' ' < "${error_file}" | cut -c1-300)"
+    if restore_mpp3 "${before}"; then
+      [[ "${via}" == "tunnel" ]] && remove_core_overlay_rules
+      die "Provisioning ${MPP_PACKAGE} ${target} failed, so the probe is back on ${before}: ${output}"
+    fi
+    die "Provisioning ${MPP_PACKAGE} ${target} failed and ${before} could not be restored: ${output}"
+  fi
+
+  # The owner and modes the package's postinst names, whatever the tool left:
+  # the service reads both as paessler_mpprobe, and "check" warns about a key
+  # that is not 0400 or 0440.
+  chown root:paessler_mpprobe "${MPP_NEW_CONFIG}" "${MPP_IDENTITY_KEY}" \
+    2>/dev/null || true
+  chmod 0640 "${MPP_NEW_CONFIG}" 2>/dev/null || true
+  chmod 0440 "${MPP_IDENTITY_KEY}" 2>/dev/null || true
+
+  # Step 4. The unit starts only once both files exist, so the package left
+  # it stopped. Held for a few seconds in a row like after an upgrade; one
+  # that keeps restarting is most likely waiting for its token in PRTG.
+  systemctl enable "${MPP_SERVICE}" >/dev/null 2>&1 || true
+  systemctl restart "${MPP_SERVICE}" >/dev/null 2>&1 || true
+  while ((attempt < 6)); do
+    if systemctl is-active --quiet "${MPP_SERVICE}"; then
+      sleep 5
+      if systemctl is-active --quiet "${MPP_SERVICE}"; then
+        service_state="active"
+        break
+      fi
+    fi
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+
+  printf 'OK mpp-migrated from=%s to=%s state=migrated protocol=%s via=%s service=%s\n' \
+    "${before}" "$(installed_package_version)" "${protocol}" "${via}" \
+    "${service_state}"
+  printf 'access_token=%s\n' "$(head -n 1 <<<"${token}")"
 }
 
 # ---------------------------------------------------------------------------
@@ -5296,13 +5620,28 @@ write_overlay_watch() {
     render_overlay_watch
 }
 
-# The APT pin that keeps the package on the supported major version.
+# The major version the pin holds the package on: the installed one, and
+# never below the floor. A probe migrated to 4.x keeps receiving 4.x
+# releases; a 3.x probe stays on 3.x until it is migrated.
+pinned_major() {
+  local major=""
+
+  major="$(package_major "$(installed_package_version)")"
+  if [[ -n "${major}" ]] && ((major > MPP_SUPPORTED_MAJOR)); then
+    printf '%s\n' "${major}"
+  else
+    printf '%s\n' "${MPP_SUPPORTED_MAJOR}"
+  fi
+}
+
+# The APT pin that keeps the package on its major version.
 #
 # Written on every request, like the overlay watcher, so a probe enrolled
 # before the pin existed gets it with the first request after its helper is
 # updated - not only probes installed from now on. Priority 1000 makes the
-# newest 3.x the candidate even when a 4.x is published, and never
-# downgrades: that would need more than 1000.
+# newest release of that major version the candidate even when a newer one is
+# published, and never downgrades: that would need more than 1000. A request
+# for an exact version, as the migration makes, is not held back by it.
 keep_mpp_pin() {
   command -v apt-cache >/dev/null 2>&1 || return 0
   [[ -d "$(dirname -- "${MPP_APT_PIN}")" ]] || return 0
@@ -5311,10 +5650,10 @@ keep_mpp_pin() {
   # Through replace_file for the same reason as the watcher: a pin cut short
   # by a full disk is a preferences file apt refuses to parse.
   replace_file "${MPP_APT_PIN}" 0644 : printf '%s\n' \
-    '# Written by prtg-nats. prtgmpprobe 4.x no longer speaks NATS and would' \
-    '# stop this probe; it stays on the supported major version.' \
+    '# Written by prtg-nats. A new major version of prtgmpprobe needs a new' \
+    '# configuration; the probe moves to it through the platform, not apt.' \
     "Package: ${MPP_PACKAGE}" \
-    "Pin: version ${MPP_SUPPORTED_MAJOR}.*" \
+    "Pin: version $(pinned_major).*" \
     'Pin-Priority: 1000'
 }
 
@@ -5703,12 +6042,14 @@ case "${command_name}" in
     [[ -n "${argument_one:-}" && -n "${argument_two:-}" &&
        -z "${argument_three:-}" ]] ||
       die "stage requires transaction and username"
+    refuse_nats_configuration
     IFS= read -r secret_password || die "stage requires a password on stdin"
     stage_credentials "${argument_one}" "${argument_two}" "${secret_password}"
     ;;
   write-config)
     [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||
       die "write-config requires one transaction"
+    refuse_nats_configuration
     stage_configuration "${argument_one}"
     ;;
   install-ca)
@@ -5883,6 +6224,13 @@ case "${command_name}" in
       [[ -z "${argument_two:-}" ]] ||
       die "mpp-upgrade takes at most the word finish-pending"
     upgrade_mpp "${argument_one:-}"
+    ;;
+  mpp-migrate)
+    [[ -n "${argument_one:-}" && -n "${argument_two:-}" ]] &&
+      [[ -z "${argument_three:-}" || "${argument_three}" == "finish-pending" ||
+        "${argument_three}" == "check" ]] ||
+      die "mpp-migrate requires the core address and server name (- for none), and at most the word check or finish-pending"
+    migrate_mpp "${argument_one}" "${argument_two}" "${argument_three:-}"
     ;;
   unenroll)
     [[ -z "${argument_one:-}" ]] || die "unenroll takes no arguments"

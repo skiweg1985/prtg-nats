@@ -1,7 +1,7 @@
 ---
 title: Command reference
 role: operator
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Command reference
@@ -74,6 +74,7 @@ Unchanged, and staying: these need an interactive terminal.
 | `probe list/show/status/configure/install-ca/adopt/unenroll` | manage enrolled probes; `list` and `show` name every management route in the order it is tried, and show the name the probe announced at enrollment - PRTG may call it something else, the probe id identifies it |
 | `probe helper-update USER\|--all` | renew the management helper on the probe; a probe without a return channel certificate gets one, one with a certificate gets its service rewritten |
 | `probe mpp-upgrade USER\|--all [--finish-pending]` | upgrade the probe package to what the Paessler repository offers; renews an older helper first, restarts the probe service; `--finish-pending` first completes an interrupted system update |
+| `probe mpp-migrate USER [--check\|--finish-pending]` | move a probe from `prtgmpprobe` 3.x to 4.x and keep its probe id; prints the access token for PRTG; `--check` only lets the probe connect to the PRTG core once and changes nothing |
 | `probe return-channel USER [--if-missing]` | issue the probe's return channel certificate and install its service; `--if-missing` keeps a certificate the probe already has |
 | `sensor list/show/deploy/prepare/status/recover/remove/reserve/release/profile` | manage sensors from the shell |
 | `iperf-server install/list/show/deploy/revoke/forget` | measurement endpoints |
@@ -243,6 +244,27 @@ installs nothing until the half-installed packages are configured. Add
 `--finish-pending` and the probe runs `dpkg --configure -a` and `apt-get -f
 install` first, then upgrades. That configures every pending package on the
 host, not only the probe software, so it is never the default.
+
+The upgrade stays within the major version the probe has. `prtgmpprobe` 4.x
+no longer speaks NATS and needs a configuration of its own, so a 3.x probe
+reaches it only through `probe mpp-migrate`:
+
+```bash
+sudo ./prtg-nats probe mpp-migrate mpp-probe-01 --check
+sudo ./prtg-nats probe mpp-migrate mpp-probe-01
+```
+
+The probe dials `PRTG_CORE_IP` where it is set, otherwise the host of the PRTG
+core URL under *Settings > PRTG core*, and checks the core's certificate
+against the CA bundle stored there - or against its system store when there is
+none. With `--check` it provisions a throwaway copy with the 4.x tool and
+connects once, over QUIC and then TCP, and changes nothing. Without it, the
+same check runs first; then the probe installs 4.x, provisions it with
+`probe-admin-tool provision --migrate-from`, which keeps the probe id, and
+starts the service. A failure after the package changed puts the 3.x release
+back. The command prints the access token, which has to be entered in PRTG
+under *Setup > System Administration > Probes > Multi-Platform Probes > Access
+Tokens* before the probe connects again.
 
 ### Retiring a probe
 

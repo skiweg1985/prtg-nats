@@ -1843,8 +1843,9 @@ check "the watcher routes the core next to NATS and measures what the probe dial
   "$(overlay_watcher_core_scenario)" \
   "on=to 192.0.2.10,to 192.0.2.40 ipproto udp dport 23563,to 192.0.2.40 ipproto tcp dport 23563 target=nats off=0 rolled-back=nats with-4x=core"
 
-# prtgmpprobe 4.x no longer speaks NATS. The pin keeps a probe on 3.x, and
-# the upgrade refuses a 4.x candidate even where the pin was deleted.
+# prtgmpprobe 4.x no longer speaks NATS. The pin keeps a probe on the major
+# version it has - 3.x until it is moved, 4.x after - and the upgrade refuses a
+# newer major version even where the pin was deleted.
 mpp_pin_scenario() {
   local sandbox=""
   sandbox="$(mktemp -d)"
@@ -1855,10 +1856,20 @@ mpp_pin_scenario() {
     MPP_SUPPORTED_MAJOR=3
     MPP_APT_PIN="${sandbox}/preferences.d/prtg-nats-mpprobe"
     MPP_REPOSITORY_FILES=("${sandbox}/paessler.sources")
+    installed=""
     apt-cache() { :; }
-    dpkg-query() { return 1; }
+    rpm() { return 1; }
+    dpkg-query() {
+      [[ -n "${installed}" ]] || return 1
+      case "$*" in
+        *Status*) printf 'installed' ;;
+        *Version*) printf '%s' "${installed}" ;;
+      esac
+    }
     # shellcheck disable=SC1090  # process substitution selects shipped code
     source <(sed -n '/^keep_mpp_pin()/,/^}/p
+      /^pinned_major()/,/^}/p
+      /^installed_package_version()/,/^}/p
       /^replace_file()/,/^}/p
       /^package_major()/,/^}/p' libexec/prtg-nats-probe-helper)
 
@@ -1870,17 +1881,25 @@ mpp_pin_scenario() {
     keep_mpp_pin
     grep -q '^Pin: version 3\.\*$' "${MPP_APT_PIN}" &&
       printf 'pinned ' || printf 'unpinned '
+    installed="3.11.0-1"
+    keep_mpp_pin
+    printf '3x=%s ' "$(sed -n 's/^Pin: version //p' "${MPP_APT_PIN}")"
+    installed="4.3.0-1"
+    keep_mpp_pin
+    printf '4x=%s ' "$(sed -n 's/^Pin: version //p' "${MPP_APT_PIN}")"
     printf '%s/%s/%s' "$(package_major 4.2.1-1)" "$(package_major 3.11.0-1)" \
       "$(package_major none)"
   )
   rm -rf -- "${sandbox}"
 }
 
-check "the probe helper pins prtgmpprobe to 3.x where the package source is" \
-  "$(mpp_pin_scenario)" "no-repo-left pinned 4/3/"
-check "the MPP upgrade refuses a candidate above the supported major" \
-  "$(grep -c 'candidate_major > MPP_SUPPORTED_MAJOR' \
+check "the probe helper pins prtgmpprobe to its installed major version" \
+  "$(mpp_pin_scenario)" "no-repo-left pinned 3x=3.* 4x=4.* 4/3/"
+check "the MPP upgrade refuses a candidate above the pinned major" \
+  "$(grep -c 'candidate_major > $(pinned_major)' \
     libexec/prtg-nats-probe-helper)" "1"
+check "the NATS configuration is refused on a 4.x probe" \
+  "$(grep -c '^    refuse_nats_configuration$' libexec/prtg-nats-probe-helper)" "2"
 check "install-mpp.sh pins the package before it installs it" \
   "$(awk '/^install_debian_package\(\)/,/^}/' install-mpp.sh |
     grep -cE '^  write_mpp_pin$|^    write_mpp_pin$')" "2"

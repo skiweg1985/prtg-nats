@@ -8,10 +8,13 @@ the audit trail should be able to answer.
 
 from __future__ import annotations
 
+from ipaddress import ip_address
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.core.errors import (
     AppError,
+    ProbeMigrationCoreMissingError,
     ProbePackageMissingError,
     ProbeRejectedError,
     ProbeUnreachableError,
@@ -19,7 +22,9 @@ from app.core.errors import (
 )
 from app.domain.enums import LogLevel, ServiceState
 from app.infrastructure.helper_signing import HelperSigner
+from app.infrastructure.overlay import OverlayRuntime
 from app.infrastructure.probe_helper import ProbeConnection
+from app.infrastructure.prtg_core import PrtgCoreStore
 from app.services.probes import ProbeService
 from app.workers.context import JobContext
 from app.workers.handlers import return_channel
@@ -47,6 +52,14 @@ MPP_UPGRADE_STEPS: tuple[str, ...] = (
     "verify",
 )
 MPP_UPGRADE_JOB_TYPE = "probe.mpp_upgrade"
+
+MPP_MIGRATE_STEPS: tuple[str, ...] = (
+    "check_reachable",
+    "ensure_helper",
+    "migrate",
+    "verify",
+)
+MPP_MIGRATE_JOB_TYPE = "probe.mpp_migrate"
 
 # Refreshing one probe stays a synchronous request - it is one round trip while
 # the operator watches. A selection of them is a dozen, so it becomes a job for
@@ -331,4 +344,170 @@ async def refresh_on(context: JobContext, username: str) -> dict[str, Any]:
         "probe": username,
         "package_version": observed.package_version,
         "helper_version": observed.helper_version,
+    }
+
+
+def migration_target(context: JobContext) -> tuple[str, str | None, str | None]:
+    """Where a 4.x probe dials, the name to verify, and the CA to trust.
+
+    The address is PRTG_CORE_IP where it is set: the overlay routes exactly
+    that address, so a probe behind the tunnel reaches the core only there.
+    The adapter certificate names hosts, not addresses, so the host of the
+    PRTG core URL becomes the server name in that case. The CA is the bundle
+    stored for the core's API; without one the probe trusts its system store,
+    the way the platform does for the API.
+    """
+    stored = PrtgCoreStore(context.settings).read()
+    host = urlsplit(stored.core_url).hostname if stored.core_url else None
+    address = OverlayRuntime(context.settings).core_host_ip() or host
+    if not address:
+        raise ProbeMigrationCoreMissingError(
+            details="neither PRTG_CORE_IP nor a PRTG core URL is configured"
+        )
+    server_name = host if host and host != address and not _is_ip(host) else None
+    ca_pem = (
+        stored.ca_bundle_path.read_text(encoding="utf-8")
+        if stored.ca_bundle_path is not None
+        else None
+    )
+    return address, server_name, ca_pem
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+async def mpp_migrate(context: JobContext) -> dict[str, Any]:
+    return await over_targets(context, mpp_migrate_on)
+
+
+async def mpp_migrate_on(context: JobContext, username: str) -> dict[str, Any]:
+    """Move one probe from prtgmpprobe 3.x to 4.x, keeping its probe id.
+
+    The probe checks the connection to the core with a throwaway copy before
+    it touches the installed package, and puts 3.x back if the move fails
+    halfway - see mpp-migrate in the helper. What it hands back is the access
+    token PRTG needs before the probe can connect.
+    """
+    connection = _connection(context, username)
+    address, server_name, ca_pem = migration_target(context)
+    check_only = bool(context.payload.get("check_only"))
+
+    await context.step("check_reachable")
+    info = await context.helper.probe_info(connection)
+    before = info.value("package") or "none"
+    if before == "none":
+        raise ProbePackageMissingError(
+            params={"probe": username},
+            details="no prtgmpprobe package on the probe, so there is none to move",
+        )
+    await context.log(
+        "jobs.probe.reachable", params={"probe": username, "package": before}
+    )
+
+    await context.step("ensure_helper")
+    info = await ensure_current_helper(context, connection, username, info)
+
+    await context.step("migrate")
+    await context.log(
+        "jobs.probe.mpp_migrate_target",
+        params={
+            "probe": username,
+            "address": address,
+            "server_name": server_name or "-",
+        },
+    )
+    response = await context.helper.mpp_migrate(
+        connection,
+        address=address,
+        server_name=server_name,
+        ca_pem=ca_pem,
+        check_only=check_only,
+        finish_pending=bool(context.payload.get("finish_pending")),
+    )
+    fields = response.header_fields
+    state = fields.get("state", "")
+    after = fields.get("to", "unknown")
+    protocol = fields.get("protocol", "unknown")
+    via = fields.get("via", "direct")
+    # The access token is the probe id and the public half of its key:
+    # nothing that lets anybody act as the probe, and the one thing the
+    # operator has to copy into PRTG. Kept under a name the redaction leaves
+    # alone, which it would mask for "token".
+    identity = response.value("access_token") or "none"
+
+    if state == "checked":
+        await context.log(
+            "jobs.probe.mpp_migrate_checked",
+            params={
+                "probe": username,
+                "to": after,
+                "protocol": protocol.upper(),
+                "via": via,
+            },
+            raw=response.raw,
+        )
+        return {
+            "probe": username,
+            "state": state,
+            "package_before": before,
+            "package_target": after,
+            "protocol": protocol,
+            "via": via,
+        }
+
+    if state == "current":
+        await context.log(
+            "jobs.probe.mpp_migrate_current",
+            params={"probe": username, "version": after},
+            raw=response.raw,
+        )
+    else:
+        await context.log(
+            "jobs.probe.mpp_migrated",
+            params={
+                "probe": username,
+                "from": fields.get("from", before),
+                "to": after,
+                "protocol": protocol.upper(),
+                "via": via,
+            },
+            raw=response.raw,
+        )
+    await context.log(
+        "jobs.probe.mpp_identity",
+        level=LogLevel.WARNING,
+        params={"probe": username, "identity": identity},
+    )
+
+    await context.step("verify")
+    probes = ProbeService(
+        context.db,
+        context.settings,
+        context.runtime,
+        context.helper,
+        context.catalog,
+    )
+    observed = await probes.refresh_observed_state(username)
+    if observed.service is not ServiceState.ACTIVE:
+        # Expected until the token is in PRTG: the probe is refused and
+        # systemd restarts it. Said, not failed - the move itself is done.
+        await context.log(
+            "jobs.probe.mpp_waiting_for_token",
+            level=LogLevel.WARNING,
+            params={"probe": username},
+        )
+    return {
+        "probe": username,
+        "state": state,
+        "package_before": before,
+        "package_version": observed.package_version,
+        "protocol": protocol,
+        "via": via,
+        "identity": identity,
+        "service": observed.service.value,
     }

@@ -542,6 +542,15 @@
         "unknown": "Unbekannt"
       },
       "measurement": "Messung"
+    },
+    "mppMigrate": {
+      "action": "Auf Probe-Software 4.x umstellen",
+      "confirmTitle": "{{probe}} auf Probe-Software 4.x umstellen",
+      "confirmBody": "Die Probe wechselt von {{current}} auf die neueste 4.x und behält ihre Probe-Id. PRTG behält damit die Probe und ihre Sensoren.",
+      "note": "Version 4 verbindet sich direkt mit dem PRTG-Core statt mit NATS. Scheitert der Wechsel, kehrt die Probe zu 3.x zurück. Danach zeigt der Job einen Access Token, den du in PRTG einträgst, bevor sich die Probe wieder verbindet.",
+      "checkOnly": "Nur die Verbindung zum PRTG-Core prüfen",
+      "checkOnlyHint": "Ändert nichts an der Probe. So findest du die Probes, die den PRTG-Core nicht erreichen, bevor du eine umstellst.",
+      "check": "Verbindung prüfen"
     }
   },
   "sensors": {
@@ -747,7 +756,8 @@
       "setup_endpoint": "Messpunkt einrichten",
       "write_record": "Eintrag schreiben",
       "ensure_helper": "Helper prüfen",
-      "upgrade": "Probe-Software aktualisieren"
+      "upgrade": "Probe-Software aktualisieren",
+      "migrate": "Auf 4.x umstellen"
     },
     "events": {
       "started": "Job gestartet: {{type}}",
@@ -802,7 +812,13 @@
         "mpp_upgraded": "{{probe}}: Probe-Software von {{from}} auf {{to}} aktualisiert",
         "mpp_current": "{{probe}}: Probe-Software {{version}} ist bereits die neueste",
         "mpp_service_down": "{{probe}}: Probe-Software {{version}} ist installiert, der Dienst läuft aber nicht",
-        "packages_finished": "{{probe}}: abgebrochenes System-Update abgeschlossen ({{count}} Pakete)"
+        "packages_finished": "{{probe}}: abgebrochenes System-Update abgeschlossen ({{count}} Pakete)",
+        "mpp_migrate_target": "{{probe}}: Ziel ist der PRTG-Core {{address}}, Zertifikatsname {{server_name}}",
+        "mpp_migrate_checked": "{{probe}}: Der PRTG-Core antwortet über {{protocol}} ({{via}}); der Wechsel auf {{to}} ist möglich",
+        "mpp_migrate_current": "{{probe}}: läuft bereits mit Probe-Software {{version}}",
+        "mpp_migrated": "{{probe}}: Probe-Software von {{from}} auf {{to}} umgestellt, verbunden mit dem PRTG-Core über {{protocol}} ({{via}})",
+        "mpp_identity": "{{probe}}: Trage diesen Access Token in PRTG ein, unter „Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens“: {{identity}}",
+        "mpp_waiting_for_token": "{{probe}}: Der Probe-Dienst läuft noch nicht. Er verbindet sich, sobald der Access Token in PRTG eingetragen ist."
       },
       "sensor": {
         "resolved": "{{sensor}} Version {{version}} für {{probes}} Probe(s)",
@@ -950,7 +966,8 @@
         "unenroll": "Probe ausbinden",
         "validate": "Prüfbericht erstellen",
         "channel_repair": "Rückkanal neu einrichten",
-        "mpp_upgrade": "Probe-Software aktualisieren"
+        "mpp_upgrade": "Probe-Software aktualisieren",
+        "mpp_migrate": "Auf Probe-Software 4.x umstellen"
       },
       "sensor": {
         "deploy": "Sensor ausrollen",
@@ -1037,7 +1054,9 @@
         "update": "Probe geändert",
         "validate": "Prüfbericht erstellt",
         "channel_repair": "Rückkanal neu eingerichtet",
-        "mpp_upgrade": "Probe-Software aktualisiert"
+        "mpp_upgrade": "Probe-Software aktualisiert",
+        "mpp_migrate": "Probe auf Probe-Software 4.x umgestellt",
+        "mpp_migrate_check": "Umstellung auf Probe-Software 4.x geprüft"
       },
       "sensor": {
         "deploy": "Sensor ausgerollt",
@@ -1506,7 +1525,10 @@
       "host_already_enrolled.action": "Binde diesen Host erneut unter „{{probe}}“ ein, wenn du das meintest. Soll er ein anderes Konto bekommen, entferne zuerst „{{probe}}“.",
       "package_operations_pending": "Auf „{{probe}}“ ist ein früheres System-Update nicht fertig geworden ({{count}} Pakete).",
       "package_operations_pending.cause": "Das System-Update wurde mittendrin abgebrochen. Pakete sind entpackt, aber nicht eingerichtet, und apt verweigert jede weitere Installation, bis das erledigt ist.",
-      "package_operations_pending.action": "Starte „Probe-Software aktualisieren“ auf der Probe-Seite erneut und hake „Abgebrochenes System-Update zuerst abschließen“ an. Oder führe auf der Probe „sudo dpkg --configure -a“ aus."
+      "package_operations_pending.action": "Starte „Probe-Software aktualisieren“ auf der Probe-Seite erneut und hake „Abgebrochenes System-Update zuerst abschließen“ an. Oder führe auf der Probe „sudo dpkg --configure -a“ aus.",
+      "migration_core_missing": "Die Plattform weiß nicht, wo der PRTG-Core steht.",
+      "migration_core_missing.cause": "Eine Probe mit 4.x verbindet sich direkt mit dem PRTG-Core. Weder PRTG_CORE_IP noch eine URL des PRTG-Core ist gesetzt.",
+      "migration_core_missing.action": "Trage die URL des PRTG-Core unter Einstellungen > PRTG-Core ein oder setze PRTG_CORE_IP, dann starte den Job erneut."
     },
     "nats": {
       "reload_refused": "NATS hat seine bisherige Konfiguration behalten.",

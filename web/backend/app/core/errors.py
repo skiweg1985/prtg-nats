@@ -359,6 +359,13 @@ async def unhandled_error_handler(_: Request, exc: Exception) -> JSONResponse:
     return AppError(details=type(exc).__name__).to_response()
 
 
+class ProbeMigrationCoreMissingError(AppError):
+    """A probe cannot move to 4.x without knowing where the PRTG core is."""
+
+    code = "probe.migration_core_missing"
+    http_status = status.HTTP_409_CONFLICT
+
+
 class PrtgNotConfiguredError(AppError):
     """No PRTG core URL or no API token is stored."""
 

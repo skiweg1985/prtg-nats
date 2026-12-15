@@ -771,6 +771,33 @@ class ProbeHelperClient:
             timeout=1800 if finish_pending else 900,
         )
 
+    async def mpp_migrate(
+        self,
+        connection: ProbeConnection,
+        *,
+        address: str,
+        server_name: str | None,
+        ca_pem: str | None,
+        check_only: bool = False,
+        finish_pending: bool = False,
+    ) -> HelperResponse:
+        """Move the probe from prtgmpprobe 3.x to 4.x, keeping its probe id.
+
+        ``ca_pem`` is the CA the core's adapter certificate chains to; without
+        one the probe trusts its system store. ``check_only`` provisions a
+        throwaway copy and connects once, and changes nothing. The timeout is
+        the upgrade's: a download, an install and two connection checks.
+        """
+        mode = "check" if check_only else "finish-pending" if finish_pending else ""
+        arguments = (address, server_name or "-", *((mode,) if mode else ()))
+        return await self._call(
+            connection,
+            HelperCommand.MPP_MIGRATE,
+            *arguments,
+            payload=ca_pem if ca_pem else "system\n",
+            timeout=1800 if finish_pending else 900,
+        )
+
     async def unenroll(self, connection: ProbeConnection) -> HelperResponse:
         """Remove the management access from the probe side."""
         return await self._call(connection, HelperCommand.UNENROLL)

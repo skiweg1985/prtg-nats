@@ -267,6 +267,25 @@ export function useMppUpgrade() {
   })
 }
 
+/**
+ * Move one probe to prtgmpprobe 4.x, or with checkOnly only let it connect to
+ * the PRTG core once. Both end in a job.
+ */
+export function useMppMigrate() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, checkOnly }: { id: string; checkOnly: boolean }) =>
+      api.post<JobAccepted>('/probes/actions/mpp-migrate', {
+        probe_ids: [id],
+        check_only: checkOnly,
+      }),
+    onSuccess: (_, { id }) => {
+      void client.invalidateQueries({ queryKey: ['jobs'] })
+      void client.invalidateQueries({ queryKey: keys.probe(id) })
+    },
+  })
+}
+
 export function useProbeAction(action: 'install-ca' | 'validate' | 'helper-update') {
   const client = useQueryClient()
   return useMutation({
@@ -304,6 +323,7 @@ export type FleetAction =
   | 'install-ca'
   | 'helper-update'
   | 'mpp-upgrade'
+  | 'mpp-migrate'
   | 'configure'
   | 'reconcile'
 

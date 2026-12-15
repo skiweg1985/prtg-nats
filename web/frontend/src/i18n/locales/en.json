@@ -542,6 +542,15 @@
         "unknown": "Unknown"
       },
       "measurement": "Measurement"
+    },
+    "mppMigrate": {
+      "action": "Move to probe software 4.x",
+      "confirmTitle": "Move {{probe}} to probe software 4.x",
+      "confirmBody": "The probe moves from {{current}} to the newest 4.x and keeps its probe id, so PRTG keeps the probe and its sensors.",
+      "note": "Version 4 connects to the PRTG core directly instead of NATS. If the move fails, the probe goes back to 3.x. Afterwards the job shows an access token to enter in PRTG before the probe connects again.",
+      "checkOnly": "Only check the connection to the PRTG core",
+      "checkOnlyHint": "Changes nothing on the probe. Use it to find the probes that cannot reach the core before moving any of them.",
+      "check": "Check connection"
     }
   },
   "sensors": {
@@ -747,7 +756,8 @@
       "setup_endpoint": "Set up the endpoint",
       "write_record": "Write the record",
       "ensure_helper": "Check the helper",
-      "upgrade": "Upgrade the probe software"
+      "upgrade": "Upgrade the probe software",
+      "migrate": "Move to 4.x"
     },
     "events": {
       "started": "Job started: {{type}}",
@@ -802,7 +812,13 @@
         "mpp_upgraded": "{{probe}}: probe software upgraded from {{from}} to {{to}}",
         "mpp_current": "{{probe}}: probe software {{version}} is already the newest",
         "mpp_service_down": "{{probe}}: probe software {{version}} is installed, but its service is not running",
-        "packages_finished": "{{probe}}: interrupted system update finished ({{count}} packages)"
+        "packages_finished": "{{probe}}: interrupted system update finished ({{count}} packages)",
+        "mpp_migrate_target": "{{probe}}: target PRTG core {{address}}, certificate name {{server_name}}",
+        "mpp_migrate_checked": "{{probe}}: the PRTG core answers over {{protocol}} ({{via}}); the move to {{to}} can go ahead",
+        "mpp_migrate_current": "{{probe}}: already runs probe software {{version}}",
+        "mpp_migrated": "{{probe}}: probe software moved from {{from}} to {{to}}, connected to the PRTG core over {{protocol}} ({{via}})",
+        "mpp_identity": "{{probe}}: enter this access token in PRTG under Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens: {{identity}}",
+        "mpp_waiting_for_token": "{{probe}}: the probe service is not running yet. It connects once the access token is entered in PRTG."
       },
       "sensor": {
         "resolved": "{{sensor}} version {{version}} for {{probes}} probe(s)",
@@ -950,7 +966,8 @@
         "unenroll": "Unenroll a probe",
         "validate": "Create a check report",
         "channel_repair": "Set up the return channel again",
-        "mpp_upgrade": "Upgrade the probe software"
+        "mpp_upgrade": "Upgrade the probe software",
+        "mpp_migrate": "Move to probe software 4.x"
       },
       "sensor": {
         "deploy": "Deploy a sensor",
@@ -1037,7 +1054,9 @@
         "update": "Probe updated",
         "validate": "Check report created",
         "channel_repair": "Return channel set up again",
-        "mpp_upgrade": "Probe software upgraded"
+        "mpp_upgrade": "Probe software upgraded",
+        "mpp_migrate": "Probe moved to probe software 4.x",
+        "mpp_migrate_check": "Move to probe software 4.x checked"
       },
       "sensor": {
         "deploy": "Sensor deployed",
@@ -1506,7 +1525,10 @@
       "host_already_enrolled.action": "Enroll this host again under \"{{probe}}\" if that is what you meant. To give it a different account, remove \"{{probe}}\" first - that also revokes the management access on the host, which the next enrollment installs again.",
       "package_operations_pending": "An earlier system update on \"{{probe}}\" did not finish ({{count}} packages).",
       "package_operations_pending.cause": "The system update stopped halfway. Packages are unpacked but not configured, and apt refuses every further install until that is done.",
-      "package_operations_pending.action": "Start \"Upgrade probe software\" on the probe page again and tick \"Finish the interrupted system update first\". Or run \"sudo dpkg --configure -a\" on the probe."
+      "package_operations_pending.action": "Start \"Upgrade probe software\" on the probe page again and tick \"Finish the interrupted system update first\". Or run \"sudo dpkg --configure -a\" on the probe.",
+      "migration_core_missing": "The platform does not know where the PRTG core is.",
+      "migration_core_missing.cause": "A probe on 4.x connects to the PRTG core directly. Neither PRTG_CORE_IP nor a PRTG core URL is set.",
+      "migration_core_missing.action": "Enter the PRTG core URL under Settings > PRTG core, or set PRTG_CORE_IP, then run the job again."
     },
     "nats": {
       "reload_refused": "NATS kept its previous configuration.",

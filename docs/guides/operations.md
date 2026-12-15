@@ -1,7 +1,7 @@
 ---
 title: Operations and maintenance
 role: operator
-updated: 2026-11-18
+updated: 2026-12-15
 ---
 
 # Operations and maintenance
@@ -354,14 +354,15 @@ run different versions. Where another probe of the same platform reports a
 newer version than the one a probe carries, the probe list and the probe's page show it
 beside the version, as "3.11.0-1 available".
 
-**The probes stay on `prtgmpprobe` 3.x.** Version 4 no longer speaks NATS: it
-connects to the PRTG core directly, reads a configuration of its own and does
-not start while one still carries NATS settings, so an upgrade to it takes the
-probe off this platform. The probe helper keeps an APT pin in
-`/etc/apt/preferences.d/prtg-nats-mpprobe` that makes the newest 3.x the
-candidate, writes it again on every request, and the upgrade refuses a 4.x
-even where the pin was removed. A plain `apt upgrade` on the probe respects
-the pin as well.
+**An upgrade stays within the major version.** Version 4 no longer speaks
+NATS: it connects to the PRTG core directly, reads a configuration of its own
+and does not start while one still carries NATS settings, so a plain upgrade
+to it would leave the probe without a working configuration. The probe helper
+keeps an APT pin in `/etc/apt/preferences.d/prtg-nats-mpprobe` that makes the
+newest release of the installed major version the candidate, writes it again
+on every request, and the upgrade refuses a new major version even where the
+pin was removed. A plain `apt upgrade` on the probe respects the pin as well.
+A 3.x probe reaches 4.x through the move described below.
 
 "Upgrade probe software" sits in a probe's menu and, for a selection, in the
 bar above the probe list. It always asks first, because the probe service
@@ -386,6 +387,46 @@ The fleet comparison makes up for package caches that are days old: a probe
 whose cache has not seen the release yet still shows it once another probe
 has. Check that the new version fits the PRTG core before upgrading many
 probes.
+
+## Move a probe to prtgmpprobe 4.x
+
+PRTG drops NATS with its release 128, so every probe has to run
+`prtgmpprobe` 4.x by then. "Move to probe software 4.x" sits in a 3.x probe's
+menu and, for a selection, under the further actions above the probe list.
+
+The move needs to know where the core is: `PRTG_CORE_IP` where it is set,
+because the overlay routes exactly that address, otherwise the host of the
+PRTG core URL under *Settings > PRTG core*. The core's certificate is checked
+against the CA bundle stored there, or against the probe's system store when
+there is none. The adapter certificate names hosts, so a probe that dials the
+address is told the host of the core URL as the name to verify.
+
+Start with the option "Only check the connection to the PRTG core", which is
+ticked when the dialog opens. Each probe then provisions a throwaway copy with
+the 4.x tool and connects to the core once - QUIC first, then TCP, and through
+the overlay if the direct path does not get there - and nothing on the probe
+changes. The job says per probe which way worked.
+
+The move itself runs the same check first and stops there if the core cannot
+be reached. Then it installs the newest 4.x from the Paessler repository,
+provisions it with `probe-admin-tool provision --migrate-from`, which keeps
+the probe id so PRTG keeps the probe, its sensors and their history, and
+starts the service. When the install or the provisioning fails, the probe
+goes back to the 3.x release it had; `config.yaml` is never touched on the
+way. The pin follows to 4.x, so later upgrades stay on it.
+
+The job log ends with an access token. Enter it in PRTG under *Setup > System
+Administration > Probes > Multi-Platform Probes > Access Tokens*; until then
+the probe is refused and its service keeps restarting, which the job reports
+as a warning rather than a failure. 4.x runs on Debian 12 or later, Ubuntu
+24.04 or later and RHEL 10; on older systems the move refuses and the probe
+stays on 3.x. A 4.x probe no longer takes the NATS configuration, so "Apply
+configuration" refuses on it. From the shell:
+
+```bash
+sudo ./prtg-nats probe mpp-migrate mpp-probe-01 --check
+sudo ./prtg-nats probe mpp-migrate mpp-probe-01
+```
 
 ## Roll out the MPP configuration centrally
 

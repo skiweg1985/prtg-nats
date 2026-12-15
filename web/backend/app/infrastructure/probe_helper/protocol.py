@@ -141,7 +141,11 @@ FIELD_SEPARATOR = "\t"
 # to NATS or the core over the path the probe uses right now. A probe below
 # 23 refuses it as unknown, which the page reports as the helper being
 # behind.
-CURRENT_HELPER_VERSION = 23
+#
+# Version 24 adds mpp-migrate, the move from prtgmpprobe 3.x to 4.x, and has
+# the APT pin follow the installed major version instead of holding 3.x for
+# good. It refuses the NATS configuration (stage, write-config) on a 4.x probe.
+CURRENT_HELPER_VERSION = 24
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
 # current version so a probe that is merely a version or two behind is not
@@ -152,6 +156,8 @@ OVERLAY_HELPER_VERSION = 9
 RETURN_CHANNEL_HELPER_VERSION = 13
 # probe-status, the live view on the probe page.
 STATUS_HELPER_VERSION = 23
+# mpp-migrate, the move to prtgmpprobe 4.x.
+MIGRATE_HELPER_VERSION = 24
 
 # Where a variant's files land on the probe. The helper builds the same path
 # from its own validated tokens - this side only needs to know it, because the
@@ -238,6 +244,7 @@ class HelperCommand(StrEnum):
     HELPER_UPDATE = "helper-update"
     MPP_UNINSTALL = "mpp-uninstall"
     MPP_UPGRADE = "mpp-upgrade"
+    MPP_MIGRATE = "mpp-migrate"
     # Spoken by both helpers, and meaning the same thing on both: remove the
     # management access from the host side. It is always the last request a
     # channel carries.
