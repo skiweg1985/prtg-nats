@@ -49,7 +49,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=24
+HELPER_VERSION=25
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -720,6 +720,7 @@ probe_info() {
   printf 'channel_cert_issued=%s\n' "$(return_channel_issued)"
   printf 'channel_service=%s\n' "$(return_channel_service_state)"
   printf 'addresses=%s\n' "$(own_addresses)"
+  print_core_session_fields
   if [[ -f "${TOML_CONFIG}" ]]; then
     printf 'config=%s\n' "${TOML_CONFIG}"
     return 0
@@ -839,6 +840,55 @@ print_service_fields() {
     "$(awk '{ printf "%.0f", $1 * 1000000 }' /proc/uptime 2>/dev/null)"
 }
 
+# Whether prtgmpprobe 4.x holds a session with the PRTG core, from what the
+# running service wrote to its journal. 4.x dials the core itself and logs
+# every step of it; 3.x only talks to NATS and never learns whether PRTG
+# accepted it, so it gets no answer here rather than a guess.
+#
+#   up       the core accepted the probe - the access token is entered in
+#            PRTG and the probe approved
+#   refused  the core dropped the probe during its authentication: the token
+#            is not entered yet, or the probe is not approved
+#   down     no session, for a reason other than the authentication
+#   none     the service has not tried yet, or is not running
+#
+# Only the current run of the service counts (its invocation id): a refusal
+# from before a restart says nothing about the session now. The time is that
+# of the last line that decided the state.
+print_core_session_fields() {
+  local major="" invocation=""
+
+  # package_major fails without a version to read, and under set -e that
+  # would end probe-info on a probe whose package is not installed yet.
+  major="$(package_major "$(installed_package_version)")" || major=""
+  [[ -n "${major}" ]] && (( major >= 4 )) || return 0
+  invocation="$(systemctl show -p InvocationID --value "${MPP_SERVICE}" 2>/dev/null)" ||
+    invocation=""
+  if [[ ! "${invocation}" =~ ^[0-9a-f]{32}$ ]] ||
+     ! command -v journalctl >/dev/null 2>&1; then
+    printf 'core_session=none\ncore_session_at=\n'
+    return 0
+  fi
+  # The order of the patterns matters: a refused authentication is logged
+  # as "Transport connect failed: QUIC probe auth handshake failed", and the
+  # "Connection ended" after it must not turn a refusal into a plain "down".
+  { journalctl "_SYSTEMD_INVOCATION_ID=${invocation}" -o short-unix \
+      -n 2000 --no-pager 2>/dev/null || true; } |
+    awk '
+      /auth handshake failed/ { state = "refused"; at = int($1); next }
+      /Setting session protocol version/ { state = "up"; at = int($1); next }
+      /Transport connect failed/ { state = "down"; at = int($1); next }
+      /Connection ended|connection lost/ {
+        if (state == "up") { state = "down"; at = int($1) }
+        next
+      }
+      END {
+        printf "core_session=%s\n", (state == "" ? "none" : state)
+        printf "core_session_at=%s\n", (at > 0 ? at : "")
+      }
+    '
+}
+
 # The active path's round trip to the target, and the last lines the MPP
 # service logged. One Python run for both: it measures without binding to an
 # interface, so the packet takes whatever route the overlay rules give it
@@ -859,6 +909,7 @@ print_measured_fields() {
     python3 -c '
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -904,10 +955,16 @@ print("target_reachable=" + reachable)
 print("target_rtt_ms=" + rtt)
 
 
+# prtgmpprobe 4.x logs its whole access token at start. The key half is what
+# lets a probe pose as this one, so it never leaves the probe; the id half
+# is the probe id PRTG shows anyway.
+TOKEN = re.compile(r"([0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}):[0-9A-Za-z]{16,}~?")
+
+
 def clean(value, limit):
     if isinstance(value, list):
         value = bytes(value).decode("utf-8", "replace")
-    text = str(value or "")
+    text = TOKEN.sub(r"\1:***", str(value or ""))
     # One record per line, fields split by tabs: neither may survive.
     text = "".join(" " if ord(c) < 32 or c == "\x7f" else c for c in text)
     return text[:limit].strip()
@@ -948,6 +1005,7 @@ probe_status() {
   printf 'hostname=%s\n' "$(hostname 2>/dev/null || printf 'none')"
   print_system_fields
   print_service_fields
+  print_core_session_fields
   print_measured_fields "${kind}" "${host}" "${port}" "${protocol}"
 }
 

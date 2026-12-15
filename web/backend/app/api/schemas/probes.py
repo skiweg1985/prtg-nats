@@ -312,6 +312,8 @@ class ServiceStatusOut(ApiModel):
     restarts: int | None
     memory_bytes: int | None
     journal: list[JournalLineOut]
+    core_session: Literal["up", "refused", "down", "none"] | None
+    core_session_at: datetime | None
 
 
 class LiveStatusOut(ApiModel):

@@ -156,7 +156,10 @@ wants a look rather than a blind redeploy. Every deviation also carries
 `prtg_registered` on the PATCH is the operator's own tick for the two steps
 the platform cannot take or see: the access key entered in PRTG and the probe
 approved there. `true` records who ticked and when, `false` clears it, absent
-leaves it. The summary carries `prtg_registered`, the detail `..._at`/`.._by`,
+leaves it. A prtgmpprobe 4.x probe ticks itself: once it reports a session
+with the PRTG core (`core_session` below), the platform sets
+`prtg_registered_at` and leaves `prtg_registered_by` empty, because nobody
+ticked it. The summary carries `prtg_registered`, the detail `..._at`/`.._by`,
 and the dashboard counts `probe_pending` (stuck mid-enrolment) and
 `probe_prtg_missing` (enrolled here, never registered over there).
 
@@ -202,6 +205,16 @@ the watcher's last look at the direct path in `direct_ok` and
 clock) and `service` (state, how long it has run, restarts, memory, and the
 last journal lines with their syslog priority). A field the probe cannot
 report is `null`. A helper below 23 answers `probe.helper_outdated`.
+
+For prtgmpprobe 4.x, `service.core_session` says whether the PRTG core let
+the probe in, read from what the service logged since it last started (helper
+25): `up` for a session, `refused` when the core dropped the probe during its
+authentication - the access token is not entered in PRTG or the probe not
+approved - `down` for no session for another reason, `none` before the first
+attempt. `core_session_at` is when the journal last said so. Both are `null`
+on 3.x, which talks to NATS and never learns whether PRTG accepted it, and on
+older helpers. The access token prtgmpprobe 4.x logs at start is masked in
+the journal lines, down to the probe id.
 
 `GET /probes` never contacts a probe. An unreachable host must not make the
 list slow, and every row reports its own freshness.

@@ -388,6 +388,14 @@ function SystemCard({ system }: { system: LiveStatus['system'] }) {
   )
 }
 
+// "refused" is the expected state right after a move to 4.x, until the
+// token is entered in PRTG: something to do, not something broken.
+function sessionTone(session: NonNullable<LiveStatus['service']['core_session']>): Tone {
+  if (session === 'up') return 'ok'
+  if (session === 'none') return 'neutral'
+  return 'warn'
+}
+
 function serviceTone(state: string | null): Tone {
   if (state === 'active') return 'ok'
   if (state === 'failed') return 'danger'
@@ -434,6 +442,25 @@ function ServiceCard({
         {targetKind && (
           <DetailRow label={t('probes.live.dials')}>
             {targetKind === 'core' ? t('probes.live.core') : t('probes.live.nats')}
+          </DetailRow>
+        )}
+        {service.core_session && (
+          <DetailRow label={t('probes.live.prtgSession')}>
+            <span className="flex flex-wrap items-center gap-x-2">
+              <StatusText tone={sessionTone(service.core_session)}>
+                {t(`probes.live.prtgSessions.${service.core_session}`)}
+              </StatusText>
+              {service.core_session === 'refused' && (
+                <span className="text-ink-3 text-xs">
+                  {t('probes.live.prtgSessionRefusedHint')}
+                </span>
+              )}
+              {service.core_session !== 'none' && service.core_session_at && (
+                <span className="text-ink-3 text-xs">
+                  {formatRelative(service.core_session_at)}
+                </span>
+              )}
+            </span>
           </DetailRow>
         )}
         <DetailRow label={t('probes.live.restarts')}>

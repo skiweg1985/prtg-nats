@@ -12,6 +12,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
+from app.domain.core_session import (
+    CoreSession,
+    parse_core_session,
+    parse_core_session_at,
+)
 from app.domain.enums import (
     CaState,
     DeviationKind,
@@ -134,6 +139,10 @@ class ObservedProbeState:
     # 13 on, the one that also sends heartbeats: only with both can a probe
     # that never delivered be told apart from one that has nothing to say.
     channel_cert_issued: str | None = None
+    # Whether a 4.x probe holds a session with the PRTG core, and when it
+    # last said so (ISO 8601 UTC). None on 3.x and on helpers before 25.
+    core_session: CoreSession | None = None
+    core_session_at: str | None = None
 
     @property
     def helper_outdated(self) -> bool:
@@ -179,6 +188,8 @@ class ObservedProbeState:
             "channel_cert": self.channel_cert,
             "channel_service": self.channel_service,
             "channel_cert_issued": self.channel_cert_issued,
+            "core_session": self.core_session,
+            "core_session_at": self.core_session_at,
             "sensors": [
                 {
                     "name": sensor.name,
@@ -229,6 +240,8 @@ class ObservedProbeState:
             channel_cert=document.get("channel_cert"),
             channel_service=document.get("channel_service"),
             channel_cert_issued=document.get("channel_cert_issued"),
+            core_session=parse_core_session(document.get("core_session")),
+            core_session_at=document.get("core_session_at"),
             sensors=tuple(
                 InstalledSensor(
                     name=entry.get("name", ""),
@@ -275,6 +288,12 @@ def parse_probe_info(
         channel_cert=normalise_optional(response.value("channel_cert")),
         channel_service=normalise_optional(response.value("channel_service")),
         channel_cert_issued=normalise_optional(response.value("channel_cert_issued")),
+        core_session=parse_core_session(response.value("core_session")),
+        core_session_at=(
+            at.isoformat()
+            if (at := parse_core_session_at(response.value("core_session_at")))
+            else None
+        ),
     )
 
 

@@ -67,6 +67,8 @@ const STATUS: LiveStatus = {
       },
       { at: '2026-12-14T13:02:31Z', priority: 6, message: 'connected to core (quic)' },
     ],
+    core_session: 'up',
+    core_session_at: '2026-12-14T13:02:31Z',
   },
 }
 
@@ -129,6 +131,7 @@ describe('the live status of a probe', () => {
 
     // The reason the hub is in the path: the direct way does not answer.
     expect(screen.getByText('Via the tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Signed in')).toBeInTheDocument()
     expect(screen.getByText('Unreachable')).toBeInTheDocument()
     // PRTG's own word, beside the tunnel's: both say connected here.
     const inPrtg = (await screen.findByText('Status in PRTG')).parentElement
@@ -163,6 +166,38 @@ describe('the live status of a probe', () => {
     await user.click(screen.getByRole('button', { name: 'Journal' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('connected to core (quic)')).toBeInTheDocument()
+  })
+
+  it('says whether PRTG let a 4.x probe in, and why not', async () => {
+    await changeLanguage('en')
+    server.use(
+      http.get('/api/v1/probes/P1/status', () =>
+        HttpResponse.json({
+          ...STATUS,
+          service: { ...STATUS.service, core_session: 'refused' },
+        }),
+      ),
+    )
+    wrap()
+
+    expect(await screen.findByText('Turned away')).toBeInTheDocument()
+    expect(screen.getByText(/Access token missing in PRTG/)).toBeInTheDocument()
+  })
+
+  it('has no PRTG sign-in row for a 3.x probe', async () => {
+    await changeLanguage('en')
+    server.use(
+      http.get('/api/v1/probes/P1/status', () =>
+        HttpResponse.json({
+          ...STATUS,
+          service: { ...STATUS.service, core_session: null, core_session_at: null },
+        }),
+      ),
+    )
+    wrap()
+
+    expect(await screen.findByText('Restarts')).toBeInTheDocument()
+    expect(screen.queryByText('PRTG sign-in')).not.toBeInTheDocument()
   })
 
   it('reports a helper too old for the request in one row', async () => {

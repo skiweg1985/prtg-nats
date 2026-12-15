@@ -397,7 +397,9 @@
       "markDone": "Als eingetragen markieren",
       "markUndone": "Markierung zurücknehmen",
       "markedBy": "In PRTG eingetragen (bestätigt von {{by}}, {{when}}).",
-      "alreadyMarked": "Als in PRTG eingetragen markiert."
+      "alreadyMarked": "Als in PRTG eingetragen markiert.",
+      "bannerBodyMpp4": "Trage den Access Token der Probe in PRTG ein, unter „Setup > System Administration > Probes > Multi-Platform Probes > Access Tokens“. Sobald sich die Probe bei PRTG anmeldet, verschwindet dieser Hinweis von selbst.",
+      "markedByProbe": "In PRTG eingetragen: Die Probe hat sich {{when}} bei PRTG angemeldet."
     },
     "accessKeyMarkDone": "In PRTG eingetragen - abhaken",
     "overlay": "Overlay",
@@ -527,6 +529,14 @@
       "state": "Zustand",
       "since": "seit {{duration}}",
       "dials": "Verbindet zu",
+      "prtgSession": "Anmeldung bei PRTG",
+      "prtgSessionRefusedHint": "Access Token fehlt in PRTG oder die Probe ist nicht genehmigt",
+      "prtgSessions": {
+        "up": "Angemeldet",
+        "refused": "Abgewiesen",
+        "down": "Nicht verbunden",
+        "none": "Noch kein Versuch"
+      },
       "restarts": "Neustarts",
       "serviceMemory": "Speicher",
       "lastWarning": "Letzte Warnung",

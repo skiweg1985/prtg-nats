@@ -17,6 +17,8 @@ import { changeLanguage } from '@/i18n'
  */
 
 let patches: Record<string, unknown>[] = []
+let packageVersion = '3.10.0-1'
+let registeredBy: string | null = 'admin'
 
 function detail(registered: boolean) {
   return {
@@ -28,7 +30,7 @@ function detail(registered: boolean) {
       probe_name: 'berlin-01',
       status: 'healthy',
       service: 'active',
-      package_version: '3.10.0-1',
+      package_version: packageVersion,
       ca_state: 'ok',
       nats_connection: 'connected',
       sensor_count: 0,
@@ -57,7 +59,7 @@ function detail(registered: boolean) {
     notes: null,
     labels: {},
     prtg_registered_at: registered ? '2026-08-29T10:00:00Z' : null,
-    prtg_registered_by: registered ? 'admin' : null,
+    prtg_registered_by: registered ? registeredBy : null,
   }
 }
 
@@ -95,6 +97,8 @@ afterEach(() => {
   server.resetHandlers()
   patches = []
   registered = false
+  packageVersion = '3.10.0-1'
+  registeredBy = 'admin'
 })
 afterAll(() => server.close())
 
@@ -141,5 +145,25 @@ describe('the PRTG registration tick', () => {
     expect(await screen.findByText(/confirmed by admin/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Undo the mark' }))
     expect(patches).toEqual([{ prtg_registered: false }])
+  })
+
+  it('points a 4.x probe at the access token', async () => {
+    await changeLanguage('en')
+    packageVersion = '4.3.0-1'
+    wrap()
+
+    expect(await screen.findByText(/Multi-Platform Probes > Access Tokens/)).toBeInTheDocument()
+    expect(screen.queryByText(/Approve and auto-discover/)).not.toBeInTheDocument()
+  })
+
+  it('names no person when the probe signed in by itself', async () => {
+    await changeLanguage('en')
+    packageVersion = '4.3.0-1'
+    registered = true
+    registeredBy = null
+    wrap()
+
+    expect(await screen.findByText(/the probe signed in to PRTG/)).toBeInTheDocument()
+    expect(screen.queryByText(/confirmed by/)).not.toBeInTheDocument()
   })
 })

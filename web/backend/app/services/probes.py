@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import NotFoundError, ProbeUnreachableError, RuntimeStateError
 from app.core.logging import get_logger
+from app.domain.core_session import CoreSession
 from app.domain.enums import (
     CaState,
     NatsConnectionState,
@@ -516,7 +517,13 @@ class ProbeService:
         # The same overlay fields probe-info carries, so the overlay page's
         # current path is renewed by every look at the probe page as well.
         record_overlay_state(self._runtime, inventory, response.values, measured_at)
-        return parse_live_status(response, measured_at)
+        live = parse_live_status(response, measured_at)
+        if live.service.core_session == "up":
+            self._note_core_session(
+                await self.get_record_by_username(nats_username),
+                live.service.core_session,
+            )
+        return live
 
     async def sensor_jobs(
         self, nats_username: str, sensor: str
@@ -671,6 +678,29 @@ class ProbeService:
         row.document = observed.to_document()
         row.error_code = observed.error_code
         row.error_details = observed.error_details
+        if observed.reachable:
+            self._note_core_session(record, observed.core_session)
+
+    def _note_core_session(
+        self, record: ProbeRecord, session: CoreSession | None
+    ) -> None:
+        """Tick "registered in PRTG" for a probe the core has let in.
+
+        The tick stood for what the platform could not see: the access token
+        entered in PRTG and the probe approved there. A 4.x probe with a
+        session is proof of both, so nobody has to tick it by hand. No
+        ``prtg_registered_by``: nobody ticked it, the probe showed it, and
+        the page says so. Only ever set, never taken back - a session that
+        drops is a connection problem, not a probe that left PRTG.
+        """
+        if session != "up" or record.prtg_registered_at is not None:
+            return
+        record.prtg_registered_at = datetime.now(UTC)
+        record.prtg_registered_by = None
+        logger.info(
+            "probe confirmed its PRTG session",
+            extra={"probe": record.nats_username},
+        )
 
     # --- Desired state ------------------------------------------------------
 
