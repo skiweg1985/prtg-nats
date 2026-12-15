@@ -86,6 +86,10 @@ async def over_targets(context: JobContext, action: ProbeAction) -> dict[str, An
                 }
             )
         else:
+            if context.stopped:
+                # The action stopped at a checkpoint of its own partway
+                # through this probe, so the probe is not done.
+                break
             succeeded.append(username)
 
     await context.log(

@@ -457,6 +457,11 @@ async def reconcile_on(context: JobContext, username: str) -> dict[str, Any]:
                 )
         applied.append(action.kind)
 
+    if context.stopped:
+        # Stopped between two actions: what ran is done, the rest is not, and
+        # verifying or reporting it as applied would claim otherwise.
+        return {"probe": username, "actions": applied, "cancelled": True}
+
     await context.step("verify")
     await context.log(
         "jobs.reconcile.applied", params={"probe": username, "count": len(applied)}

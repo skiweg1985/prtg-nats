@@ -159,11 +159,14 @@ Only a finished job can be retried.
 
 ## Cancelling
 
-A queued job stops immediately. If a worker has already taken it, the job
-stays **running** until the worker stops or finishes. A rollout checks for
+A queued job stops immediately: its steps show **skipped** and the log
+records the cancellation. If a worker has already taken it, the job stays
+**running** until the worker stops or finishes. A rollout checks for
 cancellation before each probe and finishes the current SSH transaction.
-Probes it never reached show **cancelled**. If the last probe was already in
-progress, the rollout can still finish normally.
+Probes it never reached show **cancelled**. A reconciliation also checks
+between its actions on one probe; a probe it stopped on partway counts
+neither as done nor as verified. If the last probe was already in progress,
+the rollout can still finish normally, and the job keeps that outcome.
 
 ## Reading a failure
 
