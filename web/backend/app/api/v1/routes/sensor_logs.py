@@ -288,7 +288,6 @@ async def hide_sensor_log_stream(
 @router.get("/events")
 async def sensor_log_events(
     request: Request,
-    db: DbSession,
     broadcaster: BroadcasterDep,
     _: ReadGuard,
     probe: Annotated[str | None, Query()] = None,
@@ -300,14 +299,9 @@ async def sensor_log_events(
     and adds what this announces. Narrowed to one probe or sensor on request.
     """
     topic = sensor_log_topic()
+    # No database session: authentication commits in its own, so nothing
+    # here can hold SQLite's writer while the page stays open.
     queue = await broadcaster.register(topic)
-    try:
-        # As for job events, release the request session before streaming.
-        await db.commit()
-        await db.close()
-    except BaseException:
-        await broadcaster.unregister(topic, queue)
-        raise
 
     def wanted(event: StreamEvent) -> bool:
         if probe and event.payload.get("probe") != probe:
