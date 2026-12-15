@@ -1,7 +1,7 @@
 ---
 title: Jobs and deployments
 role: operator
-updated: 2026-11-08
+updated: 2026-12-15
 ---
 
 # Jobs and deployments
@@ -114,9 +114,11 @@ first pass reaches it.
 
 ## Retrying
 
-A retry is a new job with the same inputs, pointing back at the one it repeats.
-The failed run stays in the history, which is what makes "it failed twice for
-the same reason" visible.
+A retry creates a new job and links back to the original in the history.
+For a rollout with recorded probe failures, **Retry failed probes** targets only
+those probes. Probes that already succeeded keep their installed version.
+If the rollout stopped before it recorded any failed probes, **Run again**
+uses the original inputs, as it does for other kinds of jobs.
 
 Retrying asks for the same permission as starting that kind of job, on top
 of `job.retry`. An operator can repeat a rollout but not a certificate renewal
@@ -141,6 +143,7 @@ The interface answers six questions, in this order:
 5. What can be done about it?
 6. What are the technical details?
 
-Questions four and five come from the error code, so adding a new error means
-adding a cause and an action alongside the message. An error without them still
-renders the first three answers rather than an empty panel.
+If one probe fails, the page names it and shows its error, likely cause and
+recommended action directly. If several fail, each gets a row with its own
+message and advice. Expand the technical details to read the probe's original
+response. An error without a known cause or action still shows its message.

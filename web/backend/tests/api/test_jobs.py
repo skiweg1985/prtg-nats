@@ -668,19 +668,24 @@ async def test_configuring_a_probe_without_the_package_stages_nothing(
     assert transport.commands() == ["probe-info", "probe-info", "sensor-list"]
 
 
+@pytest.mark.parametrize("confirmed", [True, False])
 async def test_a_failed_activation_rolls_back_and_reports(
     client: AsyncClient,
     settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
     project_dir,
     transport: ScriptedTransport,
+    confirmed: bool,
 ) -> None:
     """The probe restores itself; the job has to say what happened and where."""
     write_probe_inventory(project_dir, "mpp-berlin-01")
     write_sensor(project_dir, "internet-speed")
     transport.responses["sensor-activate"] = ProbeRejectedError(
-        params={"probe": "mpp-berlin-01"},
+        params={"probe": "mpp-berlin-01", "command": "sensor-activate"},
         details="self-test produced no valid Script v2 JSON",
+    )
+    transport.responses["sensor-rollback"] = (
+        "OK sensor-rolled-back internet-speed\n" if confirmed else TimeoutError()
     )
     await sign_in(client)
 
@@ -696,6 +701,11 @@ async def test_a_failed_activation_rolls_back_and_reports(
 
     assert "sensor-rollback" in transport.commands()
 
+    rollout = (await client.get(f"/api/v1/deployments/{deployment_id}")).json()
+    job = (await client.get(f"/api/v1/jobs/{rollout['job_id']}")).json()
+    assert job["result"]["failed"][0]["params"]["command"] == "sensor-activate"
+    assert rollout["targets"][0]["error_params"]["command"] == "sensor-activate"
+
     async with session_factory() as db:
         deployment = await db.get(Deployment, deployment_id)
         assert deployment is not None
@@ -705,16 +715,22 @@ async def test_a_failed_activation_rolls_back_and_reports(
         # The probe's own words, kept verbatim and untranslated.
         details = target.error_details or ""
         assert "Script v2" in details
-        assert "Sensor: internet-speed" in details
+        assert "prtg-nats sensor recover" not in details
         transaction = next(
-            line.removeprefix("Transaction: ")
-            for line in details.splitlines()
-            if line.startswith("Transaction: ")
+            request.arguments[0]
+            for _, request in transport.calls
+            if request.command.value == "sensor-activate"
         )
-        assert (
-            "./prtg-nats sensor recover internet-speed mpp-berlin-01 "
-            f"--transaction {transaction}"
-        ) in details
+        failure = job["result"]["failed"][0]
+        assert failure["details"] == details
+        if confirmed:
+            assert "recovery" not in failure
+            return
+        assert failure["recovery"] == {
+            "username": "mpp-berlin-01",
+            "sensor": "internet-speed",
+            "transaction": transaction,
+        }
 
 
 async def test_a_previous_active_transaction_is_the_reported_recovery_target(
@@ -767,12 +783,171 @@ async def test_a_previous_active_transaction_is_the_reported_recovery_target(
         deployment = await db.get(Deployment, deployment_id)
         assert deployment is not None
         details = deployment.targets[0].error_details or ""
-    command = (
-        "sudo ./prtg-nats sensor recover internet-speed mpp-berlin-01 "
-        "--transaction tx-old"
+        job = await db.get(Job, deployment.job_id)
+        assert job is not None and job.result is not None
+        assert job.result["failed"][0]["recovery"]["transaction"] == "tx-old"
+    assert "prtg-nats sensor recover" not in details
+
+
+async def test_reconcile_preserves_an_unconfirmed_sensor_transaction(
+    client: AsyncClient, settings: Settings, project_dir, transport: ScriptedTransport
+) -> None:
+    write_probe_inventory(project_dir, "mpp-berlin-01", sensors=("internet-speed",))
+    write_sensor(project_dir, "internet-speed")
+    transport.responses["probe-info"] = (
+        "OK probe-info\npackage=2.1.0\nservice=active\nname=Example Probe\nca_sha256=aa\n"
+        f"helper_version={CURRENT_HELPER_VERSION}\n"
+        "id=11111111-2222-3333-4444-555555555555\n"
     )
-    assert command in details
-    assert f"--transaction {staged_transaction}" not in details
+    transport.responses["sensor-commit"] = ProbeUnreachableError.of("mpp-berlin-01")
+    transport.responses["sensor-rollback"] = ProbeRejectedError(details="unknown id")
+    await sign_in(client)
+    probe_id = (await client.get("/api/v1/probes")).json()[0]["id"]
+    accepted = await client.post(f"/api/v1/probes/{probe_id}/reconcile?dry_run=false")
+    await drain(build_runner(settings, transport))
+    job = (await client.get(f"/api/v1/jobs/{accepted.json()['job_id']}")).json()
+    assert job["status"] == "failed", job
+    commits = [
+        request.arguments[0]
+        for _, request in transport.calls
+        if request.command.value == "sensor-commit"
+    ]
+    assert len(commits) == 2, (transport.commands(), job["error_details"])
+    assert job["error_params"]["recovery"] == {
+        "sensor": "internet-speed",
+        "username": "mpp-berlin-01",
+        "transaction": commits[0],
+    }
+
+
+@pytest.fixture
+async def recovery_url(client: AsyncClient, project_dir) -> str:
+    write_probe_inventory(project_dir, "mpp-berlin-01", sensors=("existing",))
+    await sign_in(client)
+    probe_id = (await client.get("/api/v1/probes")).json()[0]["id"]
+    return f"/api/v1/probes/{probe_id}/sensors/internet-speed/recover"
+
+
+@pytest.mark.parametrize("outcome", ["already-committed", "rolled-back", "no-active"])
+async def test_recovery_only_records_a_confirmed_commit(
+    client: AsyncClient,
+    settings: Settings,
+    transport: ScriptedTransport,
+    recovery_url: str,
+    outcome: str,
+) -> None:
+    transport.responses["sensor-recover"] = (
+        f"OK sensor-recovered internet-speed transaction=tx-1 {outcome}\n"
+    )
+    transport.responses["sensor-list"] = "OK sensor-list\ninternet-speed\tversion=1\n"
+    accepted = await client.post(recovery_url, json={"transaction": "tx-1"})
+    assert accepted.status_code == 202
+    await drain(build_runner(settings, transport))
+    job = (await client.get(f"/api/v1/jobs/{accepted.json()['job_id']}")).json()
+    assert job["type"] == "sensor.recover"
+    assert job["status"] == "successful"
+    assert job["retry_permissions"] == ["sensor.deploy"]
+    assert job["result"] == {
+        "probe": "mpp-berlin-01",
+        "sensor": "internet-speed",
+        "transaction": "tx-1",
+        "outcome": outcome,
+    }
+    assert transport.calls[0][1].encode() == "sensor-recover\tinternet-speed\ttx-1\n"
+    assert transport.commands().count("sensor-recover") == 1
+    assigned = RuntimeFileStore(settings).read_probe("mpp-berlin-01").assigned_sensors
+    assert set(assigned) == (
+        {"existing", "internet-speed"}
+        if outcome == "already-committed"
+        else {"existing"}
+    )
+
+
+async def test_old_commit_marker_cannot_restore_a_removed_assignment(
+    client: AsyncClient,
+    settings: Settings,
+    transport: ScriptedTransport,
+    recovery_url: str,
+) -> None:
+    transport.responses["sensor-recover"] = (
+        "OK sensor-recovered internet-speed transaction=tx-1 already-committed\n"
+    )
+    transport.responses["sensor-list"] = "OK sensor-list\nexisting\tversion=1\n"
+    accepted = await client.post(recovery_url, json={"transaction": "tx-1"})
+    await drain(build_runner(settings, transport))
+    job = (await client.get(f"/api/v1/jobs/{accepted.json()['job_id']}")).json()
+    assert job["status"] == "failed"
+    assert job["error_code"] == "probe.recovery_removed"
+    assert RuntimeFileStore(settings).read_probe("mpp-berlin-01").assigned_sensors == (
+        "existing",
+    )
+
+
+async def test_stale_recovery_never_follows_the_new_transaction(
+    client: AsyncClient,
+    settings: Settings,
+    transport: ScriptedTransport,
+    recovery_url: str,
+) -> None:
+    transport.responses["sensor-recover"] = ProbeRejectedError(
+        params={"active_transaction": "tx-2", "probe": "mpp-berlin-01"}
+    )
+    accepted = await client.post(recovery_url, json={"transaction": "tx-1"})
+    await drain(build_runner(settings, transport))
+    job = (await client.get(f"/api/v1/jobs/{accepted.json()['job_id']}")).json()
+    assert job["status"] == "failed"
+    assert job["error_code"] == "probe.recovery_conflict"
+    assert job["error_params"]["active_transaction"] == "tx-2"
+    assert transport.commands().count("sensor-recover") == 1
+    assert RuntimeFileStore(settings).read_probe("mpp-berlin-01").assigned_sensors == (
+        "existing",
+    )
+
+
+async def test_lost_recovery_answer_rechecks_only_the_original_transaction(
+    client: AsyncClient,
+    settings: Settings,
+    transport: ScriptedTransport,
+    recovery_url: str,
+) -> None:
+    transport.responses["sensor-recover"] = [
+        ProbeUnreachableError.of("mpp-berlin-01", details="timed out"),
+        "OK sensor-recovered internet-speed transaction=tx-2 already-committed\n",
+        TimeoutError(),
+        "OK sensor-recovered internet-speed transaction=tx-1 already-committed\n",
+    ]
+    transport.responses["sensor-list"] = "OK sensor-list\ninternet-speed\tversion=1\n"
+    accepted = await client.post(recovery_url, json={"transaction": "tx-1"})
+    runner = build_runner(settings, transport)
+    await drain(runner)
+    url = f"/api/v1/jobs/{accepted.json()['job_id']}"
+    job = (await client.get(url)).json()
+    assert job["status"] == "failed"
+    assert job["error_code"] == "probe.recovery_unknown"
+    runtime = RuntimeFileStore(settings)
+    assert runtime.read_probe("mpp-berlin-01").assigned_sensors == ("existing",)
+    retried = await client.post(f"{url}/retry")
+    await drain(runner)
+    retry = (await client.get(f"/api/v1/jobs/{retried.json()['job_id']}")).json()
+    assert retry["status"] == "successful"
+    assert "internet-speed" in runtime.read_probe("mpp-berlin-01").assigned_sensors
+    assert [
+        request.arguments
+        for _, request in transport.calls
+        if request.command.value == "sensor-recover"
+    ] == [("internet-speed", "tx-1")] * 4
+
+
+async def test_recovery_requires_an_exact_transaction(
+    client: AsyncClient, recovery_url: str
+) -> None:
+    for body in (
+        {},
+        {"transaction": ""},
+        {"transaction": "../other"},
+        {"transaction": "a\tb"},
+    ):
+        assert (await client.post(recovery_url, json=body)).status_code == 422
 
 
 async def test_one_unreachable_probe_does_not_stop_the_others(
@@ -818,6 +993,7 @@ async def test_one_unreachable_probe_does_not_stop_the_others(
         job = await db.get(Job, deployment.job_id)
         assert job is not None
         assert job.status is JobStatus.PARTIALLY_SUCCESSFUL
+        assert job.result and "recovery" not in job.result["failed"][0]
 
 
 # --- Log and retry ----------------------------------------------------------

@@ -323,7 +323,10 @@ class InventorySync:
                     "severity": AlertSeverity.WARNING,
                     "object_type": "probe",
                     "object_label": summary.nats_username,
-                    "params": {"deviations": str(summary.deviation_count)},
+                    "params": {
+                        "deviations": str(summary.deviation_count),
+                        "count": summary.deviation_count,
+                    },
                 }
             # Beside the status rather than part of it: a probe whose channel
             # went quiet still measures and reports to PRTG; what it loses is

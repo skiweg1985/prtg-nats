@@ -16,15 +16,16 @@ Read out of the syntax tree rather than grepped. Most of these calls span
 several lines, and a pattern that silently stops matching is a check that
 passes while checking nothing.
 
-Two failures are reported:
+Failures reported:
 
   1. an event code with no message in one of the languages;
   2. a message whose placeholder is not among the params of the call, so the
-     interface renders "{{endpoint}}" literally.
+     interface renders "{{endpoint}}" literally;
+  3. a worker saving an AppError code in a target result without its params.
 
-Calls whose params are not literals - built from a variable, or merged with
-"**" - are still checked for their key; only their placeholders are skipped,
-because there is nothing to compare them against.
+Check literal params and local dicts like the probe helper's refusal params.
+Calls with computed keys or "**" are still checked for their message, but
+not its placeholders, because the full parameter set is unknown.
 
 Both shapes of the call are read: context.log(code) in the handlers and
 jobs.log(job, code) in the runner. A code the call picks out of a module-level
@@ -52,8 +53,8 @@ KEY_PREFIX = "jobs.events."
 PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
 
-class LogCall:
-    """One context.log() call: where it is, what it logs, what it hands over."""
+class Message:
+    """A job event or an error the runner can store for the job page."""
 
     def __init__(self, path, lineno, code, params):
         self.path = path
@@ -69,6 +70,8 @@ class LogCall:
 
     @property
     def key(self):
+        if self.code.startswith("errors."):
+            return self.code
         return KEY_PREFIX + self.code[len(CODE_PREFIX) :]
 
 
@@ -144,43 +147,113 @@ def codes_of(node, tables):
     return set()
 
 
-def log_calls(path):
-    """Every context.log("jobs.…") in one file."""
+def error_codes():
+    """AppError subclasses map constructor names to the codes sent on the wire."""
+    path = os.path.join(BACKEND_DIR, "core", "errors.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    return {
+        cls.name: "errors." + stmt.value.value
+        for cls in tree.body
+        if isinstance(cls, ast.ClassDef)
+        for stmt in cls.body
+        if isinstance(stmt, ast.Assign)
+        if any(isinstance(t, ast.Name) and t.id == "code" for t in stmt.targets)
+        and isinstance(stmt.value, ast.Constant)
+    }
+
+
+def local_params(tree, name):
+    """Follow a local dict literal and explicit additions up to the call site."""
+    for scope in ast.walk(tree):
+        if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not (scope.lineno <= name.lineno <= scope.end_lineno):
+            continue
+        keys = None
+        for stmt in ast.walk(scope):
+            if not isinstance(stmt, ast.Assign) or stmt.lineno >= name.lineno:
+                continue
+            for target in stmt.targets:
+                if isinstance(target, ast.Name) and target.id == name.id:
+                    keys = dict_keys(stmt.value)
+                elif (
+                    keys is not None
+                    and isinstance(target, ast.Subscript)
+                    and isinstance(target.value, ast.Name)
+                    and target.value.id == name.id
+                ):
+                    if not isinstance(target.slice, ast.Constant):
+                        return None
+                    keys.add(target.slice.value)
+        return keys
+    return None
+
+
+def check_target_params(path, node, problems):
+    """A target can receive any AppError. Keep its interpolation params intact."""
+    fields = {
+        k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)
+    }
+    code = fields.get("code")
+    if not isinstance(code, ast.Attribute) or code.attr != "code":
+        return
+    params = fields.get("params")
+    if not (
+        isinstance(params, ast.Attribute)
+        and params.attr == "params"
+        and ast.dump(params.value) == ast.dump(code.value)
+    ):
+        problems.append(
+            "%s:%d: target result stores an error code without its params"
+            % (os.path.relpath(path, PROJECT_DIR), node.lineno)
+        )
+
+
+def message_calls(path, errors, problems):
     with open(path, "r", encoding="utf-8") as handle:
         tree = ast.parse(handle.read(), filename=path)
 
     tables = code_tables(tree)
+    handler = os.path.basename(os.path.dirname(path)) == "handlers"
     for node in ast.walk(tree):
+        if handler and isinstance(node, ast.Dict):
+            check_target_params(path, node, problems)
         if not isinstance(node, ast.Call):
-            continue
-        if not isinstance(node.func, ast.Attribute) or node.func.attr != "log":
             continue
         # Two shapes reach the same log: a handler calls context.log(code) and
         # the runner calls jobs.log(job, code). Looking only at the first
         # argument checked the handlers and left the runner - the one place
         # that logs how a job ended - unchecked.
         codes = set()
-        for argument in node.args:
-            codes = codes_of(argument, tables)
-            if codes:
-                break
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "log":
+            for argument in node.args:
+                codes = codes_of(argument, tables)
+                if codes:
+                    break
+        elif isinstance(node.func, ast.Name) and node.func.id in errors:
+            codes = {errors[node.func.id]}
         if not codes:
             continue
 
         params = set()
         for keyword in node.keywords:
             if keyword.arg == "params":
-                params = dict_keys(keyword.value)
+                if isinstance(keyword.value, ast.Name):
+                    params = local_params(tree, keyword.value)
+                else:
+                    params = dict_keys(keyword.value)
         for code in sorted(codes):
-            yield LogCall(path, node.lineno, code, params)
+            yield Message(path, node.lineno, code, params)
 
 
-def collect_calls():
+def collect_calls(problems):
     found = []
+    errors = error_codes()
     for root, _, files in os.walk(BACKEND_DIR):
         for name in sorted(files):
             if name.endswith(".py"):
-                found.extend(log_calls(os.path.join(root, name)))
+                found.extend(message_calls(os.path.join(root, name), errors, problems))
     return sorted(found, key=lambda call: (call.path, call.lineno))
 
 
@@ -211,27 +284,34 @@ def main():
         print("no locale files found under %s" % LOCALES_DIR, file=sys.stderr)
         return 1
 
-    calls = collect_calls()
-    if not calls:
+    problems = []
+    calls = collect_calls(problems)
+    if not any(call.code.startswith(CODE_PREFIX) for call in calls):
         print("no context.log() calls found under %s" % BACKEND_DIR, file=sys.stderr)
         return 1
 
-    problems = []
     for call in calls:
         for language in sorted(tables):
-            message = tables[language].get(call.key)
-            if message is None:
-                problems.append(
-                    "%s: no %s message for %s" % (call.where, language, call.code)
-                )
-                continue
-            if call.params is None:
-                continue
-            for name in sorted(PLACEHOLDER.findall(message)):
-                if name not in call.params:
+            table = tables[language]
+            keys = [call.key]
+            if call.key + "_one" in table or call.key + "_other" in table:
+                keys = [call.key + suffix for suffix in ("_one", "_other")]
+            keys.extend(
+                call.key + suffix for suffix in (".cause", ".action")
+                if call.key + suffix in table
+            )
+            for key in keys:
+                if key not in table:
+                    problems.append(
+                        "%s: no %s message for %s" % (call.where, language, key)
+                    )
+                    continue
+                if call.params is None:
+                    continue
+                for name in sorted(set(PLACEHOLDER.findall(table[key])) - call.params):
                     problems.append(
                         "%s: %s message for %s uses {{%s}}, which the call does "
-                        "not pass" % (call.where, language, call.code, name)
+                        "not pass" % (call.where, language, key, name)
                     )
 
     if problems:

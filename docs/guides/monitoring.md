@@ -141,8 +141,14 @@ of falsely reporting the whole fleet as disconnected.
 The interface shows the same fleet as one badge per probe. It reads
 **degraded** when the probe is reachable but something needs doing: the MPP
 service is not running, the CA is missing or wrong, the probe is not signed in
-to NATS, or a sensor is missing, outdated or modified. Those all have a remedy,
-and "Fix deviations" on the probe page carries it out.
+to NATS, or a sensor is missing, outdated or modified. "Fix deviations" on the
+probe page previews the proposed changes. Review them before you choose "Fix
+deviations now".
+
+To rewrite just the probe configuration, choose **Apply configuration** under
+**More actions**. The preview names the probe and warns that its service will
+restart, even if there are no deviations. Confirm with **Apply configuration**
+to start the job and open its log.
 
 Two findings deliberately do not turn the badge: a sensor installed on the
 probe that the desired state does not name, and a probe name that differs from
@@ -155,13 +161,15 @@ that matter.
 
 ### An unreachable or outdated probe
 
-A probe that does not answer over the management channel gets a red banner
-on its page: when it last answered, over which route (tunnel or site address)
-and at which address, and what to check before asking again with "Check
-state". Its service and CA then read unknown, because the failed attempt
-replaced the last answer. The NATS connection stays current: the platform asks
-the NATS server for it, not the probe, so a green dot there means the probe
-still measures while management cannot reach it.
+When management cannot reach a probe, **Last reached** shows the last
+successful answer, its route and address, or **Never**. **Last attempted**
+shows the most recent state check. Choose **Check state** to try again. A
+failed check updates only the attempt time and leaves the service and CA
+unknown.
+
+The platform asks the NATS server directly about the connection. If the probe
+is still connected, the banner says that it keeps measuring even though
+management cannot reach it.
 
 A probe that answered, but longer ago than the staleness window
 (`PRTG_NATS_WEB_OBSERVED_STATE_STALE_AFTER_SECONDS`, five minutes by default),

@@ -94,6 +94,13 @@ const LEVEL_CLASS: Record<JobEvent['level'], string> = {
   error: 'text-danger',
 }
 
+// Historic events carry the quantity under its domain name, sometimes as a
+// string. i18next only selects a plural form for a numeric count.
+function eventParams(params: JobEvent['params']) {
+  const count = Number(params.count ?? params.probes ?? params.actions ?? params.failed)
+  return Number.isFinite(count) ? { ...params, count } : params
+}
+
 type Connection = 'idle' | 'open' | 'reconnecting' | 'closed' | 'ended'
 
 /**
@@ -295,7 +302,7 @@ export function LiveLog({
                 </td>
                 <td className={clsx('px-2 py-1 text-sm', LEVEL_CLASS[event.level])}>
                   {t(`jobs.events.${event.code.replace(/^jobs\./, '')}`, {
-                    ...event.params,
+                    ...eventParams(event.params),
                     defaultValue: event.code,
                   })}
                   {event.raw && (

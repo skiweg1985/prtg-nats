@@ -14,6 +14,7 @@ from app.infrastructure.probe_helper.protocol import (
     HelperCommand,
     HelperRequest,
     HelperResponse,
+    SensorRecovery,
     normalise_optional,
     parse_response,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "HelperTransport",
     "ProbeConnection",
     "ProbeHelperClient",
+    "SensorRecovery",
     "SshHelperTransport",
     "normalise_optional",
     "parse_response",

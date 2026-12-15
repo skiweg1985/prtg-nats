@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -149,6 +149,7 @@ export function ProbeDetailPage() {
   // somebody who had been reading the deviations. It also makes a tab
   // something that can be linked to and survives a reload.
   const [tab, selectTab] = useUrlChoice<Tab>(TAB_PARAM, TABS, 'overview')
+  const [confirmConfigure, setConfirmConfigure] = useState(false)
   const [confirmUnenroll, setConfirmUnenroll] = useState(false)
   const [confirmUpgrade, setConfirmUpgrade] = useState(false)
   const [finishPending, setFinishPending] = useState(false)
@@ -225,16 +226,7 @@ export function ProbeDetailPage() {
           )}
         </div>
 
-        {/* Two visible actions and the menu, always the same two: checking
-            the state and applying the configuration. Checking is the primary
-            when what the page shows is old or unanswered. Everything rare -
-            the check report, the helper, the CA, unenrolling - waits in the
-            menu, unenrolling last, in danger text, behind its own
-            confirmation; an outdated helper also gets its button in its own
-            banner. On a phone the buttons grow to a finger's size, and the
-            check keeps only its icon unless it is the primary, so the row -
-            with the menu - still fits one line; its name stays for screen
-            readers. */}
+        {/* Only the state check is immediate. The other actions start jobs. */}
         <div className="flex flex-wrap items-center gap-2 max-md:[&_button]:h-11 max-md:[&_button]:min-w-11 max-md:[&_button]:justify-center">
           <Button
             size="sm"
@@ -247,16 +239,6 @@ export function ProbeDetailPage() {
               {t('probes.refreshState')}
             </span>
           </Button>
-          <PermissionGate permission="probe.update">
-            <Button
-              size="sm"
-              icon={Settings2}
-              onClick={() => configure.mutate(probeId, toJob)}
-              disabled={configure.isPending}
-            >
-              {t('probes.configure')}
-            </Button>
-          </PermissionGate>
           <ActionMenu
             label={t('common.moreActions')}
             variant="secondary"
@@ -274,6 +256,13 @@ export function ProbeDetailPage() {
                 : []),
               ...(canUpdate
                 ? [
+                    {
+                      key: 'configure',
+                      label: t('probes.configure'),
+                      icon: Settings2,
+                      disabled: configure.isPending,
+                      onSelect: () => setConfirmConfigure(true),
+                    },
                     {
                       key: 'install-ca',
                       label: t('probes.installCa'),
@@ -330,6 +319,28 @@ export function ProbeDetailPage() {
           />
         </div>
       </header>
+
+      {confirmConfigure && (
+        <ConfirmDialog
+          title={t('probes.planPreview')}
+          body={
+            // Configure always writes and restarts, even when the reconciliation
+            // plan is empty. It never deploys sensors or installs the CA.
+            <PlanPreview restartsService steps={[t('plan.configure', { probe: name })]} />
+          }
+          tone="primary"
+          confirmLabel={t('probes.configure')}
+          cancelLabel={t('common.cancel')}
+          pending={configure.isPending}
+          onConfirm={() =>
+            configure.mutate(probeId, {
+              ...toJob,
+              onSettled: () => setConfirmConfigure(false),
+            })
+          }
+          onClose={() => setConfirmConfigure(false)}
+        />
+      )}
 
       {confirmUnenroll && (
         <Dialog
@@ -667,7 +678,7 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
       <div className="grid gap-4 xl:grid-cols-2">
         {/* First, because it answers what the page is opened for: which way
             the probe measures right now, and whether that works. */}
-        <LiveStatusCards probeId={summary.id} />
+        <LiveStatusCards probeId={summary.id} unreachable={observed?.reachable === false} />
 
         <Card title={t('probes.identity')}>
           <dl>
@@ -993,16 +1004,24 @@ function UnreachableBanner({
       }
     >
       {measuring && <p className="mb-1">{t('probes.fault.stillMeasuring')}</p>}
-      <p>
-        {route
-          ? t('probes.fault.lastContact', {
-              time: formatRelative(route.observed_at),
-              route: t(`probes.routes.${route.via}`),
-              host: route.host,
-            })
-          : t('probes.fault.neverAnswered')}{' '}
-        {t('probes.fault.lastAttempt', { time: formatRelative(attemptAt) })}
-      </p>
+      <dl className="my-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3">
+        <div className="contents">
+          <dt className="font-medium">{t('probes.fault.lastReached')}</dt>
+          <dd className="break-words">
+            {route
+              ? t('probes.fault.reachedVia', {
+                  time: formatRelative(route.observed_at),
+                  route: t(`probes.routes.${route.via}`),
+                  host: route.host,
+                })
+              : t('common.never')}
+          </dd>
+        </div>
+        <div className="contents">
+          <dt className="font-medium">{t('probes.fault.lastAttempt')}</dt>
+          <dd>{formatRelative(attemptAt)}</dd>
+        </div>
+      </dl>
       <p className="mt-1">{t('probes.fault.nextStep', { host })}</p>
     </Banner>
   )
@@ -1534,24 +1553,17 @@ function DeviationsSection({
             <EmptyState title={t('probes.planEmpty')} />
           ) : (
             <>
-              {plan.data.restarts_service && (
-                <Banner tone="warn">{t('probes.planRestartWarning')}</Banner>
-              )}
-              <ol className="mt-3 space-y-2">
-                {plan.data.actions.map((action, index) => (
-                  <li key={index} className="flex items-start gap-2 text-sm">
-                    <span className="text-ink-3 font-mono text-xs">{index + 1}.</span>
-                    <span>
-                      <PlannedActionText action={action} sensors={detail.sensors} />
-                      {action.risk_key && (
-                        <span className="text-warn block text-xs">
-                          {t(action.risk_key)}
-                        </span>
-                      )}
-                    </span>
-                  </li>
+              <PlanPreview
+                restartsService={plan.data.restarts_service}
+                steps={plan.data.actions.map((action, index) => (
+                  <span key={index}>
+                    <PlannedActionText action={action} sensors={detail.sensors} />
+                    {action.risk_key && (
+                      <span className="text-warn block text-xs">{t(action.risk_key)}</span>
+                    )}
+                  </span>
                 ))}
-              </ol>
+              />
               <div className="mt-4 flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => setPreview(false)}>
                   {t('common.cancel')}
@@ -1578,6 +1590,29 @@ function DeviationsSection({
         </Card>
       )}
     </div>
+  )
+}
+
+function PlanPreview({
+  restartsService,
+  steps,
+}: {
+  restartsService: boolean
+  steps: ReactNode[]
+}) {
+  const { t } = useTranslation()
+  return (
+    <>
+      {restartsService && <Banner tone="warn">{t('probes.planRestartWarning')}</Banner>}
+      <ol className="mt-3 space-y-2">
+        {steps.map((step, index) => (
+          <li key={index} className="flex items-start gap-2 text-sm wrap-anywhere">
+            <span className="text-ink-3 font-mono text-xs">{index + 1}.</span>
+            {step}
+          </li>
+        ))}
+      </ol>
+    </>
   )
 }
 

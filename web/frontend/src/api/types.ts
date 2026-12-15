@@ -486,6 +486,12 @@ export interface JobSummary {
   error_code: string | null
 }
 
+export interface SensorRecovery {
+  username: string
+  sensor: string
+  transaction: string
+}
+
 export interface JobDetail extends JobSummary {
   steps: JobStep[]
   payload: Record<string, unknown>
@@ -502,6 +508,7 @@ export interface DeploymentTarget {
   status: JobStatus
   previous_version: string | null
   error_code: string | null
+  error_params?: Record<string, unknown> | null
   error_details: string | null
   finished_at: string | null
 }
@@ -663,7 +670,7 @@ export interface Alert {
   object_type: string
   object_ref: string
   object_label: string
-  params: Record<string, string>
+  params: Record<string, string | number>
   first_seen_at: string
   last_seen_at: string
   acknowledged_at: string | null

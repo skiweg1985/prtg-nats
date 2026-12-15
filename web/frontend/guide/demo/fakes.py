@@ -349,11 +349,17 @@ class FakeWorld:
         return f"OK sensor-committed {args[0]}\n"
 
     def _p_sensor_rollback(self, username, spec, probe, args, payload):  # type: ignore[no-untyped-def]
-        probe["staged"].pop(args[0], None)
-        return f"OK sensor-rolled-back {args[0]}\n"
+        staged = probe["staged"].pop(args[0], None)
+        if not staged:
+            raise refusal_error(
+                username, HelperCommand.SENSOR_ROLLBACK,
+                "ERROR: Unknown or incomplete sensor transaction",
+            )
+        return f"OK sensor-rolled-back {staged['sensor']}\n"
 
     def _p_sensor_recover(self, username, spec, probe, args, payload):  # type: ignore[no-untyped-def]
-        return f"OK sensor-recovered {args[0] if args else ''}\n"
+        # The seeded failures already restored the previous installation.
+        return f"OK sensor-recovered {args[0]} transaction={args[1]} no-active\n"
 
     def _p_sensor_remove(self, username, spec, probe, args, payload):  # type: ignore[no-untyped-def]
         sensor = args[0]

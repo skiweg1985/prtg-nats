@@ -12,13 +12,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.errors import ProbeUnreachableError
 from app.domain.models import ManagementRoute
-from app.infrastructure.probe_helper.client import ProbeConnection
+from app.infrastructure.probe_helper.client import ProbeConnection, SshHelperTransport
 from app.infrastructure.probe_helper.protocol import HelperCommand, HelperRequest
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.persistence import session as session_module
@@ -179,6 +182,52 @@ async def test_a_probe_never_reached_has_no_management_route(
 
     detail = await detail_of(client)
     assert detail["management_route"] is None
+
+
+async def test_failed_checks_advance_only_the_attempt_until_the_probe_answers_again(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_probe_inventory(project_dir, PROBE, host=SITE)
+    await sign_in(client)
+    probe_id = await probe_id_of(client)
+    settings.ssh_key_path.touch()
+    # Keep the real transport's answer observer, replacing just the SSH call.
+    ssh = AsyncMock()
+    monkeypatch.setattr(SshHelperTransport, "_run_against", ssh)
+
+    async def check() -> dict[str, object]:
+        response = await client.post(f"/api/v1/probes/{probe_id}/refresh")
+        assert response.status_code == 200, response.text
+        await flush_pending_routes()
+        return await detail_of(client)
+
+    ssh.side_effect = ["OK probe-info\n", "OK sensor-list\n"]
+    healthy = await check()
+    route = healthy["management_route"]
+    assert isinstance(route, dict)
+    assert route["host"] == SITE
+
+    ssh.side_effect = ProbeUnreachableError.of(PROBE)
+    failed = await check()
+    attempt = failed["observed"]
+    assert isinstance(attempt, dict)
+    assert attempt["reachable"] is False
+    assert attempt["observed_at"] > route["observed_at"]
+    assert failed["management_route"] == route
+
+    live = await client.get(f"/api/v1/probes/{probe_id}/status")
+    assert live.status_code == 502
+    await flush_pending_routes()
+    assert (await detail_of(client))["management_route"] == route
+
+    ssh.side_effect = ["OK probe-info\n", "OK sensor-list\n"]
+    recovered = await check()
+    latest = recovered["management_route"]
+    assert isinstance(latest, dict)
+    assert latest["observed_at"] > attempt["observed_at"]
 
 
 async def test_the_nats_route_follows_the_overlay_peer(

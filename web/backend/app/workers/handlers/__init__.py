@@ -169,6 +169,12 @@ REGISTRY: dict[str, JobDefinition] = {
         handler=probe_lifecycle.rotate_credential,
         permission="credential.rotate",
     ),
+    sensor_actions.RECOVER_JOB_TYPE: JobDefinition(
+        type=sensor_actions.RECOVER_JOB_TYPE,
+        steps=sensor_actions.RECOVER_STEPS,
+        handler=sensor_actions.recover,
+        permission="sensor.deploy",
+    ),
     sensor_actions.REMOVE_JOB_TYPE: JobDefinition(
         type=sensor_actions.REMOVE_JOB_TYPE,
         steps=sensor_actions.REMOVE_STEPS,

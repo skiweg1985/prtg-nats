@@ -4,9 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.errors import AppError, NotFoundError
+from app.core.errors import (
+    AppError,
+    NotFoundError,
+    ProbeProtocolError,
+    ProbeUnreachableError,
+    SensorRecoveryRemovedError,
+    SensorRecoveryUnknownError,
+)
 from app.domain.enums import LogLevel
-from app.infrastructure.probe_helper import ProbeConnection
+from app.domain.models import parse_sensor_list
+from app.infrastructure.probe_helper import ProbeConnection, SensorRecovery
 from app.workers.context import JobContext
 from app.workers.handlers.deploy_sensor import (
     _deploy_endpoint_profiles,
@@ -15,6 +23,14 @@ from app.workers.handlers.deploy_sensor import (
 
 REMOVE_STEPS: tuple[str, ...] = ("check_reachable", "remove", "bookkeeping")
 REMOVE_JOB_TYPE = "sensor.remove"
+
+RECOVER_STEPS: tuple[str, ...] = ("recover", "bookkeeping")
+RECOVER_JOB_TYPE = "sensor.recover"
+_RECOVERY_MESSAGES = {
+    SensorRecovery.ALREADY_COMMITTED: "jobs.sensor.already_committed",
+    SensorRecovery.NO_ACTIVE: "jobs.sensor.no_active",
+    SensorRecovery.ROLLED_BACK: "jobs.sensor.rolled_back",
+}
 
 PROFILES_STEPS: tuple[str, ...] = ("check_reachable", "deploy_profiles")
 PROFILES_JOB_TYPE = "sensor.deploy_profiles"
@@ -69,6 +85,47 @@ async def remove_from_probe(
         "jobs.sensor.removed", params={"probe": username, "sensor": sensor}
     )
     forget_sensor(context, username, sensor)
+
+
+async def recover(context: JobContext) -> dict[str, Any]:
+    username: str = context.payload["probe"]
+    sensor: str = context.payload["sensor"]
+    transaction: str = context.payload["transaction"]
+    connection = _connection(context, username)
+    params = {"probe": username, "sensor": sensor, "transaction": transaction}
+
+    await context.step("recover")
+    try:
+        outcome = await context.helper.sensor_recover(connection, sensor, transaction)
+    except (ProbeUnreachableError, ProbeProtocolError, TimeoutError):
+        # Only this idempotent request can check the commit marker. The list
+        # of installed sensors cannot tell two deployments of a version apart.
+        await context.log(
+            "jobs.sensor.rechecking",
+            params=params,
+            target=username,
+            level=LogLevel.WARNING,
+        )
+        try:
+            outcome = await context.helper.sensor_recover(
+                connection, sensor, transaction
+            )
+        except (ProbeUnreachableError, ProbeProtocolError, TimeoutError) as error:
+            raise SensorRecoveryUnknownError(
+                params=params,
+                details=error.details if isinstance(error, AppError) else str(error),
+            ) from error
+
+    await context.step("bookkeeping")
+    if outcome is SensorRecovery.ALREADY_COMMITTED:
+        # Commit markers outlive sensor-remove. An old job must never undo a
+        # later removal by recreating the desired-state fallback.
+        installed = parse_sensor_list(await context.helper.sensor_list(connection))
+        if not any(item.name == sensor for item in installed):
+            raise SensorRecoveryRemovedError(params=params)
+        context.runtime.remember_sensor(username, sensor)
+    await context.log(_RECOVERY_MESSAGES[outcome], params=params, target=username)
+    return {**params, "outcome": outcome.value}
 
 
 async def remove(context: JobContext) -> dict[str, Any]:
@@ -182,14 +239,16 @@ async def write_profile(context: JobContext) -> dict[str, Any]:
 
     await context.step("deploy")
     succeeded: list[str] = []
-    failed: list[dict[str, str]] = []
+    failed: list[dict[str, Any]] = []
     for username in probes:
         try:
             connection = _connection(context, username)
             await deploy_variant(context, connection, definition, username, profile)
             succeeded.append(username)
         except AppError as error:
-            failed.append({"probe": username, "code": error.code})
+            failed.append(
+                {"probe": username, "code": error.code, "params": error.params}
+            )
             await context.log(
                 "jobs.sensor.profile_failed",
                 level=LogLevel.ERROR,
@@ -224,7 +283,7 @@ async def remove_profile(context: JobContext) -> dict[str, Any]:
 
     await context.step("remove")
     succeeded: list[str] = []
-    failed: list[dict[str, str]] = []
+    failed: list[dict[str, Any]] = []
     for username in probes:
         try:
             connection = _connection(context, username)
@@ -238,7 +297,9 @@ async def remove_profile(context: JobContext) -> dict[str, Any]:
                 target=username,
             )
         except AppError as error:
-            failed.append({"probe": username, "code": error.code})
+            failed.append(
+                {"probe": username, "code": error.code, "params": error.params}
+            )
             await context.log(
                 "jobs.sensor.profile_failed",
                 level=LogLevel.ERROR,

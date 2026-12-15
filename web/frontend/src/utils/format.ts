@@ -1,5 +1,19 @@
 import i18n from '@/i18n'
 
+/** Job summaries (including stored history) carry only a ready-made label. */
+export function formatJobTarget(label: string | null): string | null {
+  return label?.replace(/\b(\d+) probe\(s\)$/, (_, count: string) =>
+    i18n.t('jobs.probeCount', { count: Number(count) }),
+  ) ?? null
+}
+
+/** Older target results kept the code but not the helper command. */
+export function formatError(key: string, params: Record<string, unknown>, fallback: string): string {
+  if (!params.command && i18n.exists(`${key}.generic`)) return i18n.t(`${key}.generic`)
+  const message = i18n.t(key, { ...params, defaultValue: fallback })
+  return /\{\{\w+\}\}/.test(message) ? fallback : message
+}
+
 /**
  * Dates, durations and sizes go through Intl, never through translation
  * strings. A locale that formats "2 min" differently is a locale problem, not

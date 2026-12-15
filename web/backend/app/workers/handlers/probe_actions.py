@@ -242,7 +242,7 @@ async def mpp_upgrade_on(context: JobContext, username: str) -> dict[str, Any]:
             params={"probe": username, "version": observed.package_version or after},
         )
         raise ProbeRejectedError(
-            params={"probe": username},
+            params={"probe": username, "command": "mpp-upgrade"},
             details=f"prtgmpprobe {after} is installed but its service is not active",
         )
     return {

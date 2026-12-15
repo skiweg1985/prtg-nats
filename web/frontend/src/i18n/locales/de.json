@@ -215,9 +215,9 @@
       "managementOnlyTitle": "Die Verwaltung erreicht die Probe nicht",
       "stillMeasuring": "Über NATS ist sie verbunden und misst weiter.",
       "unreachableTitle": "Die Probe antwortet nicht",
-      "lastContact": "Letzter Kontakt {{time}} über {{route}} {{host}}.",
-      "neverAnswered": "Sie hat noch nie geantwortet.",
-      "lastAttempt": "Letzter Versuch {{time}}.",
+      "lastReached": "Zuletzt erreicht",
+      "reachedVia": "{{time}} über {{route}} {{host}}",
+      "lastAttempt": "Zuletzt versucht",
       "nextStep": "Prüfe, ob der Host läuft und unter {{host}} erreichbar ist, und frag dann mit „Zustand prüfen“ erneut an.",
       "details": "Technische Details",
       "datedTitle": "Diese Werte sind nicht mehr aktuell",
@@ -481,6 +481,11 @@
       "system": "System",
       "service": "Dienst",
       "measure": "Neu messen",
+      "actions": {
+        "probe.unreachable": "Prüfe, ob der Host erreichbar ist und der SSH-Dienst den Management-Schlüssel annimmt.",
+        "probe.helper_outdated": "Aktualisiere den Probe-Helper und miss danach erneut.",
+        "probe.protocol_error": "Aktualisiere den Probe-Helper auf dem Zielsystem."
+      },
       "measured": "Messung: {{time}}",
       "pathLabel": "Weg von der Probe zum Ziel",
       "probe": "Probe",
@@ -693,6 +698,10 @@
     "result": "Ergebnis",
     "cancel": "Job abbrechen",
     "retry": "Erneut ausführen",
+    "retryFailed": "Fehlgeschlagene wiederholen",
+    "recover": "Rollout wiederherstellen",
+    "probeCount_one": "{{count}} Probe",
+    "probeCount_other": "{{count}} Probes",
     "reenterPassword": "Passwort erneut eingeben",
     "live": "Live",
     "reconnecting": "Verbindung wird wiederhergestellt …",
@@ -731,6 +740,7 @@
       "rotate_server": "Auf dem Server rotieren",
       "reconfigure_probe": "Probe neu konfigurieren",
       "bookkeeping": "Buchführung",
+      "recover": "Unterbrochenen Rollout wiederherstellen",
       "set_password": "Passwort am Messpunkt setzen",
       "update_record": "Hinterlegtes Passwort aktualisieren",
       "refresh_probes": "Probe-Profile aktualisieren",
@@ -774,7 +784,8 @@
       "finished": "Job abgeschlossen",
       "finished_partial": "Job mit Fehlern abgeschlossen",
       "failed": "Job fehlgeschlagen: {{reason}}",
-      "failed_targets": "Job auf allen {{failed}} Zielen fehlgeschlagen",
+      "failed_targets_one": "Job auf einem Ziel fehlgeschlagen",
+      "failed_targets_other": "Job auf allen {{failed}} Zielen fehlgeschlagen",
       "cancelled": "Job abgebrochen",
       "probe": {
         "reachable": "{{probe}} hat geantwortet, Paket {{package}}",
@@ -831,12 +842,16 @@
         "mpp_waiting_for_token": "{{probe}}: Der Probe-Dienst läuft noch nicht. Er verbindet sich, sobald der Access Token in PRTG eingetragen ist."
       },
       "sensor": {
-        "resolved": "{{sensor}} Version {{version}} für {{probes}} Probe(s)",
+        "resolved_one": "{{sensor}} Version {{version}} für {{probes}} Probe",
+        "resolved_other": "{{sensor}} Version {{version}} für {{probes}} Probes",
         "staged": "{{probe}}: {{slot}} übertragen ({{bytes}} Byte)",
         "activated": "{{probe}}: {{sensor}} installiert und selbstgetestet",
         "committed": "{{probe}}: {{sensor}} Version {{version}} ist aktiv",
         "failed": "{{probe}}: {{sensor}} fehlgeschlagen ({{reason}})",
         "rolled_back": "{{probe}}: vorheriger Stand wiederhergestellt",
+        "already_committed": "{{probe}}: {{sensor}} war bereits installiert. Die Zuordnung ist jetzt gespeichert.",
+        "no_active": "{{probe}}: Für {{sensor}} läuft kein Rollout mehr.",
+        "rechecking": "{{probe}}: Keine eindeutige Antwort für {{sensor}}. Der Job prüft denselben Rollout noch einmal.",
         "dry_run": "{{probe}}: würde {{sensor}} Version {{version}} installieren ({{slots}})",
         "dry_run_platform_deferred": "{{probe}}: Die Auswahl der Managed-Tool-Plattform folgt nach der geplanten signierten Helper-Aktualisierung",
         "removed": "{{probe}}: {{sensor}} entfernt",
@@ -848,7 +863,8 @@
         "default_cleared": "{{probe}}: Profil default von {{sensor}} entfernt - es steht nicht mehr für genau einen Messpunkt",
         "no_endpoints": "Es ist kein Messpunkt registriert; der Sensor meldet credentials-unreadable, bis einer ausgerollt wird",
         "profile_file_deployed": "{{probe}}: {{file}} für Variante {{profile}} übertragen ({{bytes}} Byte)",
-        "profile_resolved": "{{sensor}}: Variante {{profile}} für {{probes}} Probe(s)",
+        "profile_resolved_one": "{{sensor}}: Variante {{profile}} für {{probes}} Probe",
+        "profile_resolved_other": "{{sensor}}: Variante {{profile}} für {{probes}} Probes",
         "profile_missing": "{{probe}}: Variante {{profile}} gibt es auf dem Server nicht mehr und wird übersprungen",
         "profile_removed": "{{probe}}: Variante {{profile}} von {{sensor}} entfernt",
         "profile_failed": "{{probe}}: Variante {{profile}} fehlgeschlagen ({{reason}})"
@@ -866,7 +882,8 @@
         "probe_skipped": "{{probe}} übersprungen: kein Inventareintrag; die Zugangsdaten für {{endpoint}} bleiben dort liegen",
         "profile_kept": "{{probe}}: {{sensor}} hat die Zugangsdaten für {{endpoint}} nicht losgelassen",
         "profile_revoked": "{{probe}}: Zugangsdaten für {{endpoint}} entzogen",
-        "targets": "{{endpoint}}: {{probes}} Probe(s) ausgewählt",
+        "targets_one": "{{endpoint}}: {{probes}} Probe ausgewählt",
+        "targets_other": "{{endpoint}}: {{probes}} Probes ausgewählt",
         "probe_not_reached": "{{probe}} hat die Zugangsdaten für {{endpoint}} nicht erhalten und kann nicht dagegen messen",
         "profile_kept_on_probe": "{{probe}} war nicht erreichbar; die Zugangsdaten für {{endpoint}} bleiben dort, zugeordnet ist sie ihnen aber nicht mehr",
         "endpoint_removed": "{{endpoint}}: iperf3-Dienst auf {{host}} abgebaut",
@@ -876,10 +893,12 @@
         "access_kept": "{{endpoint}}: Verwaltungszugang auf {{host}} ließ sich nicht entfernen; der Schlüssel bleibt dort zurück",
         "forgotten": "{{endpoint}}: Eintrag und Hostschlüssel von {{host}} entfernt",
         "password_set": "{{endpoint}}: neues Passwort auf {{host}} gesetzt",
-        "foreign_credentials_stored": "{{endpoint}}: neues Passwort hinterlegt; {{probes}} Probe(s) werden aktualisiert",
+        "foreign_credentials_stored_one": "{{endpoint}}: neues Passwort hinterlegt; {{probes}} Probe wird aktualisiert",
+        "foreign_credentials_stored_other": "{{endpoint}}: neues Passwort hinterlegt; {{probes}} Probes werden aktualisiert",
         "profile_deployed": "{{probe}}: Zugangsdaten für Messpunkt {{endpoint}} ausgerollt",
         "probe_locked_out": "{{probe}} hat die neuen Zugangsdaten für {{endpoint}} nicht erhalten und misst dort bis dahin nicht mehr",
-        "rotated": "{{endpoint}}: Passwort gewechselt und an {{probes}} Probe(s) ausgerollt"
+        "rotated_one": "{{endpoint}}: Passwort gewechselt und an {{probes}} Probe ausgerollt",
+        "rotated_other": "{{endpoint}}: Passwort gewechselt und an {{probes}} Probes ausgerollt"
       },
       "system": {
         "certificate_renewed": "Serverzertifikat erneuert",
@@ -897,10 +916,12 @@
         "export_created": "Laufzeitstand nach {{archive}} archiviert ({{bytes}} Bytes)"
       },
       "reconcile": {
-        "planned": "{{probe}}: {{actions}} Aktion(en) geplant",
+        "planned_one": "{{probe}}: {{actions}} Aktion geplant",
+        "planned_other": "{{probe}}: {{actions}} Aktionen geplant",
         "nothing_to_do": "{{probe}} entspricht bereits dem gewünschten Zustand",
         "action": "Führe {{kind}} aus",
-        "applied": "{{probe}}: {{count}} Aktion(en) angewendet"
+        "applied_one": "{{probe}}: {{count}} Aktion angewendet",
+        "applied_other": "{{probe}}: {{count}} Aktionen angewendet"
       },
       "credential": {
         "rotated_server": "Serverseitige Zugangsdaten für {{probe}} rotiert",
@@ -982,6 +1003,7 @@
       },
       "sensor": {
         "deploy": "Sensor ausrollen",
+        "recover": "Sensor-Rollout wiederherstellen",
         "deploy_profiles": "Zugangsdaten ausrollen",
         "release_interface": "Interface freigeben",
         "remove": "Sensor entfernen",
@@ -1072,6 +1094,7 @@
       },
       "sensor": {
         "deploy": "Sensor ausgerollt",
+        "recover": "Wiederherstellung des Sensor-Rollouts gestartet",
         "profile": {
           "delete": "Variante gelöscht",
           "upload": "Varianten-Datei hochgeladen",
@@ -1528,10 +1551,17 @@
       "protocol_error": "Die Probe hat auf eine Weise geantwortet, die das Management-Protokoll nicht zulässt.",
       "protocol_error.cause": "Der Probe-Helper auf dem Zielsystem ist älter oder neuer als erwartet.",
       "protocol_error.action": "Den Probe-Helper auf dem Zielsystem aktualisieren.",
+      "recovery_conflict": "Auf {{probe}} läuft ein anderer Rollout für {{sensor}}. Es wurde nichts geändert.",
+      "recovery_conflict.action": "Prüfe zuerst den letzten Rollout für diese Probe.",
+      "recovery_removed": "{{sensor}} ist auf {{probe}} nicht mehr installiert. Die Zuordnung wurde nicht wiederhergestellt.",
+      "recovery_unknown": "Die Probe hat die Wiederherstellung von {{sensor}} nicht bestätigt. Das Ergebnis ist unklar.",
+      "recovery_unknown.action": "Prüfe den Management-Zugang und starte diesen Job erneut.",
       "request_rejected": "Die Probe hat die Anfrage „{{command}}“ abgelehnt.",
-      "request_rejected.cause": "Die Probe hat die Anfrage geprüft und zurückgewiesen. Die technischen Details enthalten ihre eigene Meldung.",
-      "request_rejected.action": "Die technischen Details lesen, die Ursache beheben, dann den Job erneut ausführen.",
+      "request_rejected.generic": "Die Probe hat die Anfrage abgelehnt.",
+      "request_rejected.cause": "Die Probe hat die Anfrage geprüft und zurückgewiesen.",
+      "request_rejected.action": "Lies die Antwort der Probe in den technischen Details. Behebe die Ursache und wiederhole den Job.",
       "helper_outdated": "Die Probe kennt die Anfrage „{{command}}“ noch nicht.",
+      "helper_outdated.generic": "Der Probe-Helper ist veraltet.",
       "helper_outdated.cause": "Ihr Verwaltungs-Helper ist älter als diese Plattform. An der Anfrage war nichts falsch – die Probe ist schlicht älter.",
       "helper_outdated.action": "Erneuere den Helper auf der Probe-Seite mit „Helper aktualisieren“ und führe den Job erneut aus. Eine Probe von vor den signierten Updates muss zuvor einmal neu eingebunden werden.",
       "package_missing": "Auf „{{probe}}“ ist kein prtgmpprobe-Paket installiert.",
@@ -1579,12 +1609,12 @@
     "jobs": {
       "unknown_type": "Diese Job-Art ist der Plattform nicht bekannt.",
       "orphaned": "Der Worker hat sich nicht zurückgemeldet. Der Job wurde beendet und seine Sperren freigegeben.",
-      "all_targets_failed": "Der Job ist auf allen Zielen fehlgeschlagen.",
-      "all_targets_failed.cause": "Jedes Ziel hat einen eigenen Grund gemeldet; das Protokoll führt sie je Ziel auf.",
-      "all_targets_failed.action": "Das Protokoll lesen, die genannte Ursache beheben, dann den Job erneut ausführen.",
-      "some_targets_failed": "Der Job ist auf {{failed}} seiner Ziele fehlgeschlagen.",
-      "some_targets_failed.cause": "Die übrigen Ziele waren erfolgreich. Nur die fehlgeschlagenen brauchen Aufmerksamkeit.",
-      "some_targets_failed.action": "Das Protokoll der fehlgeschlagenen Ziele lesen, dann den Job erneut ausführen."
+      "all_targets_failed_one": "Der Job ist auf einem Ziel fehlgeschlagen.",
+      "all_targets_failed_other": "Der Job ist auf allen {{failed}} Zielen fehlgeschlagen.",
+      "all_targets_failed.action": "Prüfe das Protokoll, behebe die Ursache und wiederhole den Job.",
+      "some_targets_failed_one": "Der Job ist auf einem der Ziele fehlgeschlagen.",
+      "some_targets_failed_other": "Der Job ist auf {{failed}} Zielen fehlgeschlagen.",
+      "some_targets_failed.action": "Prüfe das Protokoll der fehlgeschlagenen Ziele und wiederhole den Job."
     },
     "internal": {
       "unexpected": "Ein unerwarteter Fehler ist aufgetreten."
@@ -1623,7 +1653,9 @@
   },
   "alerts": {
     "probe.unreachable": "{{probe}} antwortet nicht",
-    "probe.degraded": "{{probe}} hat {{deviations}} Abweichung(en)",
+    "probe.degraded": "{{probe}} weicht von der Konfiguration ab",
+    "probe.degraded_one": "{{probe}} hat {{deviations}} Abweichung",
+    "probe.degraded_other": "{{probe}} hat {{deviations}} Abweichungen",
     "certificate.expired": "Das Zertifikat {{certificate}} ist abgelaufen",
     "certificate.expiring_soon": "Das Zertifikat {{certificate}} läuft in {{days_remaining}} Tagen ab",
     "certificate.mismatched": "Das Zertifikat {{certificate}} passt nicht zu seinem Schlüssel",

@@ -133,7 +133,7 @@ class AdminCredentials:
             return [asyncssh.import_private_key(self.private_key, self.key_passphrase)]
         except asyncssh.KeyImportError as exc:
             raise ProbeRejectedError(
-                params={"probe": self.username},
+                params={"probe": self.username, "command": "sign-in"},
                 details=f"the private key could not be read: {exc}",
             ) from exc
 

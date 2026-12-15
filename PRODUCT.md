@@ -43,8 +43,9 @@ and PRTG stays the place where probes are named and monitored.
 - Probes on Raspberry Pis and Linux hosts at sites with their own networks,
   DHCP and firewalls, reached over a restricted SSH helper and, where a site
   needs it, the overlay tunnel.
-- The `prtg-nats` CLI as the bootstrap, recovery and automation path next to
-  the web interface; both act on the same runtime state.
+- Operators use the web interface for routine administration and the versioned
+  API for automation. The `prtg-nats` host CLI will cover only first setup,
+  Compose stack operations and emergency recovery.
 - Jobs with step logs for every change that touches a probe; an audit trail
   for reveals and administrative changes.
 

@@ -15,7 +15,7 @@ NATS server and the tooling around it.
 | Path | What lives there |
 | --- | --- |
 | `prtg-nats` | the only shell entry point; every command is dispatched here |
-| `libexec/` | internal shell implementation, not called directly |
+| `libexec/` | internal shell implementation, including scripts shipped to probes and measurement endpoints |
 | `install-mpp.sh` | runs on the probe, so it has to stand alone |
 | `sensors/` | monitoring scripts rolled out to probes, one directory each |
 | `config/` | templates rendered into the runtime volume during setup |
@@ -42,10 +42,14 @@ NATS server and the tooling around it.
   use example values.
 - `dev` is the default branch and takes the daily work, `main` holds the
   released state. Both are checked equally strictly.
-- Files under `libexec/` are internal. A new user-facing command belongs in
-  `prtg-nats` and is dispatched from there.
-- The web platform and the shell tooling act on the same state and are used
-  side by side. A change to one usually needs the other to keep up.
+- New functionality belongs in the web interface and the API. `prtg-nats`
+  only takes commands within the target set of the
+  [ADR 0005 addendum](docs/architecture/decisions/0005-retire-the-shell-management-layer.md#addendum-2026-12-15-the-host-cli-after-the-transition):
+  first setup, the Compose stack and emergencies. Files under `libexec/` are
+  internal and are dispatched from `prtg-nats`.
+- Until the shell management commands are retired, they act on the same
+  runtime state as the web platform. Shell code that reads or writes that
+  state has to keep matching its file formats.
 
 ## Checks
 
@@ -132,8 +136,7 @@ docker run --rm -v "$PWD:/repo:ro" aquasec/trivy:0.76.2 fs --include-dev-deps \
 ## Conventions
 
 **Shell.** `set -Eeuo pipefail`, shellcheck-clean, shared helpers in
-`libexec/common.sh`. The TUI needs `whiptail`; without the package
-`check-static.sh` skips the dialog layer silently.
+`libexec/common.sh`.
 
 **Python.** ruff with line length 88, mypy in strict mode, pytest with
 `asyncio_mode = auto`. A change to a model needs an Alembic migration in the

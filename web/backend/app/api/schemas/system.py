@@ -391,6 +391,7 @@ class DeploymentTargetOut(ApiModel):
     status: JobStatus
     previous_version: str | None = None
     error_code: str | None = None
+    error_params: dict[str, Any] | None = None
     error_details: str | None = None
     finished_at: datetime | None = None
 
