@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { ClipboardPlus, KeyRound, Plus, SquareTerminal, Trash2 } from 'lucide-react'
 
 import {
+  useAdoptEndpoint,
   useIperfEndpoints,
   useIperfInvitations,
   useProvisionEndpoint,
@@ -60,6 +61,7 @@ export function IperfPage() {
   )
   const [removing, setRemoving] = useState<IperfEndpoint | null>(null)
   const [rotating, setRotating] = useState<IperfEndpoint | null>(null)
+  const [adopting, setAdopting] = useState<IperfEndpoint | null>(null)
   const [updatingCredentials, setUpdatingCredentials] =
     useState<IperfEndpoint | null>(null)
   const [assigning, setAssigning] = useState<IperfEndpoint | null>(null)
@@ -75,7 +77,9 @@ export function IperfPage() {
       cell: (row) => (
         <span className="flex items-center gap-2">
           <span className="text-ink font-medium">{row.name}</span>
-          {!row.managed && (
+          {row.takeover_required ? (
+            <Badge tone="warn">{t('infrastructure.iperf.unknown')}</Badge>
+          ) : !row.managed && (
             <Badge tone="neutral">{t('infrastructure.iperf.foreign')}</Badge>
           )}
           {row.holders.length === 0 && (
@@ -149,16 +153,25 @@ export function IperfPage() {
                         onSelect: () => setRotating(row),
                       },
                     ]
-                  : row.username && row.has_public_key
+                  : row.takeover_required
                     ? [
                         {
-                          key: 'credentials',
-                          label: t('infrastructure.iperf.updateForeign'),
+                          key: 'adopt',
+                          label: t('infrastructure.iperf.adopt'),
                           icon: KeyRound,
-                          onSelect: () => setUpdatingCredentials(row),
+                          onSelect: () => setAdopting(row),
                         },
                       ]
-                    : []),
+                    : row.username && row.has_public_key
+                      ? [
+                          {
+                            key: 'credentials',
+                            label: t('infrastructure.iperf.updateForeign'),
+                            icon: KeyRound,
+                            onSelect: () => setUpdatingCredentials(row),
+                          },
+                        ]
+                      : []),
                 {
                   key: 'remove',
                   label: t('common.remove'),
@@ -216,6 +229,9 @@ export function IperfPage() {
       <OpenIperfInvitations />
 
       {dialog === 'provision' && <ProvisionDialog onClose={() => setDialog(null)} />}
+      {adopting && (
+        <ProvisionDialog endpoint={adopting} onClose={() => setAdopting(null)} />
+      )}
       {dialog === 'register' && <RegisterDialog onClose={() => setDialog(null)} />}
       {dialog === 'invite' && <InviteDialog onClose={() => setDialog(null)} />}
       {rotating && (
@@ -304,16 +320,25 @@ function OpenIperfInvitations() {
  * design; withholding that they are coming only left people wondering where a
  * sign-in was ever going to be asked for.
  */
-function ProvisionDialog({ onClose }: { onClose: () => void }) {
+export function ProvisionDialog({
+  endpoint,
+  onClose,
+}: {
+  endpoint?: IperfEndpoint
+  onClose: () => void
+}) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const scan = useScanHostKeys()
   const provision = useProvisionEndpoint()
+  const adopt = useAdoptEndpoint()
+  const [install, setInstall] = useState(false)
 
-  const [name, setName] = useState('')
-  const [host, setHost] = useState('')
-  const [sshPort, setSshPort] = useState('22')
-  const [iperfPort, setIperfPort] = useState('5201')
-  const [username, setUsername] = useState('prtg-probe')
+  const [name, setName] = useState(endpoint?.name ?? '')
+  const [host, setHost] = useState(endpoint?.host ?? '')
+  const [sshPort, setSshPort] = useState(String(endpoint?.ssh_port ?? 22))
+  const [iperfPort, setIperfPort] = useState(String(endpoint?.port ?? 5201))
+  const [username, setUsername] = useState(endpoint?.username ?? 'prtg-probe')
   const [sourceCidr, setSourceCidr] = useState('')
   const [adminUser, setAdminUser] = useState('root')
   const [adminPassword, setAdminPassword] = useState('')
@@ -322,15 +347,59 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
   const [started, setStarted] = useState<string | null>(null)
 
   const nameOk = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)
-  const canScan = nameOk && host.trim() !== '' && !scan.isPending
+  const portOk = /^\d+$/.test(sshPort) && Number(sshPort) > 0 && Number(sshPort) <= 65535
+  const canScan = nameOk && host.trim() !== '' && portOk && !scan.isPending
   const canSubmit =
     accepted !== null &&
     (adminPassword !== '' || privateKey !== '') &&
     adminUser !== '' &&
     !provision.isPending
 
+  if (endpoint && !install) {
+    const submit = (mode: 'verify' | 'external') =>
+      adopt.mutate(
+        { name, mode, ssh_port: mode === 'verify' ? Number(sshPort) : undefined },
+        { onSuccess: (job) => navigate(`/jobs/${job.job_id}`) },
+      )
+    return (
+      <Dialog title={t('infrastructure.iperf.adopt')} onClose={onClose}>
+        <div className="space-y-4">
+          <p className="text-ink-2 text-sm">
+            {t('infrastructure.iperf.adoptIntro', { name, host })}
+          </p>
+          <Field label={t('infrastructure.iperf.sshPort')}>
+            <Input
+              value={sshPort}
+              onChange={(event) => setSshPort(event.target.value.trim())}
+              inputMode="numeric"
+            />
+          </Field>
+          {adopt.error != null && <ErrorDetails error={adopt.error} />}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={adopt.isPending} onClick={() => submit('external')}>
+              {t('infrastructure.iperf.markExternal')}
+            </Button>
+            <Button disabled={adopt.isPending} onClick={() => setInstall(true)}>
+              {t('infrastructure.iperf.installHelper')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!portOk || adopt.isPending}
+              onClick={() => submit('verify')}
+            >
+              {t('infrastructure.iperf.verifyAccess')}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    )
+  }
+
   return (
-    <Dialog title={t('infrastructure.iperf.addTitle')} onClose={onClose}>
+    <Dialog
+      title={endpoint ? t('infrastructure.iperf.installHelper') : t('infrastructure.iperf.addTitle')}
+      onClose={onClose}
+    >
       {started ? (
         <Banner tone="ok" title={t('infrastructure.iperf.startedTitle')}>
           <div className="space-y-2">
@@ -345,7 +414,9 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
         </Banner>
       ) : (
         <div className="space-y-4">
-          <p className="text-ink-2 text-sm">{t('infrastructure.iperf.addIntro')}</p>
+          <p className="text-ink-2 text-sm">
+            {endpoint ? t('infrastructure.iperf.helperIntro') : t('infrastructure.iperf.addIntro')}
+          </p>
 
           <div className="flex items-center gap-2">
             <h3 className="text-ink text-sm font-semibold">
@@ -364,6 +435,7 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
             >
               <Input
                 value={name}
+                readOnly={!!endpoint}
                 onChange={(event) => setName(event.target.value.trim())}
                 placeholder="berlin"
                 autoFocus
@@ -376,6 +448,7 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
             >
               <Input
                 value={host}
+                readOnly={!!endpoint || scan.isPending || !!accepted}
                 onChange={(event) => setHost(event.target.value.trim())}
                 placeholder="iperf.example.com"
                 spellCheck={false}
@@ -384,6 +457,7 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
             <Field label={t('infrastructure.iperf.sshPort')}>
               <Input
                 value={sshPort}
+                readOnly={scan.isPending || !!accepted}
                 onChange={(event) => setSshPort(event.target.value.trim())}
                 inputMode="numeric"
               />
@@ -391,6 +465,7 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
             <Field label={t('infrastructure.iperf.iperfPort')}>
               <Input
                 value={iperfPort}
+                readOnly={!!endpoint}
                 onChange={(event) => setIperfPort(event.target.value.trim())}
                 inputMode="numeric"
               />
@@ -502,6 +577,7 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
               <Field label={t('infrastructure.iperf.measureUser')}>
                 <Input
                   value={username}
+                  readOnly={!!endpoint}
                   onChange={(event) => setUsername(event.target.value.trim())}
                   spellCheck={false}
                 />
@@ -528,6 +604,7 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
                 onClick={() =>
                   provision.mutate(
                     {
+                      takeover: !!endpoint,
                       name,
                       host,
                       ssh_port: Number(sshPort) || 22,
@@ -541,13 +618,20 @@ function ProvisionDialog({ onClose }: { onClose: () => void }) {
                         private_key: privateKey || undefined,
                       },
                     },
-                    { onSuccess: (job) => setStarted(job.job_id) },
+                    {
+                      onSuccess: (job) => {
+                        if (endpoint) navigate(`/jobs/${job.job_id}`)
+                        else setStarted(job.job_id)
+                      },
+                    },
                   )
                 }
               >
                 {provision.isPending
                   ? t('infrastructure.iperf.settingUp')
-                  : t('infrastructure.iperf.setUp')}
+                  : endpoint
+                    ? t('infrastructure.iperf.installHelper')
+                    : t('infrastructure.iperf.setUp')}
               </Button>
             )}
           </div>

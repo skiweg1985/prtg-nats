@@ -435,6 +435,10 @@ async def unenroll(context: JobContext) -> dict[str, Any]:
     removed_sensors: list[str] = []
     package = "none"
 
+    # Refuse an ambiguous registry before revoking access or removing inventory.
+    nats = NatsRuntime(context.settings)
+    nats.ensure_auth_registry()
+
     if remove_sensors:
         await context.step(REMOVE_SENSORS_STEP)
         removed_sensors = await _remove_every_sensor(
@@ -477,7 +481,7 @@ async def unenroll(context: JobContext) -> dict[str, Any]:
 
     await context.step(DELETE_ACCOUNT_STEP)
     account_deleted = False
-    if NatsRuntime(context.settings).is_last_account(username):
+    if nats.is_last_account(username):
         # Retiring the last probe must not fail over its account: NATS needs
         # at least one, and a stuck half-retirement helps nobody. The account
         # stays, and the log says so instead of pretending.

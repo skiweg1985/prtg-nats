@@ -721,9 +721,10 @@ export interface IperfEndpoint {
   kind: string
   updated_at: string | null
   has_public_key: boolean
-  /** False for an endpoint somebody else operates: this platform may store a
-   *  replacement supplied by that operator, but never changes the far side. */
+  /** A shell record is neither managed nor explicitly external yet. */
   managed: boolean
+  takeover_required: boolean
+  ssh_port: number
   holders: IperfHolder[]
 }
 
@@ -751,6 +752,7 @@ export interface AdminSignIn {
 }
 
 export interface ProvisionEndpointRequest {
+  takeover?: boolean
   name: string
   host: string
   ssh_port?: number

@@ -158,16 +158,10 @@ class IperfEndpointRecord:
     kind: str
     updated_at: datetime | None
     has_public_key: bool
-    # Where the management channel to this endpoint answers. Absent in a record
-    # the shell tooling wrote, which never opened one - 22 is right for every
-    # endpoint that path produced, because nothing there connected at all.
+    # 22 is only a suggestion until the management access has been verified.
     ssh_port: int = 22
-    # Whether this platform set the host up and can still reach it. False for
-    # an endpoint somebody else operates, which was registered here by hand:
-    # its password is not ours to rotate and removing it here takes nothing off
-    # that host. Absent in a record the shell tooling wrote, and read as true
-    # there - that path only ever produced endpoints it had just set up.
-    managed: bool = True
+    managed: bool = False
+    takeover_required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,7 +343,7 @@ class RuntimeFileStore:
     # --- Runtime completeness ----------------------------------------------
 
     def health(self) -> RuntimeHealth:
-        """Mirrors runtime_state() in the prtg-nats entry point."""
+        """Check the shell prerequisites and the registry used on a reload."""
         expected = {
             "conf/nats-server.conf": self._settings.runtime_dir
             / "conf"
@@ -360,6 +354,10 @@ class RuntimeFileStore:
             "ca-key.pem": self._settings.private_dir / "ca-key.pem",
             "prtg-nats.env": self._settings.credential_dir / "prtg-nats.env",
         }
+        for username in self.list_nats_usernames():
+            expected[f"auth-users/{username}.auth"] = (
+                self._settings.auth_user_dir / f"{username}.auth"
+            )
         present = tuple(name for name, path in expected.items() if path.is_file())
         missing = tuple(name for name in expected if name not in present)
         if not present:
@@ -464,15 +462,19 @@ class RuntimeFileStore:
 
     # --- NATS accounts ------------------------------------------------------
 
+    def nats_credential_paths(self) -> dict[str, Path]:
+        paths = {}
+        for path in sorted(self._settings.credential_dir.glob("*.env")):
+            name = path.stem
+            if name == "prtg-nats":
+                # The shell used a fixed filename even for a custom core name.
+                name = read_env_file(path).get("NATS_USERNAME", name)
+            if NATS_USERNAME_PATTERN.fullmatch(name):
+                paths[name] = path
+        return paths
+
     def list_nats_usernames(self) -> list[str]:
-        directory = self._settings.credential_dir
-        if not directory.is_dir():
-            return []
-        return [
-            path.stem
-            for path in sorted(directory.glob("*.env"))
-            if NATS_USERNAME_PATTERN.match(path.stem)
-        ]
+        return list(self.nats_credential_paths())
 
     def credential_password(self, username: str) -> str | None:
         """The NATS password in clear.
@@ -483,13 +485,16 @@ class RuntimeFileStore:
         """
         if not NATS_USERNAME_PATTERN.match(username):
             raise NotFoundError.of("credential", username)
-        values = read_env_file(self._settings.credential_dir / f"{username}.env")
+        path = self.nats_credential_paths().get(username)
+        if path is None:
+            return None
+        values = read_env_file(path)
         return values.get("NATS_PASSWORD") or None
 
     def credential_exists(self, username: str) -> bool:
         if not NATS_USERNAME_PATTERN.match(username):
             return False
-        return (self._settings.credential_dir / f"{username}.env").is_file()
+        return username in self.nats_credential_paths()
 
     # --- iperf endpoints ----------------------------------------------------
 
@@ -502,6 +507,11 @@ class RuntimeFileStore:
             if not NAME_PATTERN.match(path.stem):
                 continue
             values = read_env_file(path)
+            management = values.get("IPERF_MANAGED", "").lower()
+            ssh_port = _as_int(values.get("IPERF_SSH_PORT"), 0)
+            valid_port = 1 <= ssh_port <= 65535
+            managed = management in {"true", "yes", "1"} and valid_port
+            external = management in {"false", "no", "0"} and valid_port
             endpoints.append(
                 IperfEndpointRecord(
                     name=values.get("IPERF_NAME", path.stem),
@@ -511,11 +521,19 @@ class RuntimeFileStore:
                     kind=values.get("IPERF_KIND", "iperf3"),
                     updated_at=_as_datetime(values.get("IPERF_UPDATED")),
                     has_public_key=(directory / f"{path.stem}.pem").is_file(),
-                    managed=_as_bool(values.get("IPERF_MANAGED"), default=True),
-                    ssh_port=_as_int(values.get("IPERF_SSH_PORT"), 22),
+                    managed=managed,
+                    takeover_required=not (managed or external),
+                    ssh_port=ssh_port if valid_port else 22,
                 )
             )
         return endpoints
+
+    def read_iperf_endpoint(self, name: str) -> IperfEndpointRecord:
+        if self.iperf_endpoint_exists(name):
+            for endpoint in self.list_iperf_endpoints():
+                if endpoint.name == name:
+                    return endpoint
+        raise NotFoundError.of("iperf_endpoint", name)
 
     # --- Certificates -------------------------------------------------------
 
@@ -749,6 +767,10 @@ class RuntimeFileStore:
         path = self._settings.probe_dir / f"{nats_username}.env"
         if not path.is_file():
             raise NotFoundError.of("probe", nats_username)
+        self._update_values(path, updates)
+
+    @staticmethod
+    def _update_values(path: Path, updates: Mapping[str, str]) -> None:
         lines = path.read_text(encoding="utf-8").splitlines()
         remaining = dict(updates)
         rewritten = []
@@ -762,6 +784,15 @@ class RuntimeFileStore:
         path.touch(mode=0o600, exist_ok=True)
         path.chmod(0o600)
         path.write_text("\n".join(rewritten) + "\n", encoding="utf-8")
+
+    def adopt_iperf_record(self, name: str, *, managed: bool, ssh_port: int) -> None:
+        """Keep even the original password timestamp: only the access changed."""
+        if not self.iperf_endpoint_exists(name):
+            raise NotFoundError.of("iperf_endpoint", name)
+        self._update_values(
+            self._settings.iperf_dir / f"{name}.env",
+            {"IPERF_MANAGED": str(managed).lower(), "IPERF_SSH_PORT": str(ssh_port)},
+        )
 
     def write_iperf_record(
         self,
@@ -1132,17 +1163,6 @@ class RuntimeFileStore:
             for line in content.splitlines()
             if line.strip() and not line.startswith("#")
         )
-
-
-def _as_bool(value: str | None, *, default: bool) -> bool:
-    """A missing key keeps the default; anything else has to say so plainly.
-
-    The default matters: records the shell tooling wrote carry no such key, and
-    that path only ever produced endpoints it had just set up itself.
-    """
-    if value is None or not value.strip():
-        return default
-    return value.strip().lower() in {"true", "yes", "1"}
 
 
 def _as_int(value: str | None, default: int) -> int:

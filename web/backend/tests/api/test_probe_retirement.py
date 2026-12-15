@@ -17,6 +17,7 @@ from app.core.config import Settings
 from app.core.errors import ProbeUnreachableError
 from app.domain.enums import JobStatus
 from app.infrastructure.docker import DockerAdapter
+from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.probe_helper import ProbeHelperClient
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
@@ -228,20 +229,21 @@ async def test_the_account_goes_with_the_probe(
     It used to be a checkbox, which meant every retirement quietly left a
     working NATS credential behind unless somebody remembered to tick it.
     """
-    write_probe_inventory(project_dir, PROBE, sensors=("internet-speed",))
-    write_sensor(project_dir, "internet-speed")
     # A second live account, so the one being removed is not the last.
-    core = project_dir / "runtime" / "credentials" / "prtg-nats.env"
-    core.write_text(
-        "NATS_FQDN=nats.example.test\nNATS_PORT=23561\n"
-        "NATS_USERNAME=prtg-nats\n"
-        "NATS_PASSWORD=fedcba9876543210fedcba9876543210\n",
-        encoding="utf-8",
+    nats = NatsRuntime(settings)
+    nats.create_account("prtg-nats")
+    nats.create_account(PROBE)
+    core = settings.credential_dir / "prtg-nats.env"
+    runtime = RuntimeFileStore(settings)
+    runtime.write_probe_inventory(
+        nats_username=PROBE,
+        ssh_host="probe.example.test",
+        probe_id="11111111-2222-3333-4444-555555555555",
+        probe_name="Example Probe",
+        access_key="example-access-key",
     )
-    (project_dir / "runtime" / "auth-users").mkdir(parents=True, exist_ok=True)
-    (project_dir / "runtime" / "auth-users" / "prtg-nats.auth").write_text(
-        "user: prtg-nats\n", encoding="utf-8"
-    )
+    runtime.remember_sensor(PROBE, "internet-speed")
+    write_sensor(project_dir, "internet-speed")
     await sign_in(client)
     probe_id = await probe_id_of(client)
 
@@ -254,6 +256,10 @@ async def test_the_account_goes_with_the_probe(
     assert not (project_dir / "runtime" / "credentials" / f"{PROBE}.env").exists()
     # The other account is untouched.
     assert core.is_file()
+    assert (await client.get(f"/api/v1/jobs/{accepted.json()['job_id']}")).json()[
+        "status"
+    ] == "successful"
+    assert PROBE not in (settings.runtime_dir / "conf/nats-server.conf").read_text()
 
 
 async def test_retiring_a_probe_takes_its_overlay_peer_with_it(

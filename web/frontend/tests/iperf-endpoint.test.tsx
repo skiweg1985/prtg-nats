@@ -134,6 +134,31 @@ function wrap() {
 }
 
 describe('IperfPage', () => {
+  it('offers adoption rather than changing a shell endpoint password', async () => {
+    await changeLanguage('en')
+    const user = userEvent.setup()
+    server.use(
+      http.get('/api/v1/iperf-endpoints', () => HttpResponse.json([
+        { ...ENDPOINTS[0], managed: false, takeover_required: true, ssh_port: 22 },
+      ])),
+    )
+    wrap()
+    expect(await screen.findByText('Management unknown')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(screen.queryByRole('menuitem', { name: /password/i })).toBeNull()
+    await user.click(screen.getByRole('menuitem', { name: 'Adopt endpoint' }))
+    expect(screen.getByRole('button', { name: 'Mark as external' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Set up management access' }))
+    expect(screen.getByDisplayValue('iperf.example.test')).toHaveAttribute('readonly')
+    await user.click(screen.getByRole('button', { name: /read host keys/i }))
+    await screen.findByText(/SHA256:2f1c9d3b/)
+    await user.type(screen.getByLabelText(/^password$/i, FIELD), 'example-password')
+    await user.click(screen.getByRole('button', { name: 'Set up management access' }))
+    await waitFor(() => expect(provisioned).toMatchObject({
+      name: 'berlin', host: 'iperf.example.test', takeover: true, username: 'prtg-probe',
+    }))
+  })
+
   it('marks an endpoint somebody else operates', async () => {
     await changeLanguage('en')
     const user = userEvent.setup()

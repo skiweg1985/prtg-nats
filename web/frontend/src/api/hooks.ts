@@ -680,6 +680,21 @@ export function useProvisionEndpoint() {
   })
 }
 
+export function useAdoptEndpoint() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ name, ...body }: {
+      name: string
+      mode: 'verify' | 'external'
+      ssh_port?: number
+    }) => api.post<JobAccepted>(`/iperf-endpoints/${name}/adopt`, body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.iperf })
+      void client.invalidateQueries({ queryKey: ['jobs'] })
+    },
+  })
+}
+
 export function useRegisterEndpoint() {
   const client = useQueryClient()
   return useMutation({

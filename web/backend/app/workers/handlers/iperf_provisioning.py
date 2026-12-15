@@ -18,16 +18,24 @@ endpoint - set up, renewed, taken back - are read in one file.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import secrets
 from typing import Any
 
-from app.core.errors import RuntimeStateError, technical_details
+from app.core.errors import (
+    AppError,
+    ConflictError,
+    IperfAccessUnverifiedError,
+    RuntimeStateError,
+    technical_details,
+)
 from app.core.redaction import MASK, is_secret_key, redact_text
 from app.domain.enums import LogLevel
 from app.infrastructure import known_hosts
 from app.infrastructure.iperf_helper import EndpointConnection
 from app.infrastructure.probe_helper import ProbeConnection
-from app.infrastructure.runtime_files import ProbeInventory
+from app.infrastructure.runtime_files import ProbeInventory, RuntimeFileStore
 from app.infrastructure.ssh_provisioning import (
     AdminCredentials,
     StagedTools,
@@ -51,6 +59,9 @@ PROVISION_STEPS: tuple[str, ...] = (
     "write_record",
 )
 PROVISION_JOB_TYPE = "iperf.provision"
+ADOPT_JOB_TYPE = "iperf.adopt"
+ADOPT_STEPS = ("verify_access", "write_record")
+REINSTALL_STEPS = ("pin_host_key", "install_access", *ADOPT_STEPS)
 
 REMOVE_STEPS: tuple[str, ...] = (
     "revoke_profiles",
@@ -80,6 +91,53 @@ _IPERF3_FILE = "iperf3"
 _IPERF3 = "iperf3"
 
 
+def require_takeover(
+    runtime: RuntimeFileStore, name: str, host: str, port: int, username: str
+) -> None:
+    endpoint = runtime.read_iperf_endpoint(name)
+    if not endpoint.takeover_required or (
+        endpoint.host,
+        endpoint.port,
+        endpoint.username,
+    ) != (host, port, username):
+        raise ConflictError(details="the endpoint is not the expected shell record")
+
+
+async def adopt(context: JobContext) -> dict[str, Any]:
+    """Use endpoint-info only. Even an idempotent endpoint-setup sets a password."""
+    payload = context.payload
+    name = payload["name"]
+    host = payload["host"]
+    port = payload["iperf_port"]
+    username = payload["username"]
+    ssh_port = payload["ssh_port"]
+    require_takeover(context.runtime, name, host, port, username)
+    managed = payload.get("mode") == "verify" or payload.get("takeover") is True
+    if managed:
+        await context.step("verify_access")
+        try:
+            connection = EndpointConnection(name=name, host=host, port=ssh_port)
+            info = await context.endpoints.endpoint_info(connection)
+        except AppError as exc:
+            raise IperfAccessUnverifiedError(details=technical_details(exc)) from exc
+        material = context.runtime.read_iperf_profile_material(name)
+        digest = hashlib.sha256(base64.b64decode(material.public_key_b64)).hexdigest()
+        if (
+            not material.public_key_b64
+            or info.command != "endpoint-info"
+            or not info.value("helper")
+            or info.value("username") != username
+            or info.value("port") != str(port)
+            or info.value("public_key_sha256") != digest
+        ):
+            raise IperfAccessUnverifiedError(
+                details="helper does not match the stored user, port and public key"
+            )
+    await context.step("write_record")
+    context.runtime.adopt_iperf_record(name, managed=managed, ssh_port=ssh_port)
+    return {"endpoint": name, "managed": managed}
+
+
 async def provision(context: JobContext) -> dict[str, Any]:
     payload = context.payload
     name: str = payload["name"]
@@ -89,6 +147,10 @@ async def provision(context: JobContext) -> dict[str, Any]:
     username: str = payload.get("username") or "prtg-probe"
     source_cidr: str = payload["ssh_source_cidr"]
     reported_keys: list[str] = list(payload.get("host_keys") or [])
+    if payload.get("takeover"):
+        require_takeover(context.runtime, name, host, iperf_port, username)
+    elif context.runtime.iperf_endpoint_exists(name):
+        raise ConflictError(details=f"an endpoint named {name} already exists")
 
     # --- 1. Pin what the operator accepted ----------------------------------
     # The keys were read from the host by the scan route and shown to somebody
@@ -143,7 +205,9 @@ async def provision(context: JobContext) -> dict[str, Any]:
             "--source-cidr",
             source_cidr,
         ],
-        tools=lambda platform: _release_iperf3(context, platform, chosen),
+        tools=None
+        if payload.get("takeover")
+        else lambda platform: _release_iperf3(context, platform, chosen),
     )
     await context.log(
         "jobs.iperf.access_installed",
@@ -155,6 +219,8 @@ async def provision(context: JobContext) -> dict[str, Any]:
         },
         raw="\n".join(report.lines) or None,
     )
+    if payload.get("takeover"):
+        return await adopt(context)
     if chosen.get("version"):
         await context.log(
             "jobs.iperf.release_iperf3",
@@ -245,7 +311,8 @@ async def remove(context: JobContext) -> dict[str, Any]:
     name: str = payload["name"]
     host: str = payload["host"]
     ssh_port: int = int(payload.get("ssh_port") or 22)
-    managed: bool = bool(payload.get("managed", True))
+    endpoint = context.runtime.read_iperf_endpoint(name)
+    managed = bool(payload.get("managed")) and endpoint.managed
     probes: list[str] = list(payload.get("probes") or [])
     sensors: list[str] = list(payload.get("sensors") or [])
 
@@ -343,7 +410,8 @@ async def remove(context: JobContext) -> dict[str, Any]:
     # --- 4. The record -------------------------------------------------------
     await context.step("forget_record")
     context.runtime.remove_iperf_record(name)
-    known_hosts.forget(context.settings.ssh_known_hosts_path, host, ssh_port)
+    if endpoint.managed:
+        known_hosts.forget(context.settings.ssh_known_hosts_path, host, ssh_port)
     await context.log("jobs.iperf.forgotten", params={"endpoint": name, "host": host})
     return outcome
 
@@ -364,6 +432,14 @@ async def rotate(context: JobContext) -> dict[str, Any]:
     username: str = payload.get("username") or "prtg-probe"
 
     await context.step("set_password")
+    endpoint = context.runtime.read_iperf_endpoint(name)
+    if not endpoint.managed or (
+        endpoint.host,
+        endpoint.ssh_port,
+        endpoint.port,
+        endpoint.username,
+    ) != (host, ssh_port, iperf_port, username):
+        raise IperfAccessUnverifiedError()
     connection = EndpointConnection(name=name, host=host, port=ssh_port)
     password = secrets.token_hex(PASSWORD_BYTES)
     await context.endpoints.endpoint_setup(
@@ -415,19 +491,9 @@ async def update_foreign_credentials(context: JobContext) -> dict[str, Any]:
             details="the replacement password is no longer available; submit it again",
         )
 
-    endpoint = next(
-        (
-            candidate
-            for candidate in context.runtime.list_iperf_endpoints()
-            if candidate.name == name
-        ),
-        None,
-    )
-    if endpoint is None:
-        raise RuntimeStateError(
-            params={"endpoint": name},
-            details="the foreign endpoint record no longer exists",
-        )
+    endpoint = context.runtime.read_iperf_endpoint(name)
+    if endpoint.takeover_required:
+        raise IperfAccessUnverifiedError()
     if endpoint.managed:
         raise RuntimeStateError(
             params={"endpoint": name},

@@ -516,10 +516,9 @@ class IperfEndpointOut(ApiModel):
     kind: str
     updated_at: datetime | None
     has_public_key: bool
-    # Whether this platform set the host up and can still reach it. False for
-    # one somebody else operates: its password is not ours to rotate, and
-    # removing it here takes nothing off that host.
-    managed: bool = True
+    managed: bool
+    takeover_required: bool
+    ssh_port: int
     # Which probes hold credentials for it, from runtime/probes/USER.iperf.
     holders: list[IperfHolderOut] = Field(default_factory=list)
 
