@@ -291,7 +291,9 @@ Once the probe has reported in, the invitation is spent, but the key and the
 address stay reserved until the enrolment job has taken the peer over - even
 when the job waits in the queue past the invitation's expiry. If that job
 fails or is cancelled, the next inventory pass removes the key; issue a new
-invitation for the probe.
+invitation for the probe. The same holds for the address of an ordinary
+invitation on an installation with an overlay: no other invitation gets it
+while the enrolment job is still pending.
 
 Everything after that is the same as any other probe: the peer becomes an
 ordinary one the moment the probe reports in, and `overlay show` treats it

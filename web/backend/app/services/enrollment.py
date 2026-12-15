@@ -28,7 +28,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Update, select, update
+from sqlalchemy import Update, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -245,8 +245,7 @@ class EnrollmentService:
         overlay = OverlayRuntime(self._settings)
         if not overlay.pending_peers():
             return ()
-        keep = {record.id for record in await self.list_open(PROBE)}
-        keep |= await self._claimed_by_unfinished_jobs()
+        keep = {record.id for record in await self._holding_overlay_claims()}
         dropped = overlay.prune_pending_peers(
             keep, settle_seconds=RESERVATION_SETTLE_SECONDS
         )
@@ -257,32 +256,46 @@ class EnrollmentService:
             overlay.write_hub_config()
         return dropped
 
-    async def _claimed_by_unfinished_jobs(self) -> set[str]:
-        """Redeemed invitations whose enrolment job has not finished yet.
+    async def _holding_overlay_claims(self) -> list[EnrollmentToken]:
+        """Probe invitations whose key and address are still spoken for.
 
-        Redeeming takes the invitation off the open list, but the job it
-        started only takes the peer over into the inventory once it runs -
-        possibly minutes later, behind other jobs, and after the invitation
-        itself expired. Until then the reservation is the only record of the
-        key the probe was handed and of the address it was promised. Once the
-        job has ended, however it ended, the reservation goes: a successful
-        job dropped it itself, and a failed or cancelled one leaves a key
-        nobody will use. A redeemed invitation without its job row is
-        orphaned and gives up its reservation too.
+        That is every open invitation, and every redeemed one whose enrolment
+        job has not finished yet. Redeeming takes the invitation off the open
+        list, but the job only takes the peer over into the inventory once it
+        runs - possibly minutes later, behind other jobs, and after the
+        invitation itself expired. Until then the invitation is the only
+        record of the address the probe was promised, and for a tunnel-first
+        enrolment the reservation is the only record of its key. Once the job
+        has ended, however it ended, the claim goes: a successful job wrote
+        the inventory, and a failed or cancelled one leaves nothing anybody
+        will use. A redeemed invitation without its job row is orphaned and
+        gives up its claim too.
+
+        One query, not the open list and the redeemed list one after the
+        other: an invitation redeemed between two reads would be in neither.
         """
+        now = datetime.now(UTC)
         result = await self._db.execute(
-            select(EnrollmentToken.id)
-            .join(Job, Job.id == EnrollmentToken.job_id)
+            select(EnrollmentToken)
+            .outerjoin(Job, Job.id == EnrollmentToken.job_id)
             .where(
                 EnrollmentToken.kind == PROBE,
-                EnrollmentToken.redeemed_at.is_not(None),
                 EnrollmentToken.revoked_at.is_(None),
-                Job.status.not_in(
-                    [status for status in JobStatus if status.is_terminal]
+                or_(
+                    and_(
+                        EnrollmentToken.redeemed_at.is_(None),
+                        EnrollmentToken.expires_at > now,
+                    ),
+                    and_(
+                        EnrollmentToken.redeemed_at.is_not(None),
+                        Job.status.not_in(
+                            [status for status in JobStatus if status.is_terminal]
+                        ),
+                    ),
                 ),
             )
         )
-        return set(result.scalars().all())
+        return list(result.scalars().all())
 
     async def _reserve_overlay_address(self) -> dict[str, str]:
         """Promise this invitation an address, if there is an overlay at all.
@@ -298,9 +311,12 @@ class EnrollmentService:
         if not settings.enabled or not settings.endpoint:
             return {}
         overlay.check_endpoint_collision()
+        # Not only open invitations: a probe enrolled without the tunnel has
+        # no reservation file, so between its callback and the job writing the
+        # inventory the redeemed invitation is all that holds its address.
         reserved = [
             record.payload["overlay_address"]
-            for record in await self.list_open(PROBE)
+            for record in await self._holding_overlay_claims()
             if record.payload.get("overlay_address")
         ]
         return {

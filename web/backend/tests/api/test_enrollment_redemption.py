@@ -416,3 +416,59 @@ async def test_a_prune_during_the_callback_spares_the_reservation(
     _age(overlay, invitation.record.id)
     assert await _prune(settings, session_factory) == ()
     assert overlay.read_pending_peer(invitation.record.id) == peer
+
+
+@pytest.mark.parametrize(
+    "outcome", [JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.SUCCESSFUL]
+)
+async def test_a_redeemed_address_without_a_reservation_file_stays_taken(
+    settings: Settings,
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    outcome: JobStatus,
+) -> None:
+    """An ordinary invitation on an overlay installation has no pending file."""
+    _enable_overlay(settings)
+    overlay = OverlayRuntime(settings)
+
+    async def issue(username: str) -> IssuedToken:
+        async with session_factory.begin() as db:
+            return await EnrollmentService(db, settings).issue(
+                EnrolmentTarget(
+                    PROBE, {"nats_username": username}, None, ttl_minutes=5
+                ),
+                None,
+            )
+
+    first = await issue("mpp-first")
+    address = first.record.payload["overlay_address"]
+    assert overlay.read_pending_peer(first.record.id) is None
+    response = await client.post(
+        _callback(first),
+        json={"hostname": "first.example.test", "host_keys": ["ssh-ed25519 a"]},
+    )
+    assert response.status_code == 200, response.text
+    job_id = response.json()["job_id"]
+    async with session_factory.begin() as db:
+        record = await db.get(EnrollmentToken, first.record.id)
+        assert record is not None
+        record.expires_at = datetime.now(UTC) - timedelta(minutes=10)
+
+    taken = {address}
+    for status in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.DETACHED):
+        async with session_factory.begin() as db:
+            job = await db.get(Job, job_id)
+            assert job is not None
+            job.status = status
+        other = await issue(f"mpp-{status.value}")
+        assert other.record.payload["overlay_address"] not in taken
+        taken.add(other.record.payload["overlay_address"])
+
+    async with session_factory.begin() as db:
+        job = await db.get(Job, job_id)
+        assert job is not None
+        job.status = outcome
+    # Nothing of the probe is in the inventory here, so the address is the
+    # lowest free one again once the job no longer holds it.
+    freed = await issue("mpp-freed")
+    assert freed.record.payload["overlay_address"] == address
