@@ -201,6 +201,23 @@ class DockerAdapter:
             )
             response.raise_for_status()
 
+    async def restart_web_api(self) -> None:
+        # Deliberately not in StackContainer: normal lifecycle actions must
+        # never restart the process carrying their job.
+        async with self._client() as client:
+            response = await client.post(
+                "/containers/prtg-nats-web-api/restart", params={"t": 30}, timeout=45
+            )
+            response.raise_for_status()
+
+    async def web_api_running(self) -> bool:
+        async with self._client() as client:
+            response = await client.get("/containers/prtg-nats-web-api/json")
+            if response.status_code == 404:
+                return False
+            response.raise_for_status()
+            return bool(response.json()["State"]["Running"])
+
     async def wait_healthy(
         self, container: StackContainer, *, attempts: int = 45, delay: float = 2.0
     ) -> ContainerState:

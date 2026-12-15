@@ -32,6 +32,8 @@ application.
 | --- | --- |
 | `GET /auth/state` | account present, signed in, who |
 | `POST /auth/setup` | create the first administrator with the host's `setup_code` - refused once one exists |
+| `POST /auth/setup/restore/uploads` | [preview a runtime export](#restore-a-runtime-export) with the host's setup code |
+| `POST /auth/setup/restore` | restore the installation instead of creating an administrator → job |
 | `POST /auth/login` | sign in, sets the session cookie |
 | `POST /auth/logout` | end the session |
 | `POST /auth/change-password` | change one's own password, sets a fresh session cookie |
@@ -79,6 +81,9 @@ with a backoff rather than leaving the log where it stopped.
 | `POST /system/export` | archive `runtime/` → job |
 | `GET /system/backups` | the archives in the volume, newest first |
 | `GET /system/backups/{name}` | download one, audited |
+| `POST /system/restore/uploads` | upload and preview a runtime export |
+| `POST /system/restore/preview` | preview a runtime export already in `backups/` |
+| `POST /system/restore` | confirm the preview and restore the installation → job |
 | `POST /system/restart` | restart NATS → job |
 | `GET /system/update` | which version is installed, and what the branch has |
 | `POST /system/update/check` | ask the repository now instead of on the hour |
@@ -129,6 +134,88 @@ way to tell where it stopped - and refused over a checkout with uncommitted
 changes. The job detaches partway through and is completed by the process that
 comes back up, so its status passes through `detached` on the way. See
 [ADR 0007](../architecture/decisions/0007-update-the-stack-from-the-interface.md).
+
+#### Restore a runtime export
+
+All three `/system/restore` routes require `system.restore` (administrators
+only). Send one `file` part as `multipart/form-data` to the uploads route, or
+send `{"backup":"prtg-nats-runtime-20261215T120000Z.tar.gz"}` as JSON to
+`POST /system/restore/preview`. Include `X-Requested-With: XMLHttpRequest`
+on `POST /system/restore/uploads` to prevent cross-origin form submissions.
+Both return `200` with the same shape:
+
+```json
+{
+  "upload_id": "0123456789abcdef0123456789abcdef",
+  "preview": {
+    "archive": "prtg-nats-runtime-20261215T120000Z.tar.gz",
+    "sha256": "…",
+    "format_version": 1,
+    "app_version": "v0.1.0",
+    "git_commit": "abcdef0",
+    "created_at": "2026-12-15T12:00:00Z",
+    "schema_revision": "f3a8c61d2b47",
+    "probe_count": 12,
+    "account_count": 13,
+    "web_user_count": 2,
+    "ca_sha256": "…",
+    "ca_differs": true
+  }
+}
+```
+
+Both web restore paths require an intact web database with at least one
+active administrator. Preview checks the SQLite schema, integrity and foreign
+keys. The API checks administrator access again before committing the swap.
+
+`GET /auth/state` reports `restore_max_upload_bytes` even during first setup.
+The limit applies to the whole upload, including the multipart headers.
+`sha256` covers the compressed file. Both upload routes accept the optional
+`X-Archive-SHA256` header with the expected hex digest. Stored exports are
+checked against their `.sha256` file when present. `ca_sha256` covers the DER
+certificate, as for enrolment invitations. Unknown values are `null`, including
+the format and build of exports without a manifest. `ca_differs` is `null` if
+there is no readable local CA. The ID selects the exact files inspected,
+expires after one hour and is invalidated by another preview or an API restart.
+
+Send the ID and the exact archive name to `POST /system/restore`:
+
+```json
+{
+  "upload_id": "0123456789abcdef0123456789abcdef",
+  "confirmation": "prtg-nats-runtime-20261215T120000Z.tar.gz"
+}
+```
+
+The response is `202` with `job_id`, `status: "detached"` and `events_url`.
+Expect the API and proxy to disconnect. The API takes a safety export on
+restart, switches the runtime with NATS stopped and records `system.restore`
+in the restored database. Archived sessions and pending jobs are invalidated.
+Sign in again with an account from the export to read `GET /jobs/{job_id}`.
+On failure the API puts the previous files back and reports `restore.failed`
+on the original job. See [Restore](../guides/operations.md#restore).
+
+On a rebuilt host, `prtg-nats setup` creates a temporary CA and prints a
+setup code. While `/auth/state` reports `setup_required: true`, use
+`POST /auth/setup/restore/uploads` and `POST /auth/setup/restore` with the
+same bodies and an `X-Setup-Code` header on **both** requests. No session is
+needed. Preview checks the code without claiming it. Applying the export
+reserves the code until the restore succeeds or rolls
+back. Success replaces the new CA, consumes the code and brings the browser
+back to sign-in. Poll `/auth/state` after the restart; the job stream itself
+requires a session.
+
+| HTTP | Code | When |
+| --- | --- | --- |
+| 401 / 403 | `auth.authentication_required` / `auth.permission_denied` | missing session or permission on a system route |
+| 403 / 429 | `auth.setup_code_invalid` / `auth.account_locked` | unavailable, expired or incorrect code; repeated failures from one address |
+| 404 | `common.not_found` | unknown backup or expired preview |
+| 409 | `common.conflict` | setup already complete, busy installation or database outside `runtime/web.db` |
+| 413 | `restore.too_large` | [upload, member or extraction limit](configuration.md) exceeded |
+| 422 | `common.validation_failed` | invalid request or wrong confirmation |
+| 422 | `restore.invalid_archive` / `restore.unsupported_version` | unsafe or incomplete archive, missing active administrator, invalid database, unsupported format or unknown migration |
+| 422 | `restore.checksum_mismatch` / `restore.jetstream` | SHA-256 mismatch or a JetStream volume backup instead of a runtime export |
+| 503 | `docker.unavailable` | no Docker socket for the restart |
 
 ### Probes
 

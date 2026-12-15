@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -44,6 +44,8 @@ from app.services.events import get_broadcaster
 from app.services.management_routes import management_transport
 from app.services.overlay import OverlayService
 from app.services.provisioning import ProvisioningService
+from app.services.restore_staging import exclusive
+from app.services.runtime_restore import RuntimeRestore
 from app.workers.inventory_sync import InventorySync
 from app.workers.job_runner import JobRunner
 from app.workers.sensor_log_cleanup import SensorLogCleanup
@@ -64,22 +66,33 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # Also excludes the recovery CLI when running outside Compose.
+    with exclusive(get_settings().runtime_dir):
+        async with _run(app):
+            yield
+
+
+@asynccontextmanager
+async def _run(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(
         debug=settings.debug, json_output=settings.environment == "production"
     )
 
+    docker = DockerAdapter(settings.docker_socket)
+    restore = RuntimeRestore(settings, docker)
+    restored = await restore.settle()
     engine = init_engine(settings)
     # Before anything else touches the database, and deliberately not guarded
     # by the environment: this used to create the missing tables and stop
     # there, which let a migration that adds a column reach an operator as a
     # service answering 500 to every request that read it.
-    await ensure_schema(engine)
+    if not restored:
+        await ensure_schema(engine)
 
     runtime = RuntimeFileStore(settings)
     catalog = SensorCatalog(settings.sensor_source_dir)
     nats = NatsMonitoringClient(settings.nats_monitoring_url)
-    docker = DockerAdapter(settings.docker_socket)
 
     # An installation from before the proxy used this CA has a complete
     # runtime/ and no interface certificate, which stops the proxy from
@@ -156,7 +169,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # overlay has nothing to reconcile, and one whose hub will not start still
     # has an interface to say so from.
     try:
-        await OverlayService(settings, helper, docker).reconcile_hub()
+        await OverlayService(settings, helper, docker).reconcile_hub(force=restored)
     except Exception:
         logger.exception("could not reconcile the overlay hub")
 
@@ -178,6 +191,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await sync.start()
     await updates.start()
     await sensor_log_cleanup.start()
+    expiry = asyncio.create_task(
+        restore.staging.expire_previews(), name="restore-expiry"
+    )
     logger.info(
         "application started",
         extra={
@@ -190,6 +206,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        expiry.cancel()
+        with suppress(asyncio.CancelledError):
+            await expiry
         await sensor_log_cleanup.stop()
         await updates.stop()
         await sync.stop()

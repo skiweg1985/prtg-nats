@@ -482,6 +482,39 @@ expect_failure "self without a known subcommand" \
 expect_failure "self install with an unknown option" \
   ./prtg-nats self install --something-else
 
+# Exercise the emergency command without letting it see any real stack.
+restore_dir="$(mktemp -d)"
+cp ./prtg-nats "${restore_dir}/"
+cp -R libexec "${restore_dir}/"
+cat > "${restore_dir}/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  inspect) printf '%s\n' "${API_RUNNING:-false}" ;;
+  volume) [[ "$*" == 'volume inspect prtg-nats-runtime' && "${HAS_VOLUME:-yes}" == yes ]] ;;
+  compose) printf '%s\n' "$@" > "${PWD}/args" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "${restore_dir}/docker"
+restore_with_stub() (
+  cd "${restore_dir}"
+  PATH="${restore_dir}:${PATH}" ./prtg-nats restore 'runtime export.tar.gz' </dev/null
+)
+touch "${restore_dir}/runtime export.tar.gz" "${restore_dir}/runtime export.tar.gz.sha256"
+expect_failure 'restore requires site settings' restore_with_stub
+cp .env.example "${restore_dir}/.env"
+API_RUNNING=true expect_failure 'restore refuses a running API' restore_with_stub
+HAS_VOLUME=no expect_failure 'restore refuses a missing volume' restore_with_stub
+PRTG_NATS_RUNTIME_DIR=/other expect_failure 'restore refuses an ignored runtime override' restore_with_stub
+check 'no refused restore reached Compose' "$(test -f "${restore_dir}/args" && echo yes || echo no)" no
+restore_with_stub >/dev/null
+check 'offline restore mounts both files read-only' \
+  "$(grep -cE ':/restore/runtime export\.tar\.gz(\.sha256)?:ro$' "${restore_dir}/args")" 2
+check 'offline restore passes the whole archive name to app.ops' \
+  "$(tail -6 "${restore_dir}/args" | paste -sd ' ' -)" \
+  'web-api python -m app.ops restore /restore/runtime export.tar.gz'
+rm -rf -- "${restore_dir}"
+
 # Help has to work without a configured .env - otherwise it is
 # unreachable exactly when it is needed most.
 check "self without an argument shows the help" \

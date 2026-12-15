@@ -87,8 +87,19 @@ sudo ./prtg-nats verify</code></pre>
         {
           title: L('Ersten Administrator anlegen', 'Create the first administrator'),
           text: L(
-            '<p>Öffne <code>https://nats.example.test</code>. Es gibt kein Standardkonto: Die Seite zeigt {ui:auth.setupTitle}. Trag unter {ui:auth.setupCode} den Code ein, den <code>setup</code> am Ende ausgegeben hat, dazu Benutzername und ein Passwort mit mindestens zwölf Zeichen, und klicke {ui:auth.createAccount}. Der Code gilt 24 Stunden; einen neuen gibt <code>sudo ./prtg-nats setup-code</code> aus. Dieses Formular gibt es nur für das erste Konto.</p>',
-            '<p>Open <code>https://nats.example.test</code>. There is no default account: the page shows {ui:auth.setupTitle}. Enter the code <code>setup</code> printed at its end under {ui:auth.setupCode}, a user name and a password of at least twelve characters, and click {ui:auth.createAccount}. The code is valid for 24 hours; <code>sudo ./prtg-nats setup-code</code> prints a new one. This form exists for the first account only.</p>',
+            `<p>Öffne <code>https://nats.example.test</code> und wähle {ui:auth.setupNew}.
+Gib den Einrichtungscode von <code>setup</code>, einen Benutzernamen und ein
+Passwort mit mindestens zwölf Zeichen ein. Klicke auf {ui:auth.createAccount}.
+Der Code gilt 24 Stunden. Einen neuen erhältst du mit
+<code>sudo ./prtg-nats setup-code</code>.</p>
+<p>Hast du einen Laufzeit-Export mit aktivem Administratorkonto, wähle stattdessen
+{ui:auth.setupRestore}. <a href="@backup-and-move">So stellst du die Installation wieder her.</a></p>`,
+            `<p>Open <code>https://nats.example.test</code> and choose {ui:auth.setupNew}.
+Enter the setup code printed by <code>setup</code>, a user name and a password
+of at least twelve characters. Click {ui:auth.createAccount}. The code lasts
+24 hours. Run <code>sudo ./prtg-nats setup-code</code> to issue a new one.</p>
+<p>If your export has an active administrator, choose {ui:auth.setupRestore}
+instead. See <a href="@backup-and-move">Backing up, restoring and moving</a>.</p>`,
           ),
         },
         {
@@ -268,42 +279,70 @@ sudo ./prtg-nats verify</code></pre>
         {
           title: L('Archiv herunterladen', 'Download the archive'),
           text: L(
-            '<p>Unter {ui:system.backups.title} lädt {ui:system.backups.download} Archiv und Prüfsumme herunter. Bewahre beides an einem sicheren Ort auf: Das Archiv enthält den CA-Schlüssel und alle Passwörter im Klartext. Ein Archiv, das nur auf dem Server liegt, schützt vor nichts.</p>',
-            '<p>Under {ui:system.backups.title}, {ui:system.backups.download} fetches the archive and its checksum. Keep both in a safe place: the archive contains the CA key and every password in the clear. An archive that only exists on the server protects against nothing.</p>',
+            `<p>Unter {ui:system.backups.title} lädt {ui:system.backups.download}
+das Archiv herunter. Sichere die Datei und ihre SHA-256-Prüfsumme getrennt
+vom Server. Das Archiv enthält den CA-Schlüssel und alle Passwörter im
+Klartext.</p>`,
+            `<p>Under {ui:system.backups.title}, click {ui:system.backups.download}
+to download the archive. Keep the file and its SHA-256 checksum in protected
+storage off the server. The archive contains the CA key and every password
+in the clear.</p>`,
           ),
         },
       ],
       after: L(
-        `<h2>Auf einen anderen Host umziehen</h2>
+        `<h2>Die Installation wiederherstellen</h2>
 <ol>
-<li>Auf dem alten Host: Laufzeit exportieren, Archiv und Prüfsumme herunterladen, <code>.env</code> kopieren, dann <code>sudo ./prtg-nats stop</code>.</li>
-<li>Auf dem neuen Host: die Voraussetzungen aus <a href="@install-the-server">Den Server installieren</a> erfüllen, das Repository mit demselben Branch klonen und <code>.env</code> ins Installationsverzeichnis legen.</li>
-<li>Prüfsumme kontrollieren und das Archiv in das Volume der Installation entpacken, bevor der Stack zum ersten Mal startet:
-<pre><code>cd /opt/prtg-nats
-sha256sum -c ARCHIV.tar.gz.sha256
-docker volume create prtg-nats-runtime
-docker run --rm -v prtg-nats-runtime:/target -v "$PWD:/source:ro" \\
-  busybox:1.37.0-musl sh -c 'tar -xzf /source/ARCHIV.tar.gz -C /tmp &amp;&amp; cp -a /tmp/runtime/. /target/'</code></pre></li>
-<li>Stack starten und prüfen: <code>sudo ./prtg-nats start</code>, dann <code>sudo ./prtg-nats verify</code>.</li>
-<li>Den DNS-Namen <code>NATS_FQDN</code> auf den neuen Host zeigen lassen. PRTG-Core und Probes verbinden sich über diesen Namen und brauchen keine Änderung.</li>
+<li>Warte, bis alle Jobs beendet sind. Wähle unter {ui:nav.system} einen
+Laufzeit-Export aus oder lade eine Datei hoch. Eine JetStream-Sicherung
+enthält nur Nachrichten.</li>
+<li>Klicke auf {ui:system.restore.preview}. Vergleiche Datum, Prüfsumme,
+Konten und CA-Fingerabdruck. Bei einem Wechsel der CA müssen der Browser,
+alle Probes und der PRTG-Core der CA aus dem Archiv vertrauen.</li>
+<li>Klicke auf {ui:system.restore.run} und gib den Archivnamen ein. Die
+Plattform sichert den aktuellen Stand, ersetzt Schlüssel, Konten, Inventar
+und Webdatenbank und startet NATS neu. Alle werden abgemeldet.</li>
+<li>Melde dich mit einem Konto aus dem Archiv an. Prüfe unter {ui:nav.jobs}
+die Wiederherstellung und kontrolliere, ob die Probes verbunden sind.</li>
 </ol>
-<h2>Auf demselben Host wiederherstellen</h2>
-<p>Eine Wiederherstellung überschreibt Schlüssel, deshalb gibt es dafür keinen Knopf. Stoppe den Stack mit <code>docker compose down</code> (ohne <code>--volumes</code>), entpacke das Archiv wie oben in ein neues Volume, etwa <code>prtg-nats-runtime-restored</code>, und trage es in <code>compose.yaml</code> als Namen des Volumes <code>runtime</code> ein. Behalte das alte Volume, bis die wiederhergestellte Installation geprüft ist.</p>`,
-        `<h2>Moving to another host</h2>
+<h2>Auf einen anderen Host umziehen</h2>
+<p>Sichere auch <code>.env</code> und stoppe den alten Stack mit
+<code>sudo ./prtg-nats stop</code>. Richte den
+<a href="@install-the-server">neuen Server</a> mit den bisherigen Standortdaten
+und <code>sudo ./prtg-nats setup</code> ein. Passe den DNS-Eintrag für
+<code>NATS_FQDN</code> an.</p>
+<p>Wähle {ui:auth.setupRestore}, gib den Einrichtungscode ein und lade den
+Export mit aktivem Administratorkonto hoch. Prüfe und bestätige ihn wie oben. Die CA
+aus dem Archiv ersetzt die vorläufige CA des neuen Servers.</p>
+<h2>Wenn die Oberfläche nicht startet</h2>
+<p>Stoppe die API mit <code>sudo docker compose stop web-api</code>. Führe
+<code>sudo ./prtg-nats restore ARCHIV.tar.gz</code> aus und bestätige den
+Archivnamen. Starte danach den Stack mit <code>sudo ./prtg-nats start</code>.</p>`,
+        `<h2>Restore the installation</h2>
 <ol>
-<li>On the old host: export the runtime, download archive and checksum, copy <code>.env</code>, then <code>sudo ./prtg-nats stop</code>.</li>
-<li>On the new host: meet the requirements from <a href="@install-the-server">Installing the server</a>, clone the repository on the same branch and put <code>.env</code> into the installation directory.</li>
-<li>Check the checksum and unpack the archive into the installation’s volume before the stack starts for the first time:
-<pre><code>cd /opt/prtg-nats
-sha256sum -c ARCHIVE.tar.gz.sha256
-docker volume create prtg-nats-runtime
-docker run --rm -v prtg-nats-runtime:/target -v "$PWD:/source:ro" \\
-  busybox:1.37.0-musl sh -c 'tar -xzf /source/ARCHIVE.tar.gz -C /tmp &amp;&amp; cp -a /tmp/runtime/. /target/'</code></pre></li>
-<li>Start the stack and check it: <code>sudo ./prtg-nats start</code>, then <code>sudo ./prtg-nats verify</code>.</li>
-<li>Point the DNS name <code>NATS_FQDN</code> at the new host. The PRTG core and the probes connect through that name and need no change.</li>
+<li>Wait for other jobs to finish. Under {ui:nav.system}, select a runtime
+export or upload a file. A JetStream backup only contains messages.</li>
+<li>Choose {ui:system.restore.preview}. Check the date, checksum, accounts and
+CA fingerprint. If the CA changes, your browser, every probe and the PRTG core
+must trust the CA from the archive.</li>
+<li>Choose {ui:system.restore.run} and type the archive name. The platform
+saves a safety export, replaces keys, accounts, inventory and the web database
+and restarts NATS. Everyone is signed out.</li>
+<li>Sign in with an account from the archive. Check the restore under
+{ui:nav.jobs} and make sure the probes have reconnected.</li>
 </ol>
-<h2>Restoring on the same host</h2>
-<p>A restore overwrites keys, so there is no button for it. Stop the stack with <code>docker compose down</code> (without <code>--volumes</code>), unpack the archive as above into a new volume, such as <code>prtg-nats-runtime-restored</code>, and enter it in <code>compose.yaml</code> as the name of the <code>runtime</code> volume. Keep the old volume until the restored installation has been checked.</p>`,
+<h2>Move to another host</h2>
+<p>Save <code>.env</code> as well and run <code>sudo ./prtg-nats stop</code>
+on the old server. Set up the <a href="@install-the-server">new server</a>
+with the original site settings and <code>sudo ./prtg-nats setup</code>.
+Point <code>NATS_FQDN</code> at the new host.</p>
+<p>Choose {ui:auth.setupRestore}, enter the setup code and upload the export
+with an active administrator. Check and confirm it as above. The archived CA replaces the
+temporary CA created during setup.</p>
+<h2>If the interface will not start</h2>
+<p>Stop the API with <code>sudo docker compose stop web-api</code>. Run
+<code>sudo ./prtg-nats restore ARCHIVE.tar.gz</code> and confirm the archive
+name. Then start the stack with <code>sudo ./prtg-nats start</code>.</p>`,
       ),
       notes: [
         L(
@@ -364,6 +403,7 @@ docker run --rm -v prtg-nats-runtime:/target -v "$PWD:/source:ro" \\
 <tr><td><code>stop</code> / <code>start</code></td><td>hält den Stack an oder startet ihn, ohne Daten zu löschen</td></tr>
 <tr><td><code>update</code></td><td>holt Images, baut neu und erstellt den Stack neu</td></tr>
 <tr><td><code>backup</code></td><td>sichert JetStream</td></tr>
+<tr><td><code>restore ARCHIV</code></td><td>stellt bei gestoppter API einen Laufzeit-Export wieder her</td></tr>
 <tr><td><code>renew-certificate</code></td><td>erneuert das Serverzertifikat und startet NATS neu</td></tr>
 <tr><td><code>config</code> / <code>config --edit</code></td><td>zeigt die Standortdaten oder fragt sie neu ab</td></tr>
 <tr><td><code>ca-info</code> / <code>ca-show</code></td><td>Fingerprint und Inhalt der öffentlichen CA</td></tr>
@@ -381,6 +421,7 @@ docker run --rm -v prtg-nats-runtime:/target -v "$PWD:/source:ro" \\
 <tr><td><code>stop</code> / <code>start</code></td><td>stops or starts the stack without deleting data</td></tr>
 <tr><td><code>update</code></td><td>pulls images, rebuilds and recreates the stack</td></tr>
 <tr><td><code>backup</code></td><td>backs up JetStream</td></tr>
+<tr><td><code>restore ARCHIVE</code></td><td>restores a runtime export with the API stopped</td></tr>
 <tr><td><code>renew-certificate</code></td><td>renews the server certificate and restarts NATS</td></tr>
 <tr><td><code>config</code> / <code>config --edit</code></td><td>shows the site settings or asks for them again</td></tr>
 <tr><td><code>ca-info</code> / <code>ca-show</code></td><td>fingerprint and content of the public CA</td></tr>

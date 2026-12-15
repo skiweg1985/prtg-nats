@@ -1,7 +1,7 @@
 ---
 title: Roles and permissions
 role: operator
-updated: 2026-11-08
+updated: 2026-12-15
 ---
 
 # Roles and permissions
@@ -15,7 +15,7 @@ door open for a custom role later without touching a single endpoint.
 | --- | --- |
 | **Viewer** | read everything: status, probes, sensors, jobs, logs, audit records |
 | **Operator** | also deploy sensors, apply configuration, run checks, retry and cancel jobs, manage measurement endpoints |
-| **Administrator** | also manage accounts, rotate credentials, renew certificates, add and remove probes, change system settings, restart services, and update the stack |
+| **Administrator** | also manage accounts, rotate credentials, renew certificates, add and remove probes, change system settings, restart services, restore runtime exports and update the stack |
 
 The line between operator and administrator is deliberate: an operator keeps
 the fleet running, an administrator changes what the fleet is.
@@ -32,8 +32,13 @@ credential.read   credential.rotate
 certificate.read  certificate.renew
 iperf.read        iperf.manage
 system.read       system.restart   system.settings  system.update
+system.restore
 audit.read        user.manage      role.manage
 ```
+
+`system.restore` covers both preview and confirmation. Before the first
+account exists, [restore during setup](../guides/operations.md#on-a-rebuilt-server)
+requires the host's setup code for both steps instead.
 
 `iperf.manage` covers the endpoint itself - setting one up, rotating its
 password, taking it away. Handing its credentials to a probe or taking them
@@ -63,8 +68,7 @@ right thing rather than reporting "access denied".
 ## The last administrator
 
 An account cannot be stripped of the administrator role, deactivated or deleted
-when it is the last one holding it. Losing it would mean editing the database
-by hand to get back in, on a machine whose job is to keep monitoring alive.
+when it is the last one holding it.
 
 ## Sessions
 

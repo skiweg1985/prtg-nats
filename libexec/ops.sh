@@ -162,10 +162,8 @@ run_ops() {
   # same value in its image; here it is whatever runtime-dir.sh resolved.
   # shellcheck source=libexec/runtime-dir.sh
   source "${LIBEXEC_DIR}/runtime-dir.sh"
-  case "${1:-}" in
-    reset-admin-password | restore) require_installation_runtime_dir || return 1 ;;
-  esac
   if [[ "${1:-}" == reset-admin-password ]]; then
+    require_installation_runtime_dir || return 1
     # Settings treats environment keys case-insensitively. A second spelling
     # of the database URL or runtime directory must not redirect the reset.
     env -i PATH="${PATH}" HOME="${HOME:-/}" SUDO_USER="${SUDO_USER:-}" \

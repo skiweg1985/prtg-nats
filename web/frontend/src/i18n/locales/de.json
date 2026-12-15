@@ -81,7 +81,9 @@
     "newPassword": "Neues Passwort",
     "changePassword": "Passwort ändern",
     "signInTitle": "Anmeldung bei {{name}}",
-    "setupTitle": "Ersten Administrator anlegen",
+    "setupTitle": "PRTG-NATS einrichten",
+    "setupNew": "Neu einrichten",
+    "setupRestore": "Aus Sicherung wiederherstellen",
     "setupIntro": "Noch gibt es kein Konto; das hier angelegte verwaltet die Plattform.",
     "displayName": "Anzeigename",
     "setupCode": "Einrichtungscode",
@@ -754,6 +756,7 @@
       "verify_access": "Verwaltungszugang prüfen",
       "write_inventory": "Inventar schreiben",
       "export": "Laufzeitstand archivieren",
+      "restore": "Runtime wiederherstellen",
       "preflight": "Voraussetzungen prüfen",
       "fetch": "Vom Repository holen",
       "checkout": "Code im Installationsverzeichnis umstellen",
@@ -915,7 +918,8 @@
         "runtime_initialised": "Laufzeit initialisiert: CA, Serverzertifikat, Management-Schlüssel und gemeinsames Konto erzeugt",
         "docker_unavailable_note": "Der Docker-Socket ist nicht eingebunden; Container übernehmen die Änderung beim nächsten Start",
         "backup_checksum": "Sicherungs-Prüfsumme {{sha256}}",
-        "export_created": "Laufzeitstand nach {{archive}} archiviert ({{bytes}} Bytes)"
+        "export_created": "Laufzeitstand nach {{archive}} archiviert ({{bytes}} Bytes)",
+        "restored": "Runtime aus {{archive}} wiederhergestellt"
       },
       "reconcile": {
         "planned_one": "{{probe}}: {{actions}} Aktion geplant",
@@ -1019,6 +1023,7 @@
       "system": {
         "backup": "Backup erstellen",
         "export": "Runtime exportieren",
+        "restore": "Runtime wiederherstellen",
         "restart": "NATS neu starten",
         "setup": "Einrichtung",
         "verify": "Installation prüfen"
@@ -1111,6 +1116,7 @@
         "backup": "Backup erstellt",
         "backup_download": "Backup heruntergeladen",
         "export": "Runtime exportiert",
+        "restore": "Runtime wiederhergestellt",
         "restart": "NATS neu gestartet",
         "setup": "Einrichtung ausgeführt",
         "update": "Stack aktualisiert",
@@ -1609,6 +1615,14 @@
       "unavailable.cause": "Der Docker-Socket ist nicht in den Backend-Container eingebunden.",
       "unavailable.action": "/var/run/docker.sock einbinden oder diese Aktion auf dem Server ausführen."
     },
+    "restore": {
+      "invalid_archive": "Das Archiv enthält keinen gültigen Laufzeit-Export. Wähle einen vollständigen Export mit einem aktiven Administratorkonto.",
+      "checksum_mismatch": "Die SHA-256-Prüfsumme stimmt nicht mit dem Archiv überein.",
+      "jetstream": "Das ist eine JetStream-Sicherung. Wähle einen Laufzeit-Export aus.",
+      "unsupported_version": "Diese Version kann das Archiv oder seine Datenbank nicht lesen.",
+      "too_large": "Das Archiv ist zu groß oder enthält zu viele Einträge.",
+      "failed": "Die Wiederherstellung ist fehlgeschlagen. Prüfe das Jobprotokoll."
+    },
     "runtime": {
       "incomplete": "Der Installationszustand unter runtime/ fehlt oder ist unvollständig.",
       "incomplete.cause": "Der Stack wurde in diesem Verzeichnis nie eingerichtet, oder das Backend kann ihn nicht lesen.",
@@ -1780,6 +1794,33 @@
       "export": "Laufzeit exportieren",
       "exportConfirmTitle": "Laufzeitverzeichnis exportieren?",
       "exportWarning": "Das Archiv enthält den CA-Schlüssel, alle Konten und alle Passwörter im Klartext. Es gehört an einen sicheren Ort und nicht in ein Ticket."
+    },
+    "restore": {
+      "title": "Laufzeitdaten wiederherstellen",
+      "source": "Laufzeit-Export",
+      "upload": "Datei hochladen",
+      "file": "Laufzeit-Export (.tar.gz)",
+      "preview": "Archiv prüfen",
+      "checking": "Archiv wird geprüft…",
+      "created": "Erstellt am",
+      "version": "Version und Commit",
+      "accounts": "NATS-Konten",
+      "users": "Webbenutzer",
+      "checksum": "SHA-256 des Archivs",
+      "caChanged": "Das Archiv verwendet eine andere CA",
+      "caTrust": "Damit sich alle Probes und der PRTG-Core wieder verbinden können, müssen sie der CA aus dem Archiv vertrauen.",
+      "expired": "Diese Vorschau ist nicht mehr gültig. Wähle das Archiv erneut aus.",
+      "busy": "Warte, bis die anderen Jobs beendet sind, und versuche es erneut.",
+      "change": "Archiv wechseln",
+      "run": "Wiederherstellen",
+      "confirmTitle": "Aktuelle Installation ersetzen?",
+      "replace": "Das Archiv ersetzt alle Schlüssel und Konten, das Probe-Inventar und die Datenbank der Weboberfläche.",
+      "restart": "Die Plattform sichert zuerst den aktuellen Stand. Danach werden alle abgemeldet und NATS startet neu.",
+      "confirmName": "Archivnamen zur Bestätigung eingeben",
+      "waiting": "Die Plattform stellt die Laufzeitdaten wieder her und startet neu…",
+      "signIn": "Melde dich mit einem Konto aus dem Archiv an und prüfe die Wiederherstellung unter Jobs.",
+      "timeout": "Der Neustart ließ sich nicht bestätigen. Prüfe die Jobs oder führe prtg-nats logs auf dem Server aus.",
+      "reload": "Neu laden"
     },
     "backups": {
       "title": "Vorhandene Archive",

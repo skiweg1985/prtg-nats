@@ -13,6 +13,17 @@
 	auto_https disable_redirects
 	admin off
 
+	# Proxy errors include the request even when the API is down. Redact
+	# the setup code here as well as in the HTTPS access log below.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Setup-Code delete
+			}
+		}
+	}
+
 	# A client that connects by address sends no server name - IP addresses
 	# are never sent as SNI - and TLS policies are chosen by server name.
 	# Without this, such a handshake fell through to a policy without client
@@ -120,7 +131,13 @@ https://{$WEB_FQDN}:{$WEB_HTTPS_PORT}, https://{$WEB_BIND_IP}:{$WEB_HTTPS_PORT} 
 
 	log {
 		output stdout
-		format console
+		# A restore preview leaves the setup code valid for confirmation.
+		format filter {
+			wrap console
+			fields {
+				request>headers>X-Setup-Code delete
+			}
+		}
 	}
 }
 

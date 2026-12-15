@@ -11,6 +11,8 @@ somebody notices.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -121,7 +123,12 @@ async def test_a_backup_that_was_not_running_is_not_started_by_the_cleanup(
     docker.running = False
     service = ProvisioningService(settings, docker)  # type: ignore[arg-type]
 
-    await service.backup_jetstream()
+    result = await service.backup_jetstream()
+
+    archive = Path(result.archive)
+    assert result.sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert result.size_bytes == archive.stat().st_size
+    assert Path(f"{archive}.sha256").read_text().split()[0] == result.sha256
 
     assert docker.stopped == 0
     assert docker.started == 0

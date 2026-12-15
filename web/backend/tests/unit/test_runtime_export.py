@@ -8,16 +8,23 @@ the archive. A CA key that is not in there is a fleet of probes to re-enrol.
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+from threading import Event
 
 import pytest
 
 from app.core.config import Settings
 from app.core.errors import NotFoundError
+from app.infrastructure.certificates import fingerprint_of_pem
 from app.infrastructure.docker import DockerAdapter
 from app.infrastructure.pki import Pki
 from app.services.provisioning import ProvisioningService
+from app.services.restore_staging import RestoreStaging
 
 # What no fresh image can recreate. Losing any one of these means an
 # installation that cannot come back.
@@ -82,6 +89,37 @@ def test_the_export_does_not_contain_itself(
     assert not [name for name in names if name.startswith("runtime/archive")]
 
 
+def test_manifest_and_snapshot_include_committed_wal_pages(
+    settings: Settings, provisioning: ProvisioningService
+) -> None:
+    _initialised(settings, provisioning)
+    settings.git_commit = "abcdef0"
+    settings.git_version = "v0.1.0"
+    (settings.runtime_dir / "restore-staging").mkdir()
+    live = sqlite3.connect(settings.runtime_dir / "web.db")
+    try:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("CREATE TABLE web_user (id INTEGER)")
+        live.execute("INSERT INTO web_user VALUES (1)")
+        live.commit()
+        with tarfile.open(provisioning.export_runtime().archive, "r:gz") as bundle:
+            assert "runtime/web.db-wal" not in bundle.getnames()
+            assert "runtime/web.db-shm" not in bundle.getnames()
+            assert "runtime/restore-staging" not in bundle.getnames()
+            manifest = json.load(bundle.extractfile("prtg-nats-export.json"))
+            assert manifest["format_version"] == 1
+            assert manifest["git_commit"] == settings.git_commit
+            assert manifest["app_version"] == settings.git_version
+            assert manifest["created_at"].endswith("Z")
+            assert manifest["probe_count"] == manifest["account_count"] == 1
+            assert manifest["web_user_count"] == 1
+            assert manifest["ca_sha256"] == fingerprint_of_pem(
+                (settings.cert_dir / "ca.pem").read_text()
+            )
+    finally:
+        live.close()
+
+
 def test_the_checksum_beside_the_archive_matches_it(
     settings: Settings, provisioning: ProvisioningService, template_dir: Path
 ) -> None:
@@ -95,6 +133,45 @@ def test_the_checksum_beside_the_archive_matches_it(
     recorded = Path(f"{archive}.sha256").read_text(encoding="utf-8").split(" ", 1)[0]
     assert recorded == result.sha256
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == result.sha256
+
+
+def test_export_during_a_write_restores_a_consistent_database(
+    settings: Settings, provisioning: ProvisioningService, runtime_web_database: Path
+) -> None:
+    _initialised(settings, provisioning)
+    writing = Event()
+    finish = Event()
+
+    def writer() -> None:
+        insert = (
+            "INSERT INTO setting(key, value, created_at, updated_at) "
+            "VALUES (?, zeroblob(?), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        )
+        with closing(sqlite3.connect(runtime_web_database)) as live:
+            live.execute("PRAGMA journal_mode=WAL")
+            live.execute(insert, ("committed", 4096))
+            live.commit()
+            live.execute(insert, ("pending", 4194304))
+            writing.set()
+            assert finish.wait(timeout=30)
+            live.commit()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(writer)
+        try:
+            assert writing.wait(timeout=10)
+            archive = provisioning.export_runtime()
+        finally:
+            finish.set()
+        future.result()
+    staging = RestoreStaging(settings)
+    with staging.workspace() as work:
+        staging.inspect(Path(archive.archive), work)
+        with closing(sqlite3.connect(work / "runtime" / "web.db")) as restored:
+            assert restored.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert restored.execute("SELECT key FROM setting").fetchall() == [
+                ("committed",)
+            ]
 
 
 def test_backups_are_listed_newest_first_with_their_kind(

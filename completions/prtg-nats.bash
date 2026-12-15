@@ -11,8 +11,8 @@
 
 _prtg_nats_commands='backup ca-info ca-path ca-show completion config help init
 install-mpp iperf-server logs mpp-info overlay probe renew-certificate
-reset-admin-password restart self sensor setup setup-code ssh-key start status
-stop update user verify'
+reset-admin-password restart restore self sensor setup setup-code ssh-key
+start status stop update user verify'
 
 # Old names: still accepted, but no longer suggested. They stand here so the
 # drift check in tests/check-static.sh knows them and does not wrongly report
@@ -109,6 +109,13 @@ _prtg_nats() {
   else
     subcommand="${COMP_WORDS[2]:-}"
     case "${COMP_WORDS[1]}" in
+      restore)
+        if [[ "${COMP_CWORD}" -eq 2 ]]; then
+          compopt -o filenames
+          mapfile -t COMPREPLY < <(compgen -f -- "${current}")
+        fi
+        return 0
+        ;;
       probe)
         case "${COMP_CWORD}" in
           2)

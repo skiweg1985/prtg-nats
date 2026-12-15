@@ -187,6 +187,25 @@ def settings(project_dir: Path) -> Iterator[Settings]:
 
 
 @pytest_asyncio.fixture
+async def runtime_web_database(settings: Settings) -> Path:
+    """A closed, migrated database in the volume, ready to archive or damage."""
+    from app.persistence.schema import ensure_schema
+    from app.services.auth import AuthService
+
+    settings.database_url = ""
+    engine = session_module.create_engine(settings)
+    try:
+        await ensure_schema(engine)
+        async with async_sessionmaker(engine).begin() as session:
+            await AuthService(session, settings).create_initial_administrator(
+                "admin", "correct-horse-battery"
+            )
+    finally:
+        await engine.dispose()
+    return settings.runtime_dir / "web.db"
+
+
+@pytest_asyncio.fixture
 async def session_factory(
     settings: Settings,
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:

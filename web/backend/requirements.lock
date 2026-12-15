@@ -865,6 +865,10 @@ python-dotenv==1.2.4 \
     # via
     #   pydantic-settings
     #   uvicorn
+python-multipart==0.0.34 \
+    --hash=sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a \
+    --hash=sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91
+    # via prtg-nats-web (pyproject.toml)
 python-ulid==4.1.0 \
     --hash=sha256:46992012f74638f286fcaff33904ba2510e51d9018b73af8c3f9b65014d52c1b \
     --hash=sha256:7991ae0b139eed37fd843be81d561c56ec2c7544ef78262a401cd1a31bc41021

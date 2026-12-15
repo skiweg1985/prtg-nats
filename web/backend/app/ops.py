@@ -284,6 +284,50 @@ async def _cmd_backup(_: argparse.Namespace) -> None:
     print("Copy it to protected backup storage; backups/ is excluded from Git.")
 
 
+async def _cmd_restore(args: argparse.Namespace) -> None:
+    from datetime import UTC, datetime
+
+    from app.infrastructure.docker import DockerAdapter
+    from app.services.restore_staging import exclusive
+    from app.services.runtime_restore import Pending, RuntimeRestore
+
+    settings = _settings()
+    docker = DockerAdapter(settings.docker_socket)
+    restore = RuntimeRestore(settings, docker)
+    runtime = settings.runtime_dir.resolve()
+    print(f"Target runtime: {runtime}")
+    # A missing volume can leave the shell pointing at an empty directory in
+    # the checkout. --yes confirms the source, never this choice of target.
+    markers = ("certs/ca.pem", "private/ca-key.pem", "conf/nats-server.conf")
+    if not args.force and any(
+        not (runtime / name).is_file() or not (runtime / name).stat().st_size
+        for name in markers
+    ):
+        _fail("incomplete target installation; check the runtime volume or use --force")
+    with exclusive(runtime):
+        if docker.available and await docker.web_api_running():
+            _fail("stop web-api before restoring the runtime from the console")
+        with restore.staging.workspace() as work:
+            staged = restore.staging.inspect(args.archive, work)
+            print(staged.preview.model_dump_json(indent=2))
+            if (
+                not args.yes
+                and input("Type the archive name to restore: ")
+                != staged.preview.archive
+            ):
+                _fail("archive name did not match; restore cancelled")
+            restore.prepare(
+                staged.upload_id,
+                Pending(
+                    preview=staged.preview,
+                    actor="console",
+                    started_at=datetime.now(UTC),
+                ),
+            )
+        await restore.settle()
+        print("Runtime restored. A safety export is in backups/.")
+
+
 async def _cmd_export_tool(args: argparse.Namespace) -> None:
     """Emit a signed tool envelope for the legacy shell deployment path."""
     from app.core.errors import RuntimeStateError
@@ -634,6 +678,16 @@ def main(argv: list[str] | None = None) -> None:
 
     commands.add_parser("renew-certificate", help="renew the server certificate")
     commands.add_parser("backup", help="create a consistent JetStream backup")
+    restore = commands.add_parser(
+        "restore", help="restore a runtime export with web-api stopped"
+    )
+    restore.add_argument("archive", type=Path)
+    restore.add_argument(
+        "--yes", action="store_true", help="skip the archive name prompt"
+    )
+    restore.add_argument(
+        "--force", action="store_true", help="allow an uninitialised target runtime"
+    )
 
     export_tool = commands.add_parser(
         "export-tool", help="emit one signed managed-tool envelope"
@@ -739,6 +793,7 @@ def main(argv: list[str] | None = None) -> None:
         "verify": _cmd_verify,
         "renew-certificate": _cmd_renew_certificate,
         "backup": _cmd_backup,
+        "restore": _cmd_restore,
         "export-tool": _cmd_export_tool,
         "check-tool": _cmd_check_tool,
         "tool-policy": _cmd_tool_policy,

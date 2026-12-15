@@ -199,7 +199,16 @@ expired, or it reported a gap within the last day.
 Container health checks, the PRTG sensors that watch NATS and JetStream, the
 fleet check and the log paths are collected in [Monitoring](monitoring.md).
 
-## JetStream backup
+## Backup
+
+Open **Infrastructure → Maintenance** as an administrator. Choose **Export
+runtime** to back up the installation or **Back up JetStream** to save the
+message store. Wait for the job to finish, then return to **Existing
+archives** and download the file. Keep the archive and its SHA-256 checksum
+in protected storage off the server. Save the site settings in `.env`
+separately.
+
+### JetStream backup
 
 ```bash
 sudo ./prtg-nats backup
@@ -207,10 +216,15 @@ sudo ./prtg-nats backup
 
 The command briefly stops a running NATS, archives the volume consistently,
 creates a SHA-256 checksum and starts the container again. Copy archive and
-checksum from `backups/` into the protected backup storage afterwards. The web
-interface offers the same backup as a job on the maintenance page (Infrastructure → Maintenance).
+checksum from `backups/` into protected backup storage afterwards.
 
-## Runtime export
+For new JetStream backups and all runtime exports, the `.sha256` file covers
+the compressed archive as downloaded. Older JetStream backups instead hashed
+the uncompressed tar stream. For those, compare the output of
+`gzip -dc ARCHIVE.tar.gz | sha256sum` with the stored digest. Neither kind of
+JetStream backup can be used as a runtime export.
+
+### Runtime export
 
 The JetStream backup covers message data. It does not cover the part that
 cannot be rebuilt: the CA and its key, the certificates, the NATS accounts,
@@ -220,18 +234,16 @@ and it matters more than the JetStream backup - an endpoint stores only the
 SHA-256 of its credentials, so if `runtime/iperf/` is lost the only way back
 is a new password on every endpoint and every probe that uses it.
 
-`runtime/` lives in the `prtg-nats-runtime` volume, not on a host path, so
-"copy the directory" is not the answer any more:
+The job writes `prtg-nats-runtime-<timestamp>.tar.gz` and its checksum into
+`backups/` in the `prtg-nats-runtime` volume. The
+[API](../reference/api.md) offers the same job at `POST /api/v1/system/export`.
+`GET /api/v1/system/backups` lists each archive with its full checksum and
+download link. The download contains the archive alone.
 
-```bash
-curl -sS --cacert nats-ca.pem -b cookies https://HOST/api/v1/system/export -X POST
-```
-
-The maintenance page offers the same as a job. Both write
-`prtg-nats-runtime-<timestamp>.tar.gz` plus its checksum into the volume, and
-`GET /api/v1/system/backups` lists what is there with a download link for
-each. **Download it.** An export that only exists inside the volume it is
-protecting protects nothing.
+New exports include a consistent SQLite snapshot and a `prtg-nats-export.json`
+manifest beside `runtime/`. It records the format, build, database revision,
+UTC time, probe and account counts, web user count and CA fingerprint. The
+archive excludes `backups/`, `archive/` and temporary restore files.
 
 The download needs `system.restart`, not `system.read`: the archive contains
 the CA key and every NATS password, so fetching one is disclosure and is
@@ -239,8 +251,69 @@ audited as such.
 
 ## Restore
 
-A restore overwrites live key material, so it is deliberately manual - there
-is no button for it. Into a replacement volume, never over a running one:
+Use a trusted **runtime export**. A JetStream backup contains message data
+and cannot restore the installation. Verify the SHA-256 checksum against
+the copy you kept with the export. For a stored export or a console restore,
+the preview checks `ARCHIVE.tar.gz.sha256` automatically if present. Both
+web restore paths require a valid web database with an active administrator.
+
+### From Maintenance
+
+1. Open **Infrastructure → Maintenance** as an administrator. Under
+   **Restore the runtime**, select a saved export or upload the file. Choose
+   **Preview archive** and check its date, version, counts and CA fingerprint.
+   If the CA changes, every probe, the PRTG core and your browser must trust
+   the CA from the export.
+2. Wait for all other jobs to finish. Choose **Restore** and type the exact
+   archive name to confirm. This replaces keys, accounts, the probe inventory
+   and the web database. A preview expires after an hour, another preview or
+   an API restart.
+3. The interface disconnects. The API takes a safety export, stops NATS and
+   the proxy, replaces the runtime, migrates SQLite and starts the services.
+   It keeps `backups/` and `archive/`. If activation fails, the API puts the
+   previous files back. The job and audit log record the result.
+4. Everyone is signed out. Sign in with an account from the export and check
+   **Jobs**, NATS health and probe connections. Archived sessions and queued
+   jobs do not resume. If the sign-in screen does not return, check the
+   browser's certificate trust and run `sudo ./prtg-nats logs`.
+
+The [restore API](../reference/api.md#restore-a-runtime-export) also accepts
+exports made before the manifest was introduced. Allow room in the runtime
+volume for the staged files, the live installation and the safety export.
+
+### On a rebuilt server
+
+Run `sudo ./prtg-nats setup` with the original site settings. Open the web
+interface and choose **Restore from backup** instead of creating an
+administrator. Enter the setup code printed on the host and upload an export
+with an active administrator. Check the preview and confirm as above. The CA
+from the archive replaces the temporary CA on the new server. After restart,
+sign in with an account from that archive.
+
+### If the interface will not start
+
+Stop the API, leaving the NATS container in place. Run the
+[recovery command](../reference/cli.md#restore-a-runtime-export) from the
+installation directory. Check the target and preview, then type the archive
+name without its path. Start the stack after the restore succeeds:
+
+```bash
+sudo docker compose stop web-api
+sudo ./prtg-nats restore /path/to/ARCHIVE.tar.gz
+sudo ./prtg-nats start
+```
+
+The command refuses a running API. It uses a one-off API container and takes
+the same safety export and performs the same rollback as the interface.
+Only this offline path can recover a legacy export that has neither a
+manifest nor a web database. Run `sudo ./prtg-nats setup-code` after
+starting the stack and create the first administrator in the interface.
+Archived setup codes are never reactivated.
+
+### Last resort: a new volume
+
+As a last resort, with the stack down, extract a verified export into a new
+volume. Keep the original until the restored installation has been tested:
 
 ```bash
 docker compose down
@@ -249,10 +322,8 @@ docker run --rm -v prtg-nats-runtime-restored:/target -v "$PWD:/source:ro" \
   busybox:1.37.0-musl sh -c 'tar -xzf /source/ARCHIVE.tar.gz -C /tmp && cp -a /tmp/runtime/. /target/'
 ```
 
-Then point the stack at it - either rename the volume or set the source in
-`compose.yaml` - and bring it up. Verify the checksum against the `.sha256`
-file before any of this, and keep the original volume untouched until the
-restored installation has been tested end to end.
+Set the runtime volume name in `compose.yaml` to the new volume and bring the
+stack up. This manual procedure bypasses validation and automatic rollback.
 
 The former `test-persistence` command was retired without replacement: the
 container health check already proves JetStream is serving, and the backup
@@ -626,9 +697,9 @@ restoring the runtime archive the update took as its first step, from
 The same holds for the NATS server between release lines. An update that
 moves NATS to a newer line - 2.10 to 2.15, for example - lets it write its
 JetStream store in that line's format, and going back to the older image is
-not tested. That is what the `prtg-nats backup` before every update is for:
-restore it, as described under [Restore](#restore), rather than starting an
-older NATS against a newer store.
+not tested. Keep a [JetStream backup](#jetstream-backup) from before the
+update rather than starting an older NATS against a newer store. Restoring
+a runtime export does not roll back the JetStream volume.
 
 ```bash
 docker compose logs web-api
