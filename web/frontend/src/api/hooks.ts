@@ -29,6 +29,7 @@ import type {
   JobDetail,
   JobEvent,
   JobSummary,
+  LiveStatus,
   NatsAccount,
   ObservedState,
   Overlay,
@@ -73,6 +74,7 @@ export const keys = {
   probe: (id: string) => ['probes', id] as const,
   probePlan: (id: string) => ['probes', id, 'plan'] as const,
   probeInterfaces: (id: string) => ['probes', id, 'wireless-interfaces'] as const,
+  probeLiveStatus: (id: string) => ['probes', id, 'status'] as const,
   sensorJobs: (id: string, sensor: string) => ['probes', id, 'sensor-jobs', sensor] as const,
   sensors: ['sensors'] as const,
   sensor: (name: string) => ['sensors', name] as const,
@@ -1018,6 +1020,20 @@ export function useRemoveSensorFromProbe() {
     mutationFn: ({ probeId, sensor }: { probeId: string; sensor: string }) =>
       api.post<JobAccepted>(`/probes/${probeId}/sensors/${sensor}/remove`),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['jobs'] }),
+  })
+}
+
+export function useProbeLiveStatus(id: string | undefined) {
+  return useQuery({
+    queryKey: keys.probeLiveStatus(id ?? ''),
+    queryFn: () => api.get<LiveStatus>(`/probes/${id}/status`),
+    enabled: Boolean(id),
+    // Asked of the probe on every look, never cached: the path it reports
+    // changes within a minute when a site loses its uplink. One answer per
+    // visit, no polling - "Neu messen" is there for a second one.
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
   })
 }
 

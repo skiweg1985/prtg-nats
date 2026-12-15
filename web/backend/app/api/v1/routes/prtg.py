@@ -131,6 +131,7 @@ class PrtgNameOut(ApiModel):
     object_id: str | None
     enrollment_name: str | None
     name_in_prtg: str | None
+    status_in_prtg: str | None = None
     differs: bool
 
 
@@ -154,6 +155,7 @@ def _name_out(name: PrtgName) -> PrtgNameOut:
         object_id=name.object_id,
         enrollment_name=name.enrollment_name,
         name_in_prtg=name.name_in_prtg,
+        status_in_prtg=name.status_in_prtg,
         differs=name.differs,
     )
 

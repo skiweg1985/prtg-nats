@@ -138,6 +138,7 @@ comes back up, so its status passes through `detached` on the way. See
 | `GET /probes/{id}` | detail with sensors and deviations; `inventory.prtg_object_id` is the PRTG link |
 | `PATCH /probes/{id}` | display name, notes, labels, the PRTG tick |
 | `POST /probes/{id}/refresh` | ask this probe now, synchronously |
+| `GET /probes/{id}/status` | path, system and MPP service, asked live - see below |
 | `GET`/`PUT /probes/{id}/desired-state` | what should be true - no UI, for automation |
 
 Two deviation kinds cover states a green job hides: `interface_missing` (a
@@ -188,6 +189,18 @@ that probe's own error code rather than with a count.
 `POST /probes/actions/refresh` is a job where `POST /probes/{id}/refresh` is
 synchronous. One round trip is worth holding a request open for; a dozen over
 SSH is not.
+
+`GET /probes/{id}/status` asks the probe with the helper's `probe-status`
+(helper 23) and stores nothing. The platform passes the NATS address and,
+where `PRTG_CORE_IP` is set, the core's probe adapter; the probe measures the
+one its installed package dials, the core for prtgmpprobe 4.x and NATS for
+3.x, over the path it uses right now. The answer has three parts: `path` (the
+target, `reachable`, `rtt_ms`, the overlay's mode and tunnel, `via_hub`, and
+the watcher's last look at the direct path in `direct_ok` and
+`direct_checked_at`), `system` (OS, uptime, load, memory, disk, temperature,
+clock) and `service` (state, how long it has run, restarts, memory, and the
+last journal lines with their syslog priority). A field the probe cannot
+report is `null`. A helper below 23 answers `probe.helper_outdated`.
 
 `GET /probes` never contacts a probe. An unreachable host must not make the
 list slow, and every row reports its own freshness.
@@ -315,8 +328,9 @@ here except the link.
 | `PUT /probes/{id}/prtg-link` | `probe.update` | `{"object_id": "2041"}` - checked against PRTG and against the other links, then stored in the inventory. Audited as `probe.prtg_link` |
 | `DELETE /probes/{id}/prtg-link` | `probe.update` | remove the link. Audited as `probe.prtg_unlink` |
 
-A name answer carries `state`, `object_id`, `enrollment_name`, `name_in_prtg`
-and `differs`. Not knowing the name is not an error and answers 200 with one
+A name answer carries `state`, `object_id`, `enrollment_name`, `name_in_prtg`,
+`status_in_prtg` (PRTG's own word for the probe's connection, such as
+`CONNECTED` or `PENDING_APPROVAL`) and `differs`. Not knowing the name is not an error and answers 200 with one
 of these states: `not_configured` (no core URL or no token), `not_linked`,
 `unreachable` (no answer, TLS failed, or an unexpected answer), `rejected`
 (the core refused the token) or `not_found` (PRTG has no probe with that id

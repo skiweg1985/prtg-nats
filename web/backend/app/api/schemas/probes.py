@@ -246,3 +246,65 @@ class ReconciliationPlanOut(ApiModel):
     actions: list[PlannedActionOut]
     restarts_service: bool
     is_empty: bool
+
+
+# --- Live status ------------------------------------------------------------
+
+
+class PathStatusOut(ApiModel):
+    kind: Literal["core", "nats"] | None
+    host: str | None
+    port: int | None
+    protocol: str | None
+    reachable: bool | None
+    rtt_ms: int | None
+    overlay_mode: str
+    overlay_address: str | None
+    overlay_endpoint: str | None
+    overlay_interface_up: bool
+    handshake_age: int | None
+    via_hub: bool
+    direct_ok: bool | None
+    direct_checked_at: datetime | None
+
+
+class SystemStatusOut(ApiModel):
+    hostname: str | None
+    addresses: list[str]
+    os: str | None
+    kernel: str | None
+    arch: str | None
+    cpus: int | None
+    uptime_seconds: int | None
+    load: list[float]
+    memory_total_kb: int | None
+    memory_available_kb: int | None
+    disk_total_kb: int | None
+    disk_used_kb: int | None
+    temperature_celsius: float | None
+    time_synced: bool | None
+
+
+class JournalLineOut(ApiModel):
+    at: datetime
+    priority: int | None
+    message: str
+
+
+class ServiceStatusOut(ApiModel):
+    package_version: str | None
+    state: str | None
+    substate: str | None
+    active_seconds: int | None
+    restarts: int | None
+    memory_bytes: int | None
+    journal: list[JournalLineOut]
+
+
+class LiveStatusOut(ApiModel):
+    """The probe page's connection, system and service cards, asked live."""
+
+    measured_at: datetime
+    path: PathStatusOut
+    system: SystemStatusOut
+    service: ServiceStatusOut

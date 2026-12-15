@@ -28,6 +28,7 @@ from app.api.schemas.probes import (
     DesiredStateIn,
     DesiredStateOut,
     DeviationOut,
+    LiveStatusOut,
     ManagementRouteOut,
     MppUpgradeIn,
     ObservedStateOut,
@@ -864,6 +865,21 @@ async def unenroll_probe(
         status=job.status.value,
         events_url=f"/api/v1/jobs/{job.id}/events",
     )
+
+
+@router.get("/{probe_id}/status", response_model=LiveStatusOut)
+async def read_live_status(
+    probe_id: str,
+    probes: ProbeServiceDep,
+    _: Annotated[object, Depends(require_permission(Permission.PROBE_READ))],
+) -> LiveStatusOut:
+    """Path to the hub and the core, system figures and the MPP service.
+
+    Synchronous like the refresh: one short round trip, read while somebody
+    looks at the page. Nothing is stored, so there is nothing to audit.
+    """
+    record = await probes.get_record(probe_id)
+    return LiveStatusOut.model_validate(await probes.live_status(record.nats_username))
 
 
 @router.get(

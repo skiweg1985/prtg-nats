@@ -66,6 +66,7 @@ import {
 } from 'lucide-react'
 import { PermissionGate, useAuth } from '@/app/providers'
 import { DeployDialog } from '@/features/deployments/DeployDialog'
+import { LiveStatusCards } from '@/features/probes/LiveStatus'
 import { PrtgNameRow } from '@/features/probes/PrtgName'
 import { PackageUpdateBadge } from '@/features/probes/PackageUpdateBadge'
 import { probeName } from '@/features/probes/probeName'
@@ -581,6 +582,10 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
       {/* Two columns only where a half-width card still holds a row with its
           actions on one line. */}
       <div className="grid gap-4 xl:grid-cols-2">
+        {/* First, because it answers what the page is opened for: which way
+            the probe measures right now, and whether that works. */}
+        <LiveStatusCards probeId={summary.id} />
+
         <Card title={t('probes.identity')}>
           <dl>
             {/* The account belongs to this probe and nothing else, so it is
