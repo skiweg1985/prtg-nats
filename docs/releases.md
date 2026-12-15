@@ -1,7 +1,7 @@
 ---
 title: Releases
 role: maintainer
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Releases
@@ -128,6 +128,13 @@ always moves to the head of that branch, not to a tag:
   every update.
 - An installation that follows `dev` is a test installation. It gets the test
   versions and everything merged between them.
+
+The dialog that starts an update shows the `CHANGELOG.md` sections the
+branch tip has above the installed version. The changelog section is
+therefore what operators read before they update: write it for them, not
+for the people who reviewed the pull requests. An installation whose
+version the branch's changelog does not name - one that followed `dev` past
+test versions a release has since merged - sees no notes.
 
 To roll out, open *Updates* in the interface and start the update - the same
 steps as under

@@ -34,6 +34,7 @@ from app.api.schemas.system import (
     NatsStateOut,
     SiteSettingsOut,
     StackCommitOut,
+    StackReleaseNoteOut,
     StackUpdateRequest,
     StackVersionOut,
     SystemStatusOut,
@@ -50,7 +51,11 @@ from app.infrastructure.nats import NatsServerState
 from app.persistence.models.jobs import Job
 from app.services.jobs import JobRequest, ResourceRef
 from app.services.provisioning import ProvisioningService
-from app.services.stack_update import StackUpdateService
+from app.services.stack_update import (
+    StackUpdateService,
+    installed_version,
+    release_notes,
+)
 from app.services.system import SystemService, SystemStatus
 from app.workers.handlers import stack_update as stack_update_handler
 from app.workers.handlers import system_actions
@@ -517,6 +522,20 @@ async def stack_version(
     checkout = cached.checkout_commit if cached else ""
     remote = cached.remote_commit if cached else ""
     reachable = cached.reachable if cached else False
+    state = service.state(
+        running=running, checkout=checkout, remote=remote, reachable=reachable
+    )
+    # Only while there is something to install. A rebuild counts: the checkout
+    # it builds is the branch tip, so the stored changelog is its changelog.
+    notes = (
+        release_notes(
+            cached.changelog,
+            installed=installed_version(settings.git_version)
+            or cached.checkout_version,
+        )
+        if cached and state in ("update_available", "rebuild_pending")
+        else []
+    )
 
     return StackVersionOut(
         running_commit=running,
@@ -527,12 +546,7 @@ async def stack_version(
         # What was actually found beats what was configured: an installation
         # with no branch pinned still has one, and it is the checkout's.
         branch=(cached.branch if cached else "") or settings.update_branch,
-        state=service.state(
-            running=running,
-            checkout=checkout,
-            remote=remote,
-            reachable=reachable,
-        ),
+        state=state,
         reachable=reachable,
         error=cached.error if cached else "",
         commits=[
@@ -542,6 +556,10 @@ async def stack_version(
                 date=str(entry.get("date", "")),
             )
             for entry in (cached.commits if cached else [])
+        ],
+        release_notes=[
+            StackReleaseNoteOut(version=note.version, title=note.title, body=note.body)
+            for note in notes
         ],
         checked_at=cached.checked_at if cached else None,
         last_update_at=last_update.finished_at if last_update else None,
@@ -562,8 +580,9 @@ async def check_for_update(
 ) -> StackVersionOut:
     """Ask the repository now instead of waiting for the next pass.
 
-    Read-only on the checkout - `git ls-remote` writes nothing - which is what
-    makes this safe to leave behind a plain read permission.
+    It never moves the checkout - the branch tip is fetched into a private
+    ref at most, for its release notes - which is what makes this safe to
+    leave behind a plain read permission.
     """
     service = StackUpdateService(settings, docker)
     readiness = await service.readiness()

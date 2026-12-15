@@ -545,6 +545,16 @@ class StackCommitOut(ApiModel):
     date: str
 
 
+class StackReleaseNoteOut(ApiModel):
+    """One CHANGELOG.md section an update would bring."""
+
+    version: str
+    # The heading without its marker: "0.2.0 - minor release (2027-01-10)".
+    title: str
+    # Markdown, as the changelog has it.
+    body: str
+
+
 class StackVersionOut(ApiModel):
     """Which version is where, and what may be done about it.
 
@@ -572,6 +582,9 @@ class StackVersionOut(ApiModel):
     reachable: bool
     error: str
     commits: list[StackCommitOut]
+    # The changelog sections between the installed version and the branch
+    # tip, newest first. Empty when no release lies in between.
+    release_notes: list[StackReleaseNoteOut]
     checked_at: datetime | None
     # When this installation was last updated from the interface, and to what.
     # The question "since when" is the one still open once the state reads

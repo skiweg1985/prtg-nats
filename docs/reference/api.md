@@ -116,8 +116,16 @@ because nothing has changed in months. Empty on one that has only ever been
 updated from the host, because nothing here recorded those.
 
 The answer comes from a cache the background check refreshes hourly; the check
-endpoint forces a fresh look. Both need `system.read`, because reading it is
-`git ls-remote` and writes nothing.
+endpoint forces a fresh look. Both need `system.read`: the check asks the
+branch with `git ls-remote` and fetches a new tip only into a private ref,
+never moving the checkout.
+
+`release_notes` lists the `CHANGELOG.md` sections the branch tip has above
+the installed version, newest first, each with its `version`, `title` and
+Markdown `body`. The installed version is the one `running_version` names, or
+the newest the checkout's changelog lists when the image carries no stamp.
+The list is empty when no release lies in between - an installation that
+follows `dev` usually moves past commits nobody released yet.
 
 `POST /system/update` takes an optional `mode`. The default, `update`, fetches
 and moves the checkout to the branch tip before building. `rebuild` builds and

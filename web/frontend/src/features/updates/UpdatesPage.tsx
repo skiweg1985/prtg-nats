@@ -11,10 +11,11 @@ import {
   useStackVersion,
   useStartUpdate,
 } from '@/api/hooks'
-import type { StackVersion } from '@/api/types'
+import type { StackReleaseNote, StackVersion } from '@/api/types'
 import { PermissionGate } from '@/app/providers'
 import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import { JobSteps, LiveLog } from '@/components/ui/JobProgress'
+import { Markdown } from '@/components/ui/Markdown'
 import {
   Badge,
   Banner,
@@ -321,15 +322,26 @@ function ActionCard({
   // a button beside a commit list is too little for that.
   const [confirming, setConfirming] = useState<'update' | 'rebuild' | null>(null)
 
+  const warning =
+    confirming === 'update'
+      ? `${t('updates.confirm.body', { count: data.commits.length })} ${t('updates.what_happens')}`
+      : t('updates.what_happens')
+  const notes = data.release_notes
   const dialog = confirming && (
     <ConfirmDialog
       title={t(
         confirming === 'update' ? 'updates.confirm.title' : 'updates.confirm.rebuildTitle',
       )}
+      size={notes.length > 0 ? 'lg' : undefined}
       body={
-        confirming === 'update'
-          ? `${t('updates.confirm.body', { count: data.commits.length })} ${t('updates.what_happens')}`
-          : t('updates.what_happens')
+        notes.length > 0 ? (
+          <>
+            <ReleaseNotes notes={notes} />
+            <Banner tone="warn">{warning}</Banner>
+          </>
+        ) : (
+          warning
+        )
       }
       confirmLabel={t(confirming === 'update' ? 'updates.confirm.action' : 'updates.rebuild')}
       cancelLabel={t('common.cancel')}
@@ -411,6 +423,27 @@ function ActionCard({
       </Card>
       {dialog}
     </>
+  )
+}
+
+/** The changelog sections the update brings, newest first. Scrolls on its
+    own so the buttons below stay in view however long the notes are. */
+function ReleaseNotes({ notes }: { notes: StackReleaseNote[] }) {
+  const { t } = useTranslation()
+  return (
+    <section aria-labelledby="release-notes-title">
+      <h3 id="release-notes-title" className="text-ink mb-2 text-sm font-semibold">
+        {t('updates.release_notes')}
+      </h3>
+      <div className="border-rule rounded-inset max-h-80 space-y-5 overflow-y-auto border p-4">
+        {notes.map((note) => (
+          <article key={note.version}>
+            <h4 className="text-ink mb-1 text-sm font-semibold">{note.title}</h4>
+            <Markdown relativeLinksAsText>{note.body}</Markdown>
+          </article>
+        ))}
+      </div>
+    </section>
   )
 }
 

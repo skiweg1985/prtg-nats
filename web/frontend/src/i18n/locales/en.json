@@ -1723,6 +1723,7 @@
     "check_now": "Check now",
     "progress": "Progress",
     "changes": "What is new",
+    "release_notes": "Release notes",
     "no_changes": "Nothing new on the update channel",
     "install": "Install the update",
     "running": "Running",
