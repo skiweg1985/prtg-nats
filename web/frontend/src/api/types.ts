@@ -901,7 +901,10 @@ export interface OverlayPeer {
    * when the tunnel may be used, this says whether it is being used.
    */
   last_state: string | null
-  /** When the probe last confirmed that state, ISO 8601 in UTC. */
+  /**
+   * When that state was last confirmed (ISO 8601, UTC). null where it never
+   * was - a state from before the field existed, or one nobody has seen since.
+   */
   last_state_at: string | null
 }
 

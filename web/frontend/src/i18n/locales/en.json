@@ -1301,6 +1301,7 @@
       "offWarning": "Switching a probe off goes over its ordinary address. A probe that does not answer there is refused rather than left unreachable.",
       "removeBody_one": "Take {{count}} probe off the overlay. It keeps reaching this installation the ordinary way.",
       "removeBody_other": "Take {{count}} probes off the overlay. They keep reaching this installation the ordinary way.",
+      "asOfUnknown": "As of unknown",
       "columns": {
         "probe": "Probe",
         "address": "Overlay address",
@@ -1335,6 +1336,12 @@
         "mode": "Change mode",
         "refresh": "Refresh",
         "remove": "Remove from overlay"
+      },
+      "job": {
+        "running": "The job is running.",
+        "failed": "The job failed.",
+        "partial": "The job failed for some probes.",
+        "open": "Open the job"
       },
       "disabled": {
         "title": "The overlay is off for this installation",

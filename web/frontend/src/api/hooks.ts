@@ -634,6 +634,30 @@ export function useOverlayRefresh() {
   })
 }
 
+/**
+ * The job an overlay action started, followed until it ends.
+ *
+ * The actions answer with a 202 before the job has touched a probe, so the
+ * refresh on that answer still shows the old state. The end of the job is the
+ * earliest moment the list can be right, so the overlay is asked again then.
+ */
+export function useOverlayJob(id: string | null) {
+  const client = useQueryClient()
+  const job = useJob(id ?? undefined, {
+    refetchInterval: (query) =>
+      query.state.data && isTerminalJob(query.state.data.status) ? false : 2000,
+  })
+  const ended = job.data != null && isTerminalJob(job.data.status)
+  useEffect(() => {
+    if (ended) invalidateOverlay(client)
+  }, [ended, id, client])
+  return job
+}
+
+function isTerminalJob(status: JobSummary['status']): boolean {
+  return ['successful', 'failed', 'cancelled', 'partially_successful'].includes(status)
+}
+
 function invalidateOverlay(client: ReturnType<typeof useQueryClient>) {
   void client.invalidateQueries({ queryKey: keys.overlay })
   void client.invalidateQueries({ queryKey: keys.probes })
