@@ -1,0 +1,139 @@
+"""A refused export must not write through a link or outside its workspace."""
+
+from __future__ import annotations
+
+import io
+import sqlite3
+import tarfile
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from app.core.config import Settings
+from app.core.errors import (
+    ConflictError,
+    RestoreInvalidError,
+    RestoreTooLargeError,
+    RestoreUnsupportedError,
+)
+from app.infrastructure.docker import DockerAdapter
+from app.services.provisioning import ProvisioningService
+from app.services.restore_staging import RestoreStaging, exclusive
+from app.services.runtime_export import MANIFEST
+
+
+def _file(bundle: tarfile.TarFile, name: str, data: bytes = b"example") -> None:
+    member = tarfile.TarInfo(name)
+    member.size = len(data)
+    bundle.addfile(member, io.BytesIO(data))
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("runtime/../escape", tarfile.REGTYPE),
+        ("runtime/./escape", tarfile.REGTYPE),
+        ("/runtime/escape", tarfile.REGTYPE),
+        ("runtime//escape", tarfile.REGTYPE),
+        ("outside", tarfile.REGTYPE),
+        ("runtime/link", tarfile.SYMTYPE),
+        ("runtime/link", tarfile.LNKTYPE),
+        ("runtime/device", tarfile.CHRTYPE),
+        ("runtime/device", tarfile.BLKTYPE),
+        ("runtime/pipe", tarfile.FIFOTYPE),
+        ("runtime/existing", tarfile.REGTYPE),
+        ("runtime/backups/archive", tarfile.REGTYPE),
+        ("runtime/archive/state", tarfile.REGTYPE),
+        ("runtime/restore-staging/pending", tarfile.REGTYPE),
+    ],
+)
+def test_untrusted_members(settings: Settings, name: str, kind: bytes) -> None:
+    path = settings.project_dir / "unsafe.tar.gz"
+    with tarfile.open(path, "w:gz") as bundle:
+        _file(bundle, "runtime/existing")
+        member = tarfile.TarInfo(name)
+        member.type = kind
+        member.linkname = "runtime/existing"
+        bundle.addfile(member)
+    staging = RestoreStaging(settings)
+    with pytest.raises(RestoreInvalidError) as error, staging.workspace() as work:
+        staging.inspect(path, work)
+    assert error.value.details in {
+        "unsafe or duplicate tar member",
+        "unexpected tar member",
+    }
+    assert not list(staging.root.iterdir())
+
+
+def test_gzip_and_limits(settings: Settings) -> None:
+    path = settings.project_dir / "export.tar.gz"
+    staging = RestoreStaging(settings)
+    with tarfile.open(path, "w") as bundle:
+        _file(bundle, "runtime/file")
+    with pytest.raises(RestoreInvalidError), staging.workspace() as work:
+        staging.inspect(path, work)
+    with tarfile.open(path, "w:gz") as bundle:
+        _file(bundle, "runtime/file", b"x" * 1024)
+        _file(bundle, "runtime/other", b"x" * 1024)
+    with pytest.raises(RestoreInvalidError) as error, staging.workspace() as work:
+        staging.inspect(path, work)
+    assert "certs/ca.pem" in error.value.details
+    settings.restore_max_members = 1
+    with pytest.raises(RestoreTooLargeError), staging.workspace() as work:
+        staging.inspect(path, work)
+    settings.restore_max_members = 10
+    settings.restore_max_uncompressed_bytes = 1536
+    with pytest.raises(RestoreTooLargeError), staging.workspace() as work:
+        staging.inspect(path, work)
+
+
+def test_newer_format(settings: Settings) -> None:
+    path = settings.project_dir / "new.tar.gz"
+    staging = RestoreStaging(settings)
+    with tarfile.open(path, "w:gz") as bundle:
+        _file(bundle, MANIFEST, b'{"format_version":2}')
+    with pytest.raises(RestoreUnsupportedError), staging.workspace() as work:
+        staging.inspect(path, work)
+
+
+def test_legacy_archive_and_unknown_migration(settings: Settings) -> None:
+    service = ProvisioningService(settings, DockerAdapter(settings.docker_socket))
+    service.initialise_runtime()
+    staging = RestoreStaging(settings)
+    path = settings.project_dir / "old.tar.gz"
+
+    def legacy() -> None:
+        with tarfile.open(path, "w:gz") as bundle:
+            for entry in settings.runtime_dir.iterdir():
+                if entry.name not in ("backups", "archive", "restore-staging"):
+                    bundle.add(entry, arcname=f"runtime/{entry.name}")
+
+    legacy()
+    with staging.workspace() as work:
+        preview = staging.inspect(path, work).preview
+        assert (
+            preview.format_version is preview.app_version is preview.created_at is None
+        )
+        assert preview.git_commit is preview.web_user_count is None
+        assert preview.ca_sha256 and not preview.ca_differs
+        assert preview.account_count == 1 and preview.probe_count == 0
+        assert staging.root.stat().st_mode & 0o777 == 0o700
+    with closing(sqlite3.connect(settings.runtime_dir / "web.db")) as db:
+        db.execute("CREATE TABLE alembic_version(version_num TEXT)")
+        db.execute("INSERT INTO alembic_version VALUES ('unknown-revision')")
+        db.commit()
+    legacy()
+    with pytest.raises(RestoreUnsupportedError), staging.workspace() as work:
+        staging.inspect(path, work)
+    with pytest.raises(RestoreUnsupportedError), staging.workspace() as work:
+        staging.inspect(Path(service.export_runtime().archive), work)
+
+
+def test_api_and_console_cannot_own_the_same_volume(settings: Settings) -> None:
+    with (
+        exclusive(settings.runtime_dir),
+        pytest.raises(ConflictError),
+        exclusive(settings.runtime_dir),
+    ):
+        pytest.fail("another process could replace a live database")

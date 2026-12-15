@@ -15,6 +15,7 @@ from app.api.v1.routes import (
     overlay,
     probes,
     prtg,
+    restore,
     sensor_logs,
     sensors,
     system,
@@ -25,6 +26,7 @@ api_router = APIRouter(prefix="/api/v1")
 
 api_router.include_router(auth.router)
 api_router.include_router(system.router)
+api_router.include_router(restore.router)
 api_router.include_router(probes.router)
 api_router.include_router(prtg.probe_router)
 api_router.include_router(prtg.router)

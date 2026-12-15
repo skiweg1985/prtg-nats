@@ -205,8 +205,31 @@ audited as such.
 
 ## Restore
 
-A restore overwrites live key material, so it is deliberately manual - there
-is no button for it. Into a replacement volume, never over a running one:
+Use a trusted **runtime export**. A JetStream backup contains message data
+and cannot restore the installation. Verify the SHA-256 checksum against
+the copy you kept with the export.
+
+1. As an administrator, open **Infrastructure → Maintenance**. Select a saved
+   export or upload the `.tar.gz` file. On a rebuilt server, first run
+   `sudo ./prtg-nats setup` with the original site settings. At first sign-in,
+   use the setup code to restore an export with web users instead of creating
+   an administrator. The CA created during setup will be replaced.
+2. Check the preview, especially the CA fingerprint and account counts. A
+   different CA changes which certificates the browser and probes trust.
+   Type the archive name to confirm. Wait for other jobs to finish first.
+3. The interface disconnects. The API takes a safety export, stops NATS and
+   the proxy, replaces the runtime, migrates SQLite and starts the services.
+   It keeps `backups/` and `archive/`. If activation fails, the API puts the
+   previous files back. The job and audit log record the result.
+4. Sign in with an account from the export. Check the restore job, NATS health
+   and probe connections. Archived sessions and queued jobs do not resume.
+
+The [restore API](../reference/api.md#restore-a-runtime-export) also accepts
+exports made before the manifest was introduced. Allow room in the runtime
+volume for the staged files, the live installation and the safety export.
+
+As a last resort, with the stack down, extract a verified export into a new
+volume. Keep the original until the restored installation has been tested:
 
 ```bash
 docker compose down
@@ -215,10 +238,8 @@ docker run --rm -v prtg-nats-runtime-restored:/target -v "$PWD:/source:ro" \
   busybox:1.37.0-musl sh -c 'tar -xzf /source/ARCHIVE.tar.gz -C /tmp && cp -a /tmp/runtime/. /target/'
 ```
 
-Then point the stack at it - either rename the volume or set the source in
-`compose.yaml` - and bring it up. Verify the checksum against the `.sha256`
-file before any of this, and keep the original volume untouched until the
-restored installation has been tested end to end.
+Set the runtime volume name in `compose.yaml` to the new volume and bring the
+stack up. This manual procedure bypasses validation and automatic rollback.
 
 The former `test-persistence` command was retired without replacement: the
 container health check already proves JetStream is serving, and the backup

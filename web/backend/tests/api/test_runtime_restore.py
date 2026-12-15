@@ -1,0 +1,231 @@
+"""Exercise the complete handover, including a real SQLite swap and migration."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient
+from sqlalchemy import delete, select
+
+from app.api.deps.common import get_docker_adapter
+from app.core.config import Settings
+from app.core.permissions import RoleName
+from app.domain.enums import AuditResult, JobStatus
+from app.infrastructure.docker import ContainerState, DockerAdapter, StackContainer
+from app.persistence.models.audit import AuditEvent
+from app.persistence.models.identity import Session, WebUser
+from app.persistence.models.jobs import Job, ResourceLock
+from app.persistence.session import dispose_engine, init_engine, session_scope
+from app.services.provisioning import ProvisioningService
+from app.services.runtime_restore import RuntimeRestore
+from app.services.setup_code import SetupCodeStore
+from tests.api.test_permissions import _sign_in_as
+from tests.conftest import SETUP_CODE
+
+BASE = "/api/v1/system/restore"
+SETUP = "/api/v1/auth/setup/restore"
+HEADERS = {"X-Setup-Code": SETUP_CODE}
+
+
+@pytest.fixture(autouse=True)
+def runtime_database(settings: Settings) -> None:
+    # The normal test database deliberately lives outside the runtime.
+    settings.database_url = ""
+
+
+@pytest.fixture
+def docker(app: FastAPI) -> AsyncMock:
+    adapter = AsyncMock(spec=DockerAdapter)
+    adapter.available = True
+    adapter.inspect.return_value = ContainerState("proxy", exists=True, running=True)
+    adapter.wait_healthy.return_value = ContainerState(
+        "nats", exists=True, running=True, health="healthy"
+    )
+    app.dependency_overrides[get_docker_adapter] = lambda: adapter
+    return adapter
+
+
+@pytest.mark.parametrize("role", [RoleName.OPERATOR, RoleName.VIEWER])
+async def test_only_admins_can_restore(
+    client: AsyncClient, session_factory, role: RoleName
+) -> None:
+    await _sign_in_as(client, session_factory, role)
+    for route, payload in (
+        ("/uploads", None),
+        ("/preview", {"backup": "x.tar.gz"}),
+        ("", {"upload_id": "a" * 32, "confirmation": "x.tar.gz"}),
+    ):
+        response = await client.post(BASE + route, json=payload)
+        assert response.status_code == 403
+        assert response.json()["error"]["params"]["permission"] == "system.restore"
+
+
+async def test_first_run_gate(
+    client: AsyncClient, settings: Settings, session_factory
+) -> None:
+    settings.login_max_attempts = 2
+    body = {"upload_id": "a" * 32, "confirmation": "x.tar.gz"}
+    for route in (SETUP, SETUP + "/uploads"):
+        response = await client.post(
+            route, headers={"X-Setup-Code": "wrong"}, json=body
+        )
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "auth.setup_code_invalid"
+    assert (await client.post(SETUP, headers=HEADERS, json=body)).status_code == 429
+    await _sign_in_as(client, session_factory, RoleName.ADMINISTRATOR)
+    SetupCodeStore(settings).store(SETUP_CODE)
+    for route in (SETUP, SETUP + "/uploads"):
+        response = await client.post(route, headers=HEADERS, json=body)
+        assert response.status_code == 409
+
+
+async def test_upload_size_and_claim_release(
+    client: AsyncClient, settings: Settings
+) -> None:
+    settings.restore_max_upload_bytes = 256
+    response = await client.post(
+        SETUP + "/uploads", headers=HEADERS, files={"file": ("x.tar.gz", b"a" * 256)}
+    )
+    assert response.status_code == 413
+
+    async def stream():
+        yield b'--abc\r\nContent-Disposition: form-data; name="file"; filename="x.tar.gz"\r\n\r\n'
+        yield b"a" * 200
+        pytest.fail("read past the upload limit")
+
+    response = await client.post(
+        SETUP + "/uploads",
+        headers={**HEADERS, "Content-Type": "multipart/form-data; boundary=abc"},
+        content=stream(),
+    )
+    assert response.status_code == 413
+    assert not list((settings.runtime_dir / "restore-staging").iterdir())
+    response = await client.post(SETUP, headers=HEADERS, json={})
+    assert response.status_code == 422
+    assert SetupCodeStore(settings).matches(SETUP_CODE)
+
+
+@pytest.mark.parametrize("setup,fail", [(False, False), (True, False), (True, True)])
+async def test_restore_across_restart(
+    client: AsyncClient,
+    settings: Settings,
+    session_factory,
+    docker: AsyncMock,
+    setup: bool,
+    fail: bool,
+) -> None:
+    await _sign_in_as(client, session_factory, RoleName.ADMINISTRATOR)
+    provisioning = ProvisioningService(settings, docker)
+    provisioning.initialise_runtime()
+    root = settings.runtime_dir
+    (root / "marker").write_text("archived")
+    export = provisioning.export_runtime()
+    archive = Path(export.archive)
+    content = archive.read_bytes()
+    (root / "marker").write_text("live")
+    (root / "new").touch()
+    (root / "archive" / "keep").touch()
+    (settings.public_dir / "nats-ca.pem").unlink()
+    code = SetupCodeStore(settings)
+    api = SETUP if setup else BASE
+    if setup:
+        async with session_scope() as db:
+            await db.execute(delete(WebUser))
+        code.store(SETUP_CODE)
+        (settings.cert_dir / "ca.pem").write_text(
+            (settings.cert_dir / "server.pem").read_text()
+        )
+        response = await client.post(
+            api + "/uploads", headers=HEADERS, files={"file": (archive.name, content)}
+        )
+        assert code.matches(SETUP_CODE)
+    else:
+        response = await client.post(api + "/preview", json={"backup": archive.name})
+    assert response.status_code == 200, response.text
+    staged = response.json()
+    preview = staged["preview"]
+    assert preview["format_version"] == 1 and preview["web_user_count"] == 1
+    assert preview["ca_differs"] is setup
+    assert preview["sha256"] == hashlib.sha256(content).hexdigest()
+    body = {"upload_id": staged["upload_id"], "confirmation": archive.name}
+    response = await client.post(
+        api, headers=HEADERS, json={**body, "confirmation": "wrong"}
+    )
+    assert response.status_code == 422
+    response = await client.post(api, headers=HEADERS, json=body)
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "detached"
+    job_id = response.json()["job_id"]
+    assert not code.matches(SETUP_CODE)
+    await asyncio.sleep(0)
+    docker.restart_web_api.assert_awaited_once()
+    if not setup:
+        assert (await client.post(api, json=body)).status_code == 409
+        assert (await client.post("/api/v1/system/export")).status_code == 409
+    assert (root / "marker").read_text() == "live"
+    await dispose_engine()
+    if fail:
+        docker.wait_healthy.side_effect = [
+            RuntimeError("NATS refused the configuration"),
+            docker.wait_healthy.return_value,
+        ]
+    restore = RuntimeRestore(settings, docker)
+    assert await restore.settle() is not fail
+    assert not await restore.settle()
+    assert not list(restore.staging.root.iterdir())
+    init_engine(settings)
+    assert (root / "marker").read_text() == ("live" if fail else "archived")
+    assert (root / "new").exists() is fail
+    assert (root / "archive" / "keep").exists()
+    assert archive.read_bytes() == content
+    assert len(provisioning.list_backups()) == 2
+    assert code.matches(SETUP_CODE) is fail
+    docker.stop.assert_any_await(StackContainer.NATS)
+    docker.start.assert_any_await(StackContainer.NATS)
+    docker.start.assert_any_await(StackContainer.WEB_PROXY)
+    async with session_scope() as db:
+        assert await db.scalar(select(ResourceLock)) is None
+        job = await db.get(Job, job_id)
+        assert job.status is (JobStatus.FAILED if fail else JobStatus.SUCCESSFUL)
+        assert (settings.backup_dir / job.result["safety_backup"]).is_file()
+        event = await db.scalar(
+            select(AuditEvent).where(AuditEvent.action == "system.restore")
+        )
+        assert event.job_id == job_id
+        assert event.result is (AuditResult.FAILURE if fail else AuditResult.SUCCESS)
+        assert event.after_state["sha256"] == export.sha256
+        assert event.after_state["ca_sha256"] == preview["ca_sha256"]
+        if not fail:
+            assert await db.scalar(select(Session)) is None
+            assert (settings.public_dir / "nats-ca.pem").read_bytes() == (
+                settings.cert_dir / "ca.pem"
+            ).read_bytes()
+    state = (await client.get("/api/v1/auth/state")).json()
+    assert state["setup_required"] is fail and not state["authenticated"]
+
+
+@pytest.mark.parametrize("kind", ["system.export", "system.update"])
+async def test_busy_installation(
+    client: AsyncClient,
+    session_factory,
+    kind: str,
+    settings: Settings,
+    docker: AsyncMock,
+) -> None:
+    await _sign_in_as(client, session_factory, RoleName.ADMINISTRATOR)
+    service = ProvisioningService(settings, docker)
+    service.initialise_runtime()
+    archive = Path(service.export_runtime().archive)
+    staged = await client.post(BASE + "/preview", json={"backup": archive.name})
+    async with session_scope() as db:
+        db.add(Job(type=kind, status=JobStatus.RUNNING))
+    response = await client.post(
+        BASE,
+        json={"upload_id": staged.json()["upload_id"], "confirmation": archive.name},
+    )
+    assert response.status_code == 409

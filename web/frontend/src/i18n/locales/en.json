@@ -754,6 +754,7 @@
       "verify_access": "Check management access",
       "write_inventory": "Write the inventory",
       "export": "Archive the runtime",
+      "restore": "Restore the runtime",
       "preflight": "Check the preconditions",
       "fetch": "Fetch from the repository",
       "checkout": "Switching the code in the installation directory",
@@ -913,7 +914,8 @@
         "runtime_initialised": "Runtime initialised: CA, server certificate, management key and shared account created",
         "docker_unavailable_note": "The Docker socket is not mounted; containers pick the change up on their next start",
         "backup_checksum": "Backup checksum {{sha256}}",
-        "export_created": "Runtime archived to {{archive}} ({{bytes}} bytes)"
+        "export_created": "Runtime archived to {{archive}} ({{bytes}} bytes)",
+        "restored": "Runtime restored from {{archive}}"
       },
       "reconcile": {
         "planned_one": "{{probe}}: {{actions}} action planned",
@@ -1016,6 +1018,7 @@
       "system": {
         "backup": "Create a backup",
         "export": "Export the runtime",
+        "restore": "Restore the runtime",
         "restart": "Restart NATS",
         "setup": "Setup",
         "verify": "Verify the installation"
@@ -1107,6 +1110,7 @@
         "backup": "Backup created",
         "backup_download": "Backup downloaded",
         "export": "Runtime exported",
+        "restore": "Runtime restored",
         "restart": "NATS restarted",
         "setup": "Setup run",
         "update": "Stack updated",
@@ -1579,6 +1583,12 @@
       "unavailable": "Container control is not available in this installation.",
       "unavailable.cause": "The Docker socket is not mounted into the backend container.",
       "unavailable.action": "Mount /var/run/docker.sock, or perform this action on the server."
+    },
+    "restore": {
+      "invalid_archive": "The archive does not contain a valid runtime export.",
+      "unsupported_version": "This version cannot read the archive or its database.",
+      "too_large": "The archive is too large or contains too many entries.",
+      "failed": "The restore failed. Check the job log."
     },
     "runtime": {
       "incomplete": "The installation state under runtime/ is missing or incomplete.",

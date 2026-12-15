@@ -754,6 +754,7 @@
       "verify_access": "Verwaltungszugang prüfen",
       "write_inventory": "Inventar schreiben",
       "export": "Laufzeitstand archivieren",
+      "restore": "Runtime wiederherstellen",
       "preflight": "Voraussetzungen prüfen",
       "fetch": "Vom Repository holen",
       "checkout": "Code im Installationsverzeichnis umstellen",
@@ -913,7 +914,8 @@
         "runtime_initialised": "Laufzeit initialisiert: CA, Serverzertifikat, Management-Schlüssel und gemeinsames Konto erzeugt",
         "docker_unavailable_note": "Der Docker-Socket ist nicht eingebunden; Container übernehmen die Änderung beim nächsten Start",
         "backup_checksum": "Sicherungs-Prüfsumme {{sha256}}",
-        "export_created": "Laufzeitstand nach {{archive}} archiviert ({{bytes}} Bytes)"
+        "export_created": "Laufzeitstand nach {{archive}} archiviert ({{bytes}} Bytes)",
+        "restored": "Runtime aus {{archive}} wiederhergestellt"
       },
       "reconcile": {
         "planned_one": "{{probe}}: {{actions}} Aktion geplant",
@@ -1016,6 +1018,7 @@
       "system": {
         "backup": "Backup erstellen",
         "export": "Runtime exportieren",
+        "restore": "Runtime wiederherstellen",
         "restart": "NATS neu starten",
         "setup": "Einrichtung",
         "verify": "Installation prüfen"
@@ -1107,6 +1110,7 @@
         "backup": "Backup erstellt",
         "backup_download": "Backup heruntergeladen",
         "export": "Runtime exportiert",
+        "restore": "Runtime wiederhergestellt",
         "restart": "NATS neu gestartet",
         "setup": "Einrichtung ausgeführt",
         "update": "Stack aktualisiert",
@@ -1579,6 +1583,12 @@
       "unavailable": "Die Containersteuerung steht in dieser Installation nicht zur Verfügung.",
       "unavailable.cause": "Der Docker-Socket ist nicht in den Backend-Container eingebunden.",
       "unavailable.action": "/var/run/docker.sock einbinden oder diese Aktion auf dem Server ausführen."
+    },
+    "restore": {
+      "invalid_archive": "Das Archiv enthält keinen gültigen Runtime-Export.",
+      "unsupported_version": "Diese Version kann das Archiv oder seine Datenbank nicht lesen.",
+      "too_large": "Das Archiv ist zu groß oder enthält zu viele Einträge.",
+      "failed": "Die Wiederherstellung ist fehlgeschlagen. Prüfe das Jobprotokoll."
     },
     "runtime": {
       "incomplete": "Der Installationszustand unter runtime/ fehlt oder ist unvollständig.",

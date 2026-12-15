@@ -166,6 +166,9 @@ services:
       # which is why this container joins the host network namespace for it.
       PRTG_NATS_WEB_NATS_MONITORING_URL: http://127.0.0.1:8222
       PRTG_NATS_WEB_SESSION_COOKIE_SECURE: "true"
+      PRTG_NATS_WEB_RESTORE_MAX_UPLOAD_BYTES: ${PRTG_NATS_WEB_RESTORE_MAX_UPLOAD_BYTES:-1073741824}
+      PRTG_NATS_WEB_RESTORE_MAX_UNCOMPRESSED_BYTES: ${PRTG_NATS_WEB_RESTORE_MAX_UNCOMPRESSED_BYTES:-4294967296}
+      PRTG_NATS_WEB_RESTORE_MAX_MEMBERS: ${PRTG_NATS_WEB_RESTORE_MAX_MEMBERS:-50000}
       # The site settings. These used to be read from a bind-mounted .env;
       # compose passes them in now, so nothing outside the volume is needed.
       NATS_FQDN: ${NATS_FQDN:?NATS_FQDN is missing - run sudo ./prtg-nats setup}
