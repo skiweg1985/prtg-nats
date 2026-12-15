@@ -1619,6 +1619,7 @@
   },
   "alerts": {
     "probe.unreachable": "{{probe}} antwortet nicht",
+    "probe.degraded": "{{probe}} weicht von der Konfiguration ab",
     "probe.degraded_one": "{{probe}} hat {{deviations}} Abweichung",
     "probe.degraded_other": "{{probe}} hat {{deviations}} Abweichungen",
     "certificate.expired": "Das Zertifikat {{certificate}} ist abgelaufen",

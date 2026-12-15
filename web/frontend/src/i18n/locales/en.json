@@ -693,7 +693,7 @@
     "result": "Result",
     "cancel": "Cancel job",
     "retry": "Run again",
-    "retryFailed": "Retry failed",
+    "retryFailed": "Retry failed probes",
     "probeCount_one": "{{count}} probe",
     "probeCount_other": "{{count}} probes",
     "reenterPassword": "Enter password again",
@@ -1619,6 +1619,7 @@
   },
   "alerts": {
     "probe.unreachable": "{{probe}} is not answering",
+    "probe.degraded": "{{probe}} deviates from its configuration",
     "probe.degraded_one": "{{probe}} has {{deviations}} deviation",
     "probe.degraded_other": "{{probe}} has {{deviations}} deviations",
     "certificate.expired": "The {{certificate}} certificate has expired",

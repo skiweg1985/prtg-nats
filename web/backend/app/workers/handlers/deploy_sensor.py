@@ -25,6 +25,7 @@ from sqlalchemy import select
 
 from app.core.errors import AppError, RuntimeStateError
 from app.core.ids import new_id
+from app.core.redaction import redact
 from app.domain.enums import JobStatus, JobStepStatus, LogLevel
 from app.infrastructure.helper_signing import HelperSigner
 from app.infrastructure.probe_helper import (
@@ -501,7 +502,9 @@ async def _record_target(
     target.previous_version = previous_version
     if outcome is not None:
         target.error_code = outcome.get("code")
-        target.error_params = outcome.get("params")
+        # Redacted like job.error_params, so a future parameter cannot carry
+        # a secret into the deployment history.
+        target.error_params = redact(outcome.get("params"))
         target.error_details = outcome.get("details")
 
 

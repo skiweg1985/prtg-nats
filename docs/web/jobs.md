@@ -115,7 +115,7 @@ first pass reaches it.
 ## Retrying
 
 A retry creates a new job and links back to the original in the history.
-For a rollout with recorded probe failures, **Retry failed** targets only
+For a rollout with recorded probe failures, **Retry failed probes** targets only
 those probes. Probes that already succeeded keep their installed version.
 If the rollout stopped before it recorded any failed probes, **Run again**
 uses the original inputs, as it does for other kinds of jobs.

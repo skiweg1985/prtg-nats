@@ -87,7 +87,7 @@ export function ErrorDetails({
               {t('common.retry')}
             </Button>
           )}
-          {details && (
+          {(details || api?.body.correlation_id) && (
             <Button size="sm" variant="ghost" onClick={() => setShowRaw(!showRaw)}>
               {showRaw
                 ? t('common.hideTechnicalDetails')
@@ -97,12 +97,14 @@ export function ErrorDetails({
         </div>
       </div>
 
-      {showRaw && details && (
+      {showRaw && (details || api?.body.correlation_id) && (
         <div className="border-danger/20 bg-surface-2 border-t px-4 py-3">
           {/* Never translated: this is the machine's own words. */}
-          <pre className="text-ink-2 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">
-            {details}
-          </pre>
+          {details && (
+            <pre className="text-ink-2 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">
+              {details}
+            </pre>
+          )}
           {api?.body.correlation_id && (
             <p className="text-ink-3 mt-2 font-mono text-[0.6875rem]">
               {t('errors.correlationId')}: {api.body.correlation_id}

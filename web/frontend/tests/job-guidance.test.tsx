@@ -153,7 +153,7 @@ describe('failed rollouts', () => {
     expect(rows[1]).toHaveTextContent('probe-b')
     expect(rows[1]).toHaveTextContent(en.errors.probe['unreachable.cause'])
     expect(rows[1]).toHaveTextContent(en.errors.probe['unreachable.action'])
-    expect(screen.getByRole('button', { name: 'Retry failed' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Retry failed probes' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 
