@@ -234,7 +234,7 @@ describe('the name in PRTG on the probe page', () => {
     wrap('/probes/P1')
     const row = await prtgRow()
     expect(row).toHaveTextContent('Pending approval')
-    expect(row).toHaveTextContent('Approve the probe in PRTG.')
+    expect(row).toHaveTextContent('Approve the probe in PRTG with “Approve”')
   })
 
   it.each([

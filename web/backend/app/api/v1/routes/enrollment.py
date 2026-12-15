@@ -454,7 +454,9 @@ async def revoke_probe_invitation(
     audit: AuditDep,
     _: Annotated[object, Depends(require_permission(Permission.PROBE_CREATE))],
 ) -> None:
-    record = await enrollment.revoke(token_id)
+    record = await enrollment.revoke(token_id, kind=PROBE)
+    if record is None:
+        return
     audit.record(
         action="enrollment.token_revoke",
         object_type="enrollment_token",
@@ -586,7 +588,9 @@ async def revoke_iperf_invitation(
     audit: AuditDep,
     _: Annotated[object, Depends(require_permission(Permission.IPERF_MANAGE))],
 ) -> None:
-    record = await enrollment.revoke(token_id)
+    record = await enrollment.revoke(token_id, kind=IPERF)
+    if record is None:
+        return
     audit.record(
         action="enrollment.token_revoke",
         object_type="enrollment_token",

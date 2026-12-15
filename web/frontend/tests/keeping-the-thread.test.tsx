@@ -14,6 +14,7 @@ import { JobDetailPage } from '@/features/jobs/JobPages'
 import { ProbeDetailPage } from '@/features/probes/ProbeDetailPage'
 import { ProbeListPage } from '@/features/probes/ProbeListPage'
 import { changeLanguage } from '@/i18n'
+import { prtgStatus } from './fixtures/prtg'
 
 /**
  * The way back, at the three places it used to break.
@@ -52,6 +53,7 @@ function probeSummary(overrides: Record<string, unknown> = {}) {
     package_version: '3.10.0-1',
     ca_state: 'ok',
     nats_connection: 'connected',
+    prtg: prtgStatus(),
     sensor_count: 0,
     deviation_count: 0,
     observed_at: null,

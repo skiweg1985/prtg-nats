@@ -11,7 +11,6 @@ import {
   useJobLog,
   useNatsAccounts,
   useOverlay,
-  useProbes,
   useRetryJob,
   useRevokeInvitation,
 } from '@/api/hooks'
@@ -30,7 +29,6 @@ import {
   Badge,
   Banner,
   Button,
-  ButtonLink,
   Card,
   CheckboxField,
   DetailRow,
@@ -45,6 +43,7 @@ import {
   Summary,
 } from '@/components/ui/primitives'
 import { JobStatusBadge } from '@/components/ui/status'
+import { EnrollmentResult } from './PrtgHandoff'
 
 /**
  * Adding a probe, from the operator's side.
@@ -586,13 +585,6 @@ function ProgressStep({
   })
   const log = useJobLog(jobId)
   const live = job.data?.status === 'running' || job.data?.status === 'queued'
-  // The enrolment job carries the NATS account as its target, not the probe
-  // id, so the link to the probe's own page has to be looked up. Until the
-  // list has caught up, the list itself stays the destination.
-  const probes = useProbes()
-  const probeId = probes.data?.find(
-    (probe) => probe.nats_username === invitation.nats_username,
-  )?.id
 
   return (
     <div className="space-y-4">
@@ -601,38 +593,13 @@ function ProgressStep({
         action={job.data && <JobStatusBadge status={job.data.status} />}
       >
         <div className="space-y-3">
-          <p className="text-ink-2 text-sm">{t('probes.enroll.step3.intro')}</p>
+          {live && <p className="text-ink-2 text-sm">{t('probes.enroll.step3.intro')}</p>}
           {job.data && <JobSteps job={job.data} />}
         </div>
       </Card>
 
       {job.data?.status === 'successful' && (
-        <Banner tone="ok" title={t('probes.enroll.step3.doneTitle')}>
-          <div className="space-y-2">
-            <p>{t('probes.enroll.step3.doneBody')}</p>
-            {/* The two steps the platform cannot take: they happen in the PRTG
-                core by hand, and until they have, the probe is not there at
-                all. Saying so here is the only place it can be said in time. */}
-            <p>{t('probes.enroll.step3.donePrtg')}</p>
-            <div className="flex flex-wrap gap-2">
-              {/* The body promises "sensors deploy like on any other probe";
-                  this is the button that starts exactly that. */}
-              {probeId && (
-                <ButtonLink to={`/probes/${probeId}?tab=sensors`} size="sm" variant="primary">
-                  {t('probes.enroll.step3.toDeploy')}
-                </ButtonLink>
-              )}
-              <ButtonLink to={probeId ? `/probes/${probeId}` : '/probes'} size="sm" variant="secondary">
-                {probeId
-                  ? t('probes.enroll.step3.toProbe')
-                  : t('probes.enroll.step3.toProbes')}
-              </ButtonLink>
-              <Link to={`/jobs/${jobId}`}>
-                <Button size="sm">{t('probes.enroll.step3.toJob')}</Button>
-              </Link>
-            </div>
-          </div>
-        </Banner>
+        <EnrollmentResult account={invitation.nats_username} jobId={jobId} />
       )}
 
       {job.data?.status === 'failed' && (

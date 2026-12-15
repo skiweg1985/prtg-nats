@@ -28,7 +28,7 @@ import {
   Spinner,
 } from '@/components/ui/primitives'
 import { formatRelative } from '@/utils/format'
-import { packageMajor } from './packageMajor'
+import { handoffMajor } from './packageMajor'
 import { candidateLabel, needsPrtgAttention, prtgPresentation } from './prtgStatus'
 
 export function PrtgStatusValue({ status }: { status: PrtgStatus }) {
@@ -51,20 +51,68 @@ export function PrtgStatusValue({ status }: { status: PrtgStatus }) {
           {failure && t(`probes.prtgName.reasons.${failure}`)}
         </p>
       )}
-      {status.state === 'pending_approval' && (
+      {!dated && status.state === 'pending_approval' && (
         <p className="text-ink-3 text-xs">{t('probes.prtg.approve')}</p>
       )}
     </div>
   )
 }
 
-function ManualRegistration({ probe }: { probe: ProbeSummary }) {
+interface HandoffProps {
+  probe: ProbeSummary
+  /** A finished enrollment job: see needsPrtgAttention and handoffMajor. */
+  enrolled?: boolean
+}
+
+function RegistrationHint({ probe, enrolled = false }: HandoffProps) {
+  const { t } = useTranslation()
+  const { prtg } = probe
+  if (prtgPresentation(prtg).dated) return null
+  const major = handoffMajor(probe.package_version, enrolled)
+  let hint
+  switch (prtg.state) {
+    case 'unknown':
+      hint = t('probes.prtg.waiting')
+      break
+    case 'ambiguous':
+      hint = t('probes.prtg.choose')
+      break
+    case 'disconnected':
+      hint = t('probes.prtg.checkService')
+      break
+    case 'not_found':
+    case 'not_registered':
+      if (!needsPrtgAttention(probe, { enrolled })) return null
+      if (prtg.source === 'api' && prtg.object_id) {
+        hint = t('probes.prtg.checkLink')
+        break
+      }
+      if (major === 4) {
+        hint = t('probes.prtg.tokenHint')
+      } else if (major === 3) {
+        hint = (
+          <>
+            {t('probes.accessKeyHint', { path: t('probes.accessKeyPrtgPath') })}{' '}
+            {t('probes.prtg.approve')}
+          </>
+        )
+      } else {
+        hint = t('probes.prtg.checkProbe')
+      }
+      break
+    default:
+      return null
+  }
+  return <p className="text-ink-3 max-w-prose text-xs">{hint}</p>
+}
+
+function ManualRegistration({ probe, enrolled = false }: HandoffProps) {
   const { t } = useTranslation()
   const { can } = useAuth()
   const update = useUpdateProbe()
   const { prtg } = probe
   const registered = prtg.state === 'registered'
-  const missing = needsPrtgAttention(probe)
+  const missing = needsPrtgAttention(probe, { enrolled })
   return (
     <DetailRow
       label={t('probes.prtg.label')}
@@ -95,13 +143,7 @@ function ManualRegistration({ probe }: { probe: ProbeSummary }) {
             : t('probes.prtg.markedByProbe', { when: formatRelative(prtg.registered_at) })}
         </p>
       )}
-      {missing && (
-        <p className="text-ink-3 text-xs">
-          {packageMajor(probe.package_version) === 4
-            ? t('probes.prtg.tokenHint')
-            : t('probes.prtg.keyHint')}
-        </p>
-      )}
+      <RegistrationHint probe={probe} enrolled={enrolled} />
       <p className="text-ink-3 text-xs">
         {t('probes.prtg.automatic')}{' '}
         {can('system.read') && (
@@ -113,7 +155,7 @@ function ManualRegistration({ probe }: { probe: ProbeSummary }) {
   )
 }
 
-export function PrtgStatusRow({ probe }: { probe: ProbeSummary }) {
+export function PrtgStatusRow({ probe, enrolled = false }: HandoffProps) {
   const { t } = useTranslation()
   const { can } = useAuth()
   const unlink = useUnlinkPrtgObject()
@@ -121,7 +163,7 @@ export function PrtgStatusRow({ probe }: { probe: ProbeSummary }) {
   // Unlinking drops the name the page is titled by; it asks first.
   const [confirmUnlink, setConfirmUnlink] = useState(false)
   const { id: probeId, prtg } = probe
-  if (prtg.source === 'manual') return <ManualRegistration probe={probe} />
+  if (prtg.source === 'manual') return <ManualRegistration probe={probe} enrolled={enrolled} />
   const linked = Boolean(prtg.object_id)
 
   return (
@@ -165,6 +207,7 @@ export function PrtgStatusRow({ probe }: { probe: ProbeSummary }) {
       }
     >
       <PrtgStatusValue status={prtg} />
+      <RegistrationHint probe={probe} enrolled={enrolled} />
       {linking && <PrtgLinkDialog probeId={probeId} onClose={() => setLinking(false)} />}
       {confirmUnlink && (
         <ConfirmDialog

@@ -20,11 +20,9 @@ import {
   useReleaseInterface,
   useRemoveSensorFromProbe,
   useReserveInterface,
-  useRevealAccessKey,
   useSensorLogTimeline,
   useSensorProfiles,
   useSensors,
-  useUpdateProbe,
   useUnenrollProbe,
   useWirelessInterfaces,
   type UnenrollOptions,
@@ -68,7 +66,7 @@ import {
 import { PermissionGate, useAuth } from '@/app/providers'
 import { DeployDialog } from '@/features/deployments/DeployDialog'
 import { LiveStatusCards } from '@/features/probes/LiveStatus'
-import { PrtgStatusRow, PrtgStatusValue } from '@/features/probes/PrtgName'
+import { PrtgHandoff } from '@/features/probes/PrtgHandoff'
 import { PackageUpdateBadge } from '@/features/probes/PackageUpdateBadge'
 import { canMoveToMpp4 } from '@/features/probes/packageMajor'
 import { probeName } from '@/features/probes/probeName'
@@ -98,7 +96,7 @@ import {
   StatusText,
   Tabs,
 } from '@/components/ui/primitives'
-import { CopyButton, InlineCode } from '@/components/ui/CopyBlock'
+import { InlineCode } from '@/components/ui/CopyBlock'
 import { usePopover } from '@/components/ui/Popover'
 import { ProbeStatusBadge, SensorStatusText, StateCell } from '@/components/ui/status'
 import { formatRelative, shortFingerprint } from '@/utils/format'
@@ -591,22 +589,9 @@ export function ProbeDetailPage() {
 function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean }) {
   const { t } = useTranslation()
   const { summary, inventory, observed } = detail
-  const reveal = useRevealAccessKey()
-  const updateProbe = useUpdateProbe()
   const { can } = useAuth()
-  // A mutation, not a query: nothing refetches it, and closing the dialog
-  // drops the value out of both this state and the mutation's own.
-  const [accessKey, setAccessKey] = useState<string | null>(null)
-  const [accessKeyOpen, setAccessKeyOpen] = useState(false)
   const [revealingPassword, setRevealingPassword] = useState(false)
   const [rotating, setRotating] = useState(false)
-  const announcedName = observed?.probe_name ?? inventory.probe_name
-
-  function hideAccessKey() {
-    setAccessKeyOpen(false)
-    setAccessKey(null)
-    reveal.reset()
-  }
 
   return (
     <>
@@ -653,37 +638,16 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
             >
               <Mono>{summary.nats_username}</Mono>
             </DetailRow>
-            {summary.prtg && <PrtgStatusRow probe={summary} />}
+            <PrtgHandoff
+              key={summary.id}
+              probe={summary}
+              accessKeyPresent={inventory.access_key_present}
+            />
             <DetailRow label={t('probes.probeId')}>
               <Mono truncate>{inventory.probe_id ?? '—'}</Mono>
             </DetailRow>
             <RouteRows detail={detail} />
             <OverlayRow probeId={summary.id} username={summary.nats_username} />
-            {/* Presence only. The value is behind an audited, explicit reveal. */}
-            <DetailRow
-              label={t('probes.accessKey')}
-              actions={
-                inventory.access_key_present &&
-                can('credential.read') && (
-                  <RowActions>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={Eye}
-                      onClick={() => setAccessKeyOpen(true)}
-                    >
-                      {t('common.reveal')}
-                    </Button>
-                  </RowActions>
-                )
-              }
-            >
-              {inventory.access_key_present ? (
-                <span className="text-ink-3">{t('common.hidden')}</span>
-              ) : (
-                <Badge tone="warn">{t('common.none')}</Badge>
-              )}
-            </DetailRow>
           </dl>
         </Card>
 
@@ -745,12 +709,6 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
           </dl>
         </Card>
 
-        {reveal.error && (
-          <div className="xl:col-span-2">
-            <ErrorDetails error={reveal.error} />
-          </div>
-        )}
-
         {/* Where everything about this probe is managed. The probe is an
             aggregate of things owned by other pages - variants on the sensor
             page, endpoints on the iperf pages, the overlay on its own page -
@@ -763,7 +721,9 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
               actions={
                 <RowActions>
                   <ButtonLink to="?tab=sensors" icon={ArrowRight}>
-                    {t('probes.atAGlance.manage')}
+                    {inventory.assigned_sensors.length === 0 && can('deployment.create')
+                      ? t('probes.enroll.step3.toDeploy')
+                      : t('probes.atAGlance.manage')}
                   </ButtonLink>
                 </RowActions>
               }
@@ -802,75 +762,6 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
           probeEnrolled
           onClose={() => setRotating(false)}
         />
-      )}
-
-      {accessKeyOpen && (
-        <Dialog
-          title={t('probes.accessKeyRevealTitle', {
-            probe: announcedName ?? summary.nats_username,
-          })}
-          onClose={hideAccessKey}
-          size="md"
-        >
-          {accessKey === null ? (
-            <>
-              <p className="text-ink-2 text-sm">{t('probes.accessKeyIntro')}</p>
-              {reveal.error && (
-                <div className="mt-3">
-                  <ErrorDetails error={reveal.error} />
-                </div>
-              )}
-              <div className="mt-4 flex justify-end gap-2">
-                <Button variant="ghost" onClick={hideAccessKey}>
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  variant="primary"
-                  icon={Eye}
-                  disabled={reveal.isPending}
-                  onClick={() =>
-                    reveal.mutate(summary.id, {
-                      onSuccess: (revealed) => setAccessKey(revealed.access_key),
-                    })
-                  }
-                >
-                  {t('probes.accessKeyShow')}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="text-ink-2 mb-3 text-sm">
-                {t('probes.accessKeyHint')} {t('probes.accessKeyAudited')}
-              </p>
-              <div className="bg-surface-2 rounded-inset flex items-center gap-2 p-3">
-                <Mono className="min-w-0 flex-1 break-all">{accessKey}</Mono>
-                <CopyButton value={accessKey} />
-              </div>
-              <p className="text-ink-3 mt-3 text-xs">{t('probes.accessKeyPrtgPath')}</p>
-              {updateProbe.error && <ErrorDetails error={updateProbe.error} />}
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                {detail.prtg?.source === 'manual' && detail.prtg.state === 'not_registered' ? (
-                  <PermissionGate permission="probe.update">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={updateProbe.isPending}
-                      onClick={() =>
-                        updateProbe.mutate({ id: summary.id, prtg_registered: true })
-                      }
-                    >
-                      {t('probes.prtg.markDone')}
-                    </Button>
-                  </PermissionGate>
-                ) : (
-                  detail.prtg && <PrtgStatusValue status={detail.prtg} />
-                )}
-                <Button onClick={hideAccessKey}>{t('common.close')}</Button>
-              </div>
-            </>
-          )}
-        </Dialog>
       )}
     </>
   )

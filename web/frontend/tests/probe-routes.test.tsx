@@ -9,6 +9,7 @@ import { AppProviders } from '@/app/providers'
 import { ProbeDetailPage } from '@/features/probes/ProbeDetailPage'
 import { ProbeListPage } from '@/features/probes/ProbeListPage'
 import { changeLanguage } from '@/i18n'
+import { prtgStatus } from './fixtures/prtg'
 
 /**
  * Which route a probe is reached over. After a branch office lost power and
@@ -29,6 +30,7 @@ function summary(overrides: Record<string, unknown> = {}) {
     package_version: '3.10.0-1',
     ca_state: 'ok',
     nats_connection: 'connected',
+    prtg: prtgStatus(),
     sensor_count: 0,
     deviation_count: 0,
     observed_at: null,

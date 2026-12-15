@@ -580,6 +580,11 @@ unknown, expired, spent or revoked answers the same `enrollment.token_invalid`
 either way: the caller is unauthenticated, and a distinct "expired" would
 confirm that the token existed.
 
+For both probes and iperf endpoints, concurrent callbacks with the same token
+start just one job. The other callbacks get `404 enrollment.token_invalid`.
+If the platform cannot queue the job, the invitation remains usable until it
+expires or is revoked. Revoking a spent invitation does not cancel the job.
+
 The callback reports `package_installed`, and `package_error` when that is
 `false` - the tail of what the installer said, so the reason survives the
 console it was printed on. The bootstrap reports back either way: the
@@ -757,6 +762,9 @@ Nothing secret is in the rendered script, unlike the probe's relationship to
 its own: fetching it does not spend the invitation, so it stays readable for as
 long as the token lives. The endpoint's password is generated when the job
 runs and travels over the management channel.
+
+Use the matching route to revoke an invitation. The iperf route returns `404`
+for a probe invitation and vice versa.
 
 Each kind of invitation serves only its own script. A probe's token is refused
 at `iperf-bootstrap.sh` and an endpoint's at `bootstrap.sh` - the probe
