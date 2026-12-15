@@ -294,6 +294,8 @@
         "intro": "The host reported in; the platform now sets the probe up.",
         "doneTitle": "The probe is enrolled locally",
         "waiting": "The probe is not in the list yet. Its PRTG status will appear here once the probe is available.",
+        "loading": "Looking for the probe…",
+        "noProbeAccess": "The probe's PRTG status needs the probe.read permission.",
         "failedTitle": "The enrollment did not finish",
         "failedBody": "The log below says where it stopped. If the cause was temporary, retry the job; if the host has to run the command again, create a new invitation.",
         "toProbe": "Open the probe",

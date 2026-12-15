@@ -9,6 +9,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { AppProviders } from '@/app/providers'
 import { ProbeDetailPage } from '@/features/probes/ProbeDetailPage'
 import { changeLanguage } from '@/i18n'
+import en from '@/i18n/locales/en.json'
+import { prtgStatus } from './fixtures/prtg'
 
 /**
  * The last step of an enrollment happens in PRTG by hand: the operator adds the
@@ -36,6 +38,7 @@ const PROBE_DETAIL = {
     package_version: '3.10.0-1',
     ca_state: 'ok',
     nats_connection: 'connected',
+    prtg: prtgStatus(),
     sensor_count: 0,
     deviation_count: 0,
     observed_at: null,
@@ -135,6 +138,26 @@ describe('the access key on the probe detail', () => {
       expect(dialog.getByText('Connected')).toBeInTheDocument()
     }
   })
+
+  it.each([
+    [null, true, true],
+    [null, false, false],
+    ['4.3.0', true, false],
+  ] as const)(
+    'shows the key row for version %s with a key present: %s',
+    async (version, present, shown) => {
+      await changeLanguage('en')
+      server.use(http.get('/api/v1/probes/P1', () => HttpResponse.json({
+        ...PROBE_DETAIL,
+        summary: { ...PROBE_DETAIL.summary, status: 'pending', package_version: version },
+        inventory: { ...PROBE_DETAIL.inventory, access_key_present: present },
+      })))
+      wrap()
+      await screen.findByText(en.probes.prtg.label)
+      expect(screen.queryByText(en.probes.accessKey) !== null).toBe(shown)
+      expect(screen.queryByText(/Access Tokens/)).toBeNull()
+    },
+  )
 
   it('stays hidden until somebody asks for it', async () => {
     await changeLanguage('en')

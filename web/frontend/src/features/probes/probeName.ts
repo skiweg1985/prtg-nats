@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 
-import { useProbes, usePrtgProbeNames } from '@/api/hooks'
+import { useProbePrtgName, useProbes, usePrtgProbeNames } from '@/api/hooks'
 import type { ProbeSummary } from '@/api/types'
 
 /**
@@ -18,6 +18,14 @@ export function probeName(
   nameInPrtg?: string | null,
 ): string {
   return probe.display_name ?? nameInPrtg ?? probe.probe_name ?? probe.nats_username
+}
+
+/** The name of one probe as its own page's title shows it. */
+export function useShownProbeName(
+  probe: Pick<ProbeSummary, 'id' | 'display_name' | 'probe_name' | 'nats_username'>,
+): string {
+  const { data } = useProbePrtgName(probe.id)
+  return probeName(probe, data?.state === 'ok' ? data.name_in_prtg : null)
 }
 
 /**

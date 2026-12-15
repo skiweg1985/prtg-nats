@@ -294,6 +294,8 @@
         "intro": "Der Host hat sich gemeldet, jetzt richtet die Plattform die Probe ein.",
         "doneTitle": "Die Probe ist lokal eingebunden",
         "waiting": "Die Probe ist noch nicht in der Liste. Der PRTG-Status erscheint hier, sobald die Probe verfügbar ist.",
+        "loading": "Die Probe wird gesucht …",
+        "noProbeAccess": "Den PRTG-Status der Probe siehst du mit der Berechtigung probe.read.",
         "failedTitle": "Die Einbindung wurde nicht fertig",
         "failedBody": "Der Verlauf unten zeigt, wo sie stehen geblieben ist. War die Ursache vorübergehend, wiederhole den Job; sonst erstelle eine neue Einladung und führe den Befehl erneut aus.",
         "toProbe": "Zur Probe",
@@ -364,7 +366,7 @@
       "noneHeldBody": "Ein iperf-Sensor ist installiert, aber diese Probe hält keinen Messpunkt. Die Zuweisung passiert auf der Messpunktseite.",
       "toEndpoints": "Zu den Messpunkten"
     },
-    "accessKeyPrtgPath": "Setup > Systemverwaltung > Probes > Probe Connection Settings > Access Keys",
+    "accessKeyPrtgPath": "Setup > System Administration > Probes > Probe Connection Settings > Access Keys",
     "sensorsEmpty": "Auf dieser Probe ist kein Sensor installiert.",
     "deploySensor": "Sensor ausrollen",
     "sensorHelper": "Helfer",

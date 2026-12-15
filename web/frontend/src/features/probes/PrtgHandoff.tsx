@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Eye } from 'lucide-react'
 
-import { useProbe, useRevealAccessKey, useUpdateProbe } from '@/api/hooks'
+import { useProbe, useProbes, useRevealAccessKey, useUpdateProbe } from '@/api/hooks'
 import type { ProbeSummary } from '@/api/types'
 import { useAuth } from '@/app/providers'
 import { CopyButton } from '@/components/ui/CopyBlock'
@@ -16,37 +16,70 @@ import {
   Dialog,
   Mono,
   RowActions,
+  Spinner,
 } from '@/components/ui/primitives'
-import { packageMajor } from './packageMajor'
-import { probeName } from './probeName'
+import { handoffMajor } from './packageMajor'
+import { useShownProbeName } from './probeName'
 import { PrtgStatusRow, PrtgStatusValue } from './PrtgName'
 import { needsPrtgAttention, prtgPresentation } from './prtgStatus'
 
-/** The fleet poll resolves the account even if the job finished before the
- * inventory caught up. Only the detail supplies the key's presence flag. */
-export function EnrollmentResult({ probe, jobId }: { probe?: ProbeSummary; jobId?: string }) {
+/**
+ * The result of a successful enrollment job, in the wizard and on the job.
+ *
+ * The job names the probe by its NATS account, so the fleet listing has to
+ * place it. That listing can still be loading, fail, or be closed to the
+ * user; each says so here, because "not in the list yet" would be wrong in
+ * all three. Only the detail supplies the key's presence flag.
+ */
+export function EnrollmentResult({
+  account,
+  jobId,
+}: {
+  account: string | null
+  jobId?: string
+}) {
   const { t } = useTranslation()
   const { can } = useAuth()
+  const mayRead = can('probe.read')
+  const probes = useProbes({ enabled: mayRead })
+  const probe = account ? probes.data?.find((row) => row.nats_username === account) : undefined
   const detail = useProbe(
-    probe && packageMajor(probe.package_version) === 3 && can('credential.read')
+    probe && handoffMajor(probe.package_version, true) === 3 && can('credential.read')
       ? probe.id
       : undefined,
   )
-  const ready = probe?.prtg && prtgPresentation(probe.prtg).tone === 'ok'
+  const ready = probe && prtgPresentation(probe.prtg).tone === 'ok'
+
+  let body
+  if (!mayRead) {
+    body = <p className="text-ink-2 text-sm">{t('probes.enroll.step3.noProbeAccess')}</p>
+  } else if (probe) {
+    body = (
+      <dl>
+        <PrtgHandoff
+          key={probe.id}
+          probe={probe}
+          accessKeyPresent={detail.data?.inventory.access_key_present}
+          enrolled
+        />
+      </dl>
+    )
+  } else if (probes.error) {
+    body = <ErrorDetails error={probes.error} onRetry={() => void probes.refetch()} />
+  } else if (probes.isPending) {
+    body = (
+      <p className="text-ink-2 inline-flex items-center gap-2 text-sm" role="status">
+        <Spinner />
+        {t('probes.enroll.step3.loading')}
+      </p>
+    )
+  } else {
+    body = <p className="text-ink-2 text-sm" role="status">{t('probes.enroll.step3.waiting')}</p>
+  }
 
   return (
     <Card title={t('probes.enroll.step3.doneTitle')}>
-      {probe ? (
-        <dl>
-          <PrtgHandoff
-            key={probe.id}
-            probe={probe}
-            accessKeyPresent={detail.data?.inventory.access_key_present}
-          />
-        </dl>
-      ) : (
-        <p className="text-ink-2 text-sm" role="status">{t('probes.enroll.step3.waiting')}</p>
-      )}
+      {body}
       {detail.error && (
         <ErrorDetails error={detail.error} onRetry={() => void detail.refetch()} />
       )}
@@ -59,9 +92,11 @@ export function EnrollmentResult({ probe, jobId }: { probe?: ProbeSummary; jobId
             {t('probes.enroll.step3.toDeploy')}
           </ButtonLink>
         )}
-        <ButtonLink to={probe ? `/probes/${probe.id}` : '/probes'} variant="secondary">
-          {probe ? t('probes.enroll.step3.toProbe') : t('probes.enroll.step3.toProbes')}
-        </ButtonLink>
+        {mayRead && (
+          <ButtonLink to={probe ? `/probes/${probe.id}` : '/probes'} variant="secondary">
+            {probe ? t('probes.enroll.step3.toProbe') : t('probes.enroll.step3.toProbes')}
+          </ButtonLink>
+        )}
         {jobId && <ButtonLink to={`/jobs/${jobId}`}>{t('probes.enroll.step3.toJob')}</ButtonLink>}
       </div>
     </Card>
@@ -71,20 +106,26 @@ export function EnrollmentResult({ probe, jobId }: { probe?: ProbeSummary; jobId
 export function PrtgHandoff({
   probe,
   accessKeyPresent,
+  enrolled = false,
 }: {
   probe: ProbeSummary
   accessKeyPresent?: boolean
+  /** Set where a finished enrollment job is the context. */
+  enrolled?: boolean
 }) {
   const { t } = useTranslation()
   const { can } = useAuth()
   const [open, setOpen] = useState(false)
-  // A migrated probe can still have a 3.x key in the inventory.
-  const usesKey = packageMajor(probe.package_version) === 3
+  const major = handoffMajor(probe.package_version, enrolled)
+  // A migrated probe can still have a 3.x key in the inventory, so a 4.x
+  // version hides it. A probe not observed yet has no version to go by; a key
+  // in its inventory is then the better guess than hiding it.
+  const usesKey = major === 3 || (major === null && accessKeyPresent === true)
   const mayReveal = accessKeyPresent && can('credential.read')
 
   return (
     <>
-      {probe.prtg && <PrtgStatusRow probe={probe} />}
+      <PrtgStatusRow probe={probe} enrolled={enrolled} />
       {usesKey && accessKeyPresent !== undefined && (
         <DetailRow
           label={t('probes.accessKey')}
@@ -103,7 +144,9 @@ export function PrtgHandoff({
           ) : (
             <Badge tone="warn">{t('common.none')}</Badge>
           )}
-          {mayReveal && open && <AccessKeyDialog probe={probe} onClose={() => setOpen(false)} />}
+          {mayReveal && open && (
+            <AccessKeyDialog probe={probe} enrolled={enrolled} onClose={() => setOpen(false)} />
+          )}
         </DetailRow>
       )}
     </>
@@ -111,15 +154,24 @@ export function PrtgHandoff({
 }
 
 /** The mutation belongs to the dialog: reopening always requires confirmation. */
-function AccessKeyDialog({ probe, onClose }: { probe: ProbeSummary; onClose: () => void }) {
+function AccessKeyDialog({
+  probe,
+  enrolled,
+  onClose,
+}: {
+  probe: ProbeSummary
+  enrolled: boolean
+  onClose: () => void
+}) {
   const { t } = useTranslation()
   const { can } = useAuth()
   const reveal = useRevealAccessKey()
   const update = useUpdateProbe()
+  const name = useShownProbeName(probe)
   const { id, prtg } = probe
   return (
     <Dialog
-      title={t('probes.accessKeyRevealTitle', { probe: probeName(probe) })}
+      title={t('probes.accessKeyRevealTitle', { probe: name })}
       onClose={onClose}
       size="md"
     >
@@ -151,7 +203,9 @@ function AccessKeyDialog({ probe, onClose }: { probe: ProbeSummary; onClose: () 
           </p>
           {update.error && <ErrorDetails error={update.error} />}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-            {prtg?.source === 'manual' && needsPrtgAttention(probe) && can('probe.update') ? (
+            {prtg.source === 'manual' &&
+            needsPrtgAttention(probe, { enrolled }) &&
+            can('probe.update') ? (
               <Button
                 size="sm"
                 variant="primary"
@@ -161,7 +215,7 @@ function AccessKeyDialog({ probe, onClose }: { probe: ProbeSummary; onClose: () 
                 {t('probes.prtg.markDone')}
               </Button>
             ) : (
-              prtg && <PrtgStatusValue status={prtg} />
+              <PrtgStatusValue status={prtg} />
             )}
             <Button onClick={onClose}>{t('common.close')}</Button>
           </div>

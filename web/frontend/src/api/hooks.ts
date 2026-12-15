@@ -207,9 +207,10 @@ function refreshPrtgNames(client: QueryClient, rows: ProbeSummary[], previous: P
   if (changed) void client.invalidateQueries({ queryKey: keys.prtgNames })
 }
 
-export function useProbes() {
+export function useProbes({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: keys.probes,
+    enabled,
     queryFn: async ({ client, queryKey }) => {
       const rows = await api.get<ProbeSummary[]>('/probes')
       const previous = client.getQueryData<ProbeSummary[]>(queryKey)

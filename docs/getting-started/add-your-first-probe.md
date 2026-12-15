@@ -100,8 +100,10 @@ created - up to a day, for a colleague travelling to the site.
 
 The enrollment job sets up the local probe. Check **PRTG status** in the
 wizard, on the job page or on the probe's **Overview** tab. If the probe is
-not listed yet, the wizard and job page update when it appears. For
-**Pending approval**, go straight to step 4.
+not listed yet, the wizard and job page update when it appears. The status
+needs permission to read probes; without it, both pages say so. If the list
+cannot be loaded, they show the error with **Retry**. For **Pending
+approval**, go straight to step 4.
 
 For a new 3.x probe, choose **Reveal** next to **PRTG access key** and
 confirm **Show the access key**. This requires permission to read credentials

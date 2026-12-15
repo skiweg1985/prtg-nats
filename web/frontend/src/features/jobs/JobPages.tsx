@@ -13,7 +13,7 @@ import {
   useRecoverSensor,
   useRetryJob,
 } from '@/api/hooks'
-import type { JobDetail, JobSummary, ProbeSummary, SensorRecovery } from '@/api/types'
+import type { JobDetail, JobSummary, SensorRecovery } from '@/api/types'
 import { PermissionGate, useAuth } from '@/app/providers'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Breadcrumb } from '@/components/ui/Breadcrumb'
@@ -244,7 +244,7 @@ export function JobDetailPage() {
   // Enrollment jobs name their probe by NATS account, most others by record
   // id; the fleet listing answers for both, and a name it cannot place stays
   // plain text rather than becoming a link to nothing.
-  const { data: probes } = useProbes()
+  const { data: probes } = useProbes({ enabled: can('probe.read') })
 
   if (isLoading) return <Skeleton className="h-64" />
   if (error) return <ErrorDetails error={error} onRetry={() => void refetch()} />
@@ -386,7 +386,7 @@ export function JobDetailPage() {
         </div>
       </Card>
 
-      <NextSteps job={job} probe={probe} />
+      <NextSteps job={job} />
 
       {errorCode && (
         <ErrorDetails
@@ -446,11 +446,11 @@ export function JobDetailPage() {
 }
 
 /** A job opened from history needs the same next step as the wizard. */
-function NextSteps({ job, probe }: { job: JobDetail; probe: ProbeSummary | undefined }) {
+function NextSteps({ job }: { job: JobDetail }) {
   const { t } = useTranslation()
 
   if (job.type === 'probe.enroll') {
-    return job.status === 'successful' ? <EnrollmentResult probe={probe} /> : null
+    return job.status === 'successful' ? <EnrollmentResult account={job.target_id} /> : null
   }
   if (job.status !== 'successful' && job.status !== 'partially_successful') {
     return null

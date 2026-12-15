@@ -11,7 +11,6 @@ import {
   useJobLog,
   useNatsAccounts,
   useOverlay,
-  useProbes,
   useRetryJob,
   useRevokeInvitation,
 } from '@/api/hooks'
@@ -586,8 +585,6 @@ function ProgressStep({
   })
   const log = useJobLog(jobId)
   const live = job.data?.status === 'running' || job.data?.status === 'queued'
-  const { data: probes } = useProbes()
-  const probe = probes?.find((row) => row.nats_username === invitation.nats_username)
 
   return (
     <div className="space-y-4">
@@ -602,7 +599,7 @@ function ProgressStep({
       </Card>
 
       {job.data?.status === 'successful' && (
-        <EnrollmentResult probe={probe} jobId={jobId} />
+        <EnrollmentResult account={invitation.nats_username} jobId={jobId} />
       )}
 
       {job.data?.status === 'failed' && (

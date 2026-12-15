@@ -11,9 +11,13 @@ import { JobDetailPage } from '@/features/jobs/JobPages'
 import i18n, { changeLanguage } from '@/i18n'
 import en from '@/i18n/locales/en.json'
 import de from '@/i18n/locales/de.json'
+import { prtgStatus } from './fixtures/prtg'
 
 const PROBES = [
-  { id: 'P1', nats_username: 'mpp-berlin', display_name: 'Berlin', host: 'a.example' },
+  {
+    id: 'P1', nats_username: 'mpp-berlin', display_name: 'Berlin', host: 'a.example',
+    prtg: prtgStatus(),
+  },
 ]
 
 function job(overrides: Partial<JobDetail>): JobDetail {
@@ -237,6 +241,37 @@ describe('the job page names the next step', () => {
     wrap(job({}))
     expect(await screen.findByText(/Multi-Platform Probes > Access Tokens/)).toBeVisible()
     expect(screen.queryByText(/Access Key/i)).toBeNull()
+  })
+
+  it('reports a refused probe listing instead of waiting for the probe', async () => {
+    await changeLanguage('en')
+    server.use(http.get('/api/v1/probes', () => HttpResponse.json(
+      { error: { code: 'auth.permission_denied', params: { permission: 'probe.read' } } },
+      { status: 403 },
+    )))
+    wrap(job({}))
+    expect(await screen.findByText('The probe is enrolled locally')).toBeVisible()
+    expect(await screen.findByRole('button', { name: en.common.retry })).toBeVisible()
+    expect(screen.queryByText(en.probes.enroll.step3.waiting)).toBeNull()
+  })
+
+  it('says the probe is out of reach without probe.read', async () => {
+    await changeLanguage('en')
+    server.use(
+      http.get('/api/v1/auth/state', () => HttpResponse.json({
+        authenticated: true, setup_required: false, dev_auth: false,
+        principal: {
+          user_id: 'U2', username: 'auditor', display_name: 'auditor', roles: ['auditor'],
+          permissions: ['job.read'], locale: 'en', is_development: false,
+          must_change_password: false,
+        },
+      })),
+      http.get('/api/v1/probes', () => HttpResponse.json([], { status: 403 })),
+    )
+    wrap(job({}))
+    expect(await screen.findByText(en.probes.enroll.step3.noProbeAccess)).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'To the probe list' })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.common.retry })).toBeNull()
   })
 
   it('points a finished rollout at PRTG and renders its outcome', async () => {
