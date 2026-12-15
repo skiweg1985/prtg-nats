@@ -6,7 +6,9 @@ import { ApiError } from '@/api/client'
 import { useChangePassword, useLogin, useLogout, useSetup } from '@/api/hooks'
 import { useAuth } from '@/app/providers'
 import { ErrorDetails } from '@/components/ui/ErrorDetails'
-import { Button, Card, Field, Input, Skeleton } from '@/components/ui/primitives'
+import { Banner, Button, Card, Field, Input, Skeleton } from '@/components/ui/primitives'
+import { RestoreAccepted, RestoreForm } from '@/features/restore/RestoreForm'
+import { RestoreWait } from '@/features/restore/RestoreWait'
 import { guideHomeHref } from '@/utils/guide'
 
 /**
@@ -18,6 +20,11 @@ import { guideHomeHref } from '@/utils/guide'
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const { state, isLoading } = useAuth()
+  const [restore, setRestore] = useState<'idle' | 'setup' | 'maintenance' | 'returned'>('idle')
+
+  if (restore === 'setup' || restore === 'maintenance') {
+    return <RestoreWait fromSetup={restore === 'setup'} onReady={setRestore} />
+  }
 
   if (isLoading || !state) {
     return (
@@ -28,19 +35,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
     )
   }
 
-  if (state.setup_required) return <SetupScreen />
-  if (!state.authenticated) return <LoginScreen />
+  if (!state.setup_required && !state.authenticated) {
+    return <LoginScreen restored={restore === 'returned'} onLogin={() => setRestore('idle')} />
+  }
   // The server refuses everything else for such a session; this screen only
   // spares the user a page full of refusals.
   if (state.principal?.must_change_password) return <ChangePasswordScreen />
-  return <>{children}</>
+  return (
+    <RestoreAccepted.Provider value={setRestore}>
+      {state.setup_required ? <SetupScreen /> : children}
+    </RestoreAccepted.Provider>
+  )
 }
 
 function CenteredCard({ title, children }: { title: string; children: ReactNode }) {
   const { t, i18n } = useTranslation()
   return (
-    <div className="bg-paper flex min-h-screen items-center justify-center px-4">
-      <div className="w-full max-w-sm">
+    <div className="bg-paper flex min-h-screen items-center justify-center p-4">
+      <div className="w-full min-w-0 max-w-sm">
         <Card title={title}>{children}</Card>
         {/* Readable before signing in: the guide holds nothing an account
             would protect, and the first visit is when it helps most. */}
@@ -60,7 +72,7 @@ function CenteredCard({ title, children }: { title: string; children: ReactNode 
   )
 }
 
-function LoginScreen() {
+function LoginScreen({ restored, onLogin }: { restored: boolean; onLogin: () => void }) {
   const { t } = useTranslation()
   const login = useLogin()
   const [username, setUsername] = useState('')
@@ -68,12 +80,13 @@ function LoginScreen() {
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    login.mutate({ username, password })
+    login.mutate({ username, password }, { onSuccess: onLogin })
   }
 
   return (
     <CenteredCard title={t('auth.signInTitle', { name: t('app.name') })}>
       <form onSubmit={submit} className="space-y-4">
+        {restored && <Banner tone="accent">{t('system.restore.signIn')}</Banner>}
         <Field label={t('auth.username')}>
           <Input
             value={username}
@@ -105,6 +118,7 @@ function LoginScreen() {
 
 function SetupScreen() {
   const { t } = useTranslation()
+  const [restore, setRestore] = useState(false)
   const setup = useSetup()
   const [username, setUsername] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -119,49 +133,78 @@ function SetupScreen() {
     setup.mutate({ username, password, display_name: displayName, setup_code: setupCode })
   }
 
+  const codeField = (
+    <Field label={t('auth.setupCode')} hint={t('auth.setupCodeHint')}>
+      <Input
+        value={setupCode}
+        onChange={(event) => setSetupCode(event.target.value)}
+        autoComplete="one-time-code"
+        spellCheck={false}
+        autoFocus
+        required
+      />
+    </Field>
+  )
+
   return (
     <CenteredCard title={t('auth.setupTitle')}>
-      <form onSubmit={submit} className="space-y-4">
-        <p className="text-ink-2 text-sm">{t('auth.setupIntro')}</p>
-
-        <Field label={t('auth.setupCode')} hint={t('auth.setupCodeHint')}>
-          <Input
-            value={setupCode}
-            onChange={(event) => setSetupCode(event.target.value)}
-            autoComplete="one-time-code"
-            spellCheck={false}
-            autoFocus
-            required
-          />
-        </Field>
-        <Field label={t('auth.username')}>
-          <Input
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            autoComplete="username"
-            required
-          />
-        </Field>
-        <Field label={t('auth.displayName')} optional>
-          <Input
-            value={displayName}
-            onChange={(event) => setDisplayName(event.target.value)}
-            autoComplete="name"
-          />
-        </Field>
-        <NewPasswordField
-          label={t('auth.password')}
-          value={password}
-          onChange={setPassword}
-          problems={passwordProblems}
-        />
-
-        {error && passwordProblems.length === 0 && <ErrorDetails error={error} />}
-
-        <Button type="submit" variant="primary" className="w-full" disabled={setup.isPending}>
-          {setup.isPending ? t('common.loading') : t('auth.createAccount')}
+      <div className="mb-4 flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          aria-pressed={!restore}
+          variant={restore ? 'ghost' : 'secondary'}
+          onClick={() => setRestore(false)}
+        >
+          {t('auth.setupNew')}
         </Button>
-      </form>
+        <Button
+          size="sm"
+          aria-pressed={restore}
+          variant={restore ? 'secondary' : 'ghost'}
+          disabled={setup.isPending}
+          onClick={() => setRestore(true)}
+        >
+          {t('auth.setupRestore')}
+        </Button>
+      </div>
+      {restore ? (
+        <div className="space-y-4">
+          {codeField}
+          <RestoreForm setupCode={setupCode} />
+        </div>
+      ) : (
+        <form onSubmit={submit} className="space-y-4">
+          <p className="text-ink-2 text-sm">{t('auth.setupIntro')}</p>
+          {codeField}
+          <Field label={t('auth.username')}>
+            <Input
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete="username"
+              required
+            />
+          </Field>
+          <Field label={t('auth.displayName')} optional>
+            <Input
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              autoComplete="name"
+            />
+          </Field>
+          <NewPasswordField
+            label={t('auth.password')}
+            value={password}
+            onChange={setPassword}
+            problems={passwordProblems}
+          />
+
+          {error && passwordProblems.length === 0 && <ErrorDetails error={error} />}
+
+          <Button type="submit" variant="primary" className="w-full" disabled={setup.isPending}>
+            {setup.isPending ? t('common.loading') : t('auth.createAccount')}
+          </Button>
+        </form>
+      )}
     </CenteredCard>
   )
 }

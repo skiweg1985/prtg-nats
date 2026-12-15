@@ -23,6 +23,7 @@ import {
   PageHeader,
   Skeleton,
 } from '@/components/ui/primitives'
+import { RestoreForm } from '@/features/restore/RestoreForm'
 import { formatBytes, formatRelative, shortFingerprint } from '@/utils/format'
 
 /**
@@ -42,8 +43,6 @@ export function SystemPage() {
   const exportRuntime = useExportRuntime()
   const restart = useRestartNats()
   const { data: capabilities } = useCapabilities()
-  // Restarting is the one action here that needs the Docker socket. The
-  // notice sits on the button it blocks, not in every corner of the frame.
   const dockerMissing = capabilities?.docker === false
   const [confirming, setConfirming] = useState<'restart' | 'export' | null>(null)
 
@@ -100,7 +99,7 @@ export function SystemPage() {
         <Card
           title={t('system.backup.title')}
           action={
-            <span className="flex gap-2">
+            <span className="flex flex-wrap justify-end gap-2">
               <Button size="sm" icon={Archive} onClick={() => setConfirming('export')}>
                 {t('system.backup.export')}
               </Button>
@@ -122,6 +121,9 @@ export function SystemPage() {
       </PermissionGate>
 
       <BackupsCard downloadable={can('system.restart')} />
+      <PermissionGate permission="system.restore">
+        <RestoreCard />
+      </PermissionGate>
 
       {confirming === 'restart' && (
         <ConfirmDialog
@@ -160,6 +162,16 @@ export function SystemPage() {
         />
       )}
     </div>
+  )
+}
+
+function RestoreCard() {
+  const { t } = useTranslation()
+  const { data } = useBackups()
+  return (
+    <Card title={t('system.restore.title')}>
+      <RestoreForm backups={data ?? []} />
+    </Card>
   )
 }
 
