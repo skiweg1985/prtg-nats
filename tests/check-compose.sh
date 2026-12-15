@@ -122,6 +122,11 @@ with tempfile.TemporaryDirectory() as root:
             failures.append(f"missing {file} did not point to setup")
         path = Path(root) / file
         path.parent.mkdir(exist_ok=True)
+        # An empty file is what an interrupted restore leaves behind.
+        path.write_text("")
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+        if not result.returncode:
+            failures.append(f"an empty {file} passed the runtime check")
         path.write_text("fixture")
     if subprocess.run(command, cwd=root).returncode:
         failures.append("the runtime check rejected a pre-existing installation")

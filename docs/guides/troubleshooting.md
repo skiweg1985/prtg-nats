@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting
 role: everyone
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Troubleshooting
@@ -18,6 +18,7 @@ the probe's own words behind a disclosure control. See
 
 | Message | Usual cause | What to do |
 | --- | --- | --- |
+| `service "check-runtime-or-run-prtg-nats-setup" didn't complete successfully` | the stack was started before `setup`, or a runtime file is missing or empty | new installation: `sudo ./prtg-nats setup`; existing one: `docker logs prtg-nats-runtime-check` names the file, restore the runtime volume from a backup |
 | CA download unreachable | port `80`, DNS, or the proxy is not running | copy the PEM with `./prtg-nats ca-show`, or check `prtg-nats-web-proxy` |
 | `tls: unknown certificate authority` | wrong or missing CA, or a wrong `server_ca` path | `./prtg-nats probe install-ca USER`, then `probe configure USER` |
 | Certificate name does not match | an IP instead of the FQDN, or a wrong DNS record | use `nats.example.com` and correct DNS |

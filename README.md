@@ -1,9 +1,3 @@
----
-title: PRTG-NATS
-role: operator
-updated: 2026-12-15
----
-
 # PRTG-NATS
 
 PRTG-NATS runs the external NATS and JetStream service used by PRTG

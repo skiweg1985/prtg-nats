@@ -51,7 +51,9 @@ services:
       - |
         for file in conf/nats-server.conf certs/ca.pem certs/server.pem certs/server-key.pem; do
           if [ ! -s "$$file" ]; then
-            echo "Missing $$file in the runtime. Run sudo ./prtg-nats setup." >&2
+            echo "Missing $$file in the runtime." >&2
+            echo "New installation: run sudo ./prtg-nats setup." >&2
+            echo "Existing installation: restore the runtime volume from a backup." >&2
             exit 1
           fi
         done

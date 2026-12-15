@@ -17,4 +17,4 @@
 services:
   nats:
     ports: !override
-      - "${NATS_HOST_IP:?NATS_HOST_IP is missing - set it in .env}:${NATS_PORT:-23561}:${NATS_PORT:-23561}"
+      - "${NATS_HOST_IP:?NATS_HOST_IP is missing - run sudo ./prtg-nats setup}:${NATS_PORT:-23561}:${NATS_PORT:-23561}"
