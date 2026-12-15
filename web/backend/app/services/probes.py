@@ -856,6 +856,7 @@ class ProbeService:
             error_code=observed.error_code if observed else None,
             helper_version=observed.helper_version if observed else None,
             helper_outdated=observed.helper_outdated if observed else False,
+            core_session=observed.core_session if observed else None,
             package_update=(
                 newer_package_version(
                     observed.package_version,

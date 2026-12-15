@@ -10,11 +10,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.domain.setup_checklist import SetupChecklist, SetupInputs, evaluate_setup
 from app.persistence.models.inventory import Setting
+from app.persistence.session import session_scope
+
+logger = get_logger(__name__)
 
 SETTING_KEY = "setup_checklist"
 
@@ -40,22 +45,43 @@ async def setup_checklist(db: AsyncSession, inputs: SetupInputs) -> SetupCheckli
     milestone a little later, and an installation upgraded from a version
     without the checklist settles on its first dashboard load.
     """
-    row = await db.get(Setting, SETTING_KEY)
-    completed_at = _completed_at(row)
+    completed_at = _completed_at(await db.get(Setting, SETTING_KEY))
     checklist = evaluate_setup(inputs, completed_at)
     if completed_at is None and checklist.milestone_reached:
-        now = datetime.now(UTC)
-        # Two dashboards loading at the same moment both see the milestone;
-        # the first one to write keeps its time, the other changes nothing.
-        await db.execute(
-            insert(Setting)
-            .values(key=SETTING_KEY, value={"completed_at": now.isoformat()})
-            .on_conflict_do_nothing(index_elements=["key"])
-        )
-        # A row that was there but unreadable is replaced, so it cannot
-        # keep the checklist open for ever.
-        if row is not None:
-            row.value = {"completed_at": now.isoformat()}
-        await db.flush()
-        checklist = evaluate_setup(inputs, now)
+        recorded = await _record_milestone()
+        # Should the write fail, the milestone is still true for this answer;
+        # the next dashboard load records it.
+        checklist = evaluate_setup(inputs, recorded or datetime.now(UTC))
     return checklist
+
+
+async def _record_milestone() -> datetime | None:
+    """Write the milestone once, and return the time that stands.
+
+    A transaction of its own rather than the request's: the dashboard has
+    read a lot by now, and on SQLite a read transaction that turns into a
+    writer fails at once when another writer got there first. BEGIN
+    IMMEDIATE takes the writer up front and waits its turn instead, as the
+    PRTG status sync does. Whoever comes second finds the first one's time
+    and keeps it.
+    """
+    try:
+        async with session_scope() as db:
+            if db.get_bind().dialect.name == "sqlite":
+                await db.execute(text("BEGIN IMMEDIATE"))
+            row = await db.get(Setting, SETTING_KEY)
+            existing = _completed_at(row)
+            if existing is not None:
+                return existing
+            now = datetime.now(UTC)
+            value = {"completed_at": now.isoformat()}
+            # A row that is there but unreadable is replaced, so it cannot
+            # keep the checklist open for ever.
+            if row is None:
+                db.add(Setting(key=SETTING_KEY, value=value))
+            else:
+                row.value = value
+            return now
+    except SQLAlchemyError:
+        logger.warning("could not record the end of the first setup", exc_info=True)
+        return None

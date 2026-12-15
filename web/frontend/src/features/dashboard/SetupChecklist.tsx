@@ -94,31 +94,45 @@ export function useSetupChecklist(checklist: Checklist | undefined) {
 
   // Asked for again: the earlier "hide" no longer stands, so the checklist
   // stays after the parameter is gone, until it is hidden again or done.
+  // Only once there is a checklist to show, so a request that meets an
+  // older backend leaves the choice alone.
+  const present = checklist !== undefined
   useEffect(() => {
-    if (requested && hidden) writeHidden(false)
-  }, [requested, hidden])
+    if (present && requested && hidden) writeHidden(false)
+  }, [present, requested, hidden])
 
   return { visible, hide }
 }
 
 interface StepAction {
-  to: string
-  label: string
-  /** What the page the link opens needs. Without it the step names who
-      can do it instead of offering a link that ends in a refusal. */
+  /** Where the step is done. Absent where it is done elsewhere - on the
+      host, or by the setup banner above - and only who may do it is said. */
+  to?: string
+  label?: string
+  /** What doing the step needs, not merely opening the page: a viewer gets
+      a note on who does it instead of a link to a page with nothing to do. */
   permission: string
 }
+
+/** Permissions only the administrator role holds; the rest the operator
+    has as well. Decides which note a reader without them gets. */
+const ADMINISTRATOR_ONLY = new Set(['system.settings', 'system.restart', 'probe.create'])
 
 function stepAction(step: SetupStep, t: TFunction): StepAction | null {
   switch (step.key) {
     case 'sign_in':
       return null
     case 'stack':
-      return {
-        to: '/infrastructure/maintenance',
-        label: t('dashboard.setup.actions.stack'),
-        permission: 'system.settings',
-      }
+      // Not configured: "prtg-nats setup" on the host, which the hint
+      // names. Runtime incomplete: the banner above this card runs it.
+      // NATS down: the maintenance page restarts it.
+      return step.detail === 'nats_unavailable'
+        ? {
+            to: '/infrastructure/maintenance',
+            label: t('dashboard.setup.actions.stack'),
+            permission: 'system.restart',
+          }
+        : { permission: 'system.settings' }
     case 'prtg_core':
       return {
         to: '/settings',
@@ -130,7 +144,7 @@ function stepAction(step: SetupStep, t: TFunction): StepAction | null {
         ? {
             to: `/probes/${step.probe_id}`,
             label: t('dashboard.setup.actions.openProbe'),
-            permission: 'probe.read',
+            permission: 'probe.update',
           }
         : {
             to: '/probes/new',
@@ -143,17 +157,21 @@ function stepAction(step: SetupStep, t: TFunction): StepAction | null {
         ? {
             to: `/probes/${step.probe_id}`,
             label: t('dashboard.setup.actions.openProbe'),
-            permission: 'probe.read',
+            permission: 'probe.update',
           }
         : null
     case 'first_sensor':
       return {
         to: '/sensors',
         label: t('dashboard.setup.actions.sensors'),
-        permission: 'sensor.read',
+        permission: 'sensor.deploy',
       }
   }
 }
+
+/** Where PRTG's own page for the probe helps: approving it, or seeing why
+    PRTG lost it. */
+const PRTG_PAGE_DETAILS = new Set(['pending_approval', 'disconnected'])
 
 /** The step's own line under its title, or none where the title says it. */
 function stepHint(step: SetupStep, t: TFunction): string | null {
@@ -202,12 +220,15 @@ export function SetupChecklistCard({
         {checklist.steps.map((step) => {
           const action = step.state === 'done' ? null : stepAction(step, t)
           const allowed = action ? can(action.permission) : false
+          const link = action?.to && allowed ? action : null
           const hint = stepHint(step, t)
-          const showPrtg =
+          const prtgPage =
             step.key === 'probe_connected' &&
             step.state !== 'done' &&
-            step.detail === 'pending_approval' &&
-            step.object_url
+            step.detail !== null &&
+            PRTG_PAGE_DETAILS.has(step.detail)
+              ? step.object_url
+              : null
           return (
             <li
               key={step.key}
@@ -224,27 +245,30 @@ export function SetupChecklistCard({
                 </p>
                 {hint && <p className="text-ink-3 mt-0.5 text-xs">{hint}</p>}
                 {action && !allowed && (
-                  <p className="text-ink-3 mt-0.5 text-xs">{t('dashboard.setup.notAllowed')}</p>
+                  <p className="text-ink-3 mt-0.5 text-xs">
+                    {t(
+                      ADMINISTRATOR_ONLY.has(action.permission)
+                        ? 'dashboard.setup.notAllowed.administrator'
+                        : 'dashboard.setup.notAllowed.operator',
+                    )}
+                  </p>
                 )}
               </div>
-              {(showPrtg || (action && allowed)) && (
+              {(prtgPage || link) && (
                 <div className="flex shrink-0 flex-wrap gap-2 pl-7 sm:pl-0">
-                  {showPrtg && (
+                  {prtgPage && (
                     <ButtonLink
-                      to={step.object_url ?? ''}
+                      to={prtgPage}
                       target="_blank"
-                      rel="noopener"
+                      rel="noopener noreferrer"
                       icon={ExternalLink}
                     >
                       {t('dashboard.setup.actions.openInPrtg')}
                     </ButtonLink>
                   )}
-                  {action && allowed && (
-                    <ButtonLink
-                      to={action.to}
-                      variant={step === next ? 'primary' : 'ghost'}
-                    >
-                      {action.label}
+                  {link?.to && (
+                    <ButtonLink to={link.to} variant={step === next ? 'primary' : 'ghost'}>
+                      {link.label}
                     </ButtonLink>
                   )}
                 </div>

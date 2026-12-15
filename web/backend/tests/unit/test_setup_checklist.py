@@ -7,11 +7,13 @@ edge the task named has a case here: the API and the manual way, 3.x and
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.enums import CaState, NatsConnectionState, ProbeStatus, ServiceState
 from app.domain.models import ProbeSummary
@@ -174,11 +176,29 @@ def test_an_old_disconnected_answer_is_unknown() -> None:
     assert (blocked.state, blocked.detail) == ("unknown", "prtg_stale")
 
 
-def test_an_unlinked_probe_asks_for_the_link() -> None:
-    unlinked = probe(object_id=None, state="unknown")
+def test_an_unlinked_probe_asks_for_the_link_only_once_prtg_answered() -> None:
+    def unlinked(**kwargs: Any) -> ProbeSummary:
+        return probe(object_id=None, status=ProbeStatus.HEALTHY, **kwargs)
 
-    blocked = step(evaluate_setup(inputs(unlinked), None), "probe_connected")
-    assert blocked.detail == "not_linked"
+    def detail(summary: ProbeSummary) -> tuple[str, str | None]:
+        found = step(evaluate_setup(inputs(summary), None), "probe_connected")
+        return found.state, found.detail
+
+    assert detail(unlinked(state="not_found")) == ("open", "not_linked")
+    assert detail(unlinked(state="ambiguous")) == ("open", "ambiguous")
+    # Before the first answer, or without one, there is nothing to link yet.
+    assert detail(unlinked(state="unknown")) == ("unknown", "not_checked")
+    assert detail(unlinked(state="unknown", last_attempt="rejected")) == (
+        "unknown",
+        "prtg_unreachable",
+    )
+
+
+def test_a_linked_object_prtg_lost_is_not_found() -> None:
+    gone = probe(state="not_found", status=ProbeStatus.DEGRADED)
+
+    blocked = step(evaluate_setup(inputs(gone), None), "probe_connected")
+    assert (blocked.state, blocked.detail) == ("open", "not_found")
 
 
 def test_without_the_api_a_confirmation_needs_a_working_probe() -> None:
@@ -204,21 +224,80 @@ def test_without_the_api_a_confirmation_needs_a_working_probe() -> None:
 
     old = manual(state="registered", stale=True)
     blocked = step(evaluate_setup(inputs(old, api=False), None), "probe_connected")
-    assert (blocked.state, blocked.detail) == ("unknown", "stale")
+    assert (blocked.state, blocked.detail) == ("unknown", "connection_unknown")
+
+    # NATS monitoring did not answer: the badge stays healthy, but nothing
+    # shows the probe got through.
+    unseen = manual(state="registered", nats=NatsConnectionState.UNKNOWN)
+    assert not evaluate_setup(inputs(unseen, api=False), None).milestone_reached
+    blocked = step(evaluate_setup(inputs(unseen, api=False), None), "probe_connected")
+    assert (blocked.state, blocked.detail) == ("unknown", "connection_unknown")
 
 
-def test_a_manual_4x_probe_counts_when_its_core_session_keeps_it_healthy() -> None:
-    mpp4 = probe(
-        source="manual",
-        state="registered",
-        object_id=None,
-        package="4.0.2-1",
-        nats=NatsConnectionState.NOT_USED,
+def test_without_the_api_the_closest_probe_is_pointed_at() -> None:
+    def manual(probe_id: str, **kwargs: Any) -> ProbeSummary:
+        return probe(probe_id, source="manual", object_id=None, **kwargs)
+
+    old = manual("old", state="registered", stale=True)
+    broken = manual("broken", state="registered", nats=NatsConnectionState.DISCONNECTED)
+    unconfirmed = manual("unconfirmed", state="not_registered")
+
+    blocked = step(
+        evaluate_setup(inputs(unconfirmed, old, broken, api=False), None),
+        "probe_connected",
+    )
+    assert (blocked.probe_id, blocked.detail) == ("broken", "not_working")
+
+
+def test_a_manual_4x_probe_counts_by_its_session_with_the_core() -> None:
+    mpp4 = replace(
+        probe(
+            source="manual",
+            state="registered",
+            object_id=None,
+            package="4.0.2-1",
+            nats=NatsConnectionState.NOT_USED,
+        ),
+        core_session="up",
     )
     assert evaluate_setup(inputs(mpp4, api=False), None).milestone_reached
 
-    refused = replace(mpp4, status=ProbeStatus.DEGRADED)
-    assert not evaluate_setup(inputs(refused, api=False), None).milestone_reached
+    refused = replace(mpp4, core_session="refused", status=ProbeStatus.DEGRADED)
+    blocked = step(evaluate_setup(inputs(refused, api=False), None), "probe_connected")
+    assert (blocked.state, blocked.detail) == ("open", "not_working")
+
+    # A helper too old to report the session keeps the badge healthy, but
+    # proves nothing.
+    silent = replace(mpp4, core_session=None)
+    blocked = step(evaluate_setup(inputs(silent, api=False), None), "probe_connected")
+    assert (blocked.state, blocked.detail) == ("unknown", "connection_unknown")
+
+
+def test_a_probe_without_its_prtg_identity_is_not_enrolled_yet() -> None:
+    half = probe(status=ProbeStatus.ENROLLED, state="unknown")
+
+    enrolled = step(evaluate_setup(inputs(half), None), "probe_enrolled")
+    assert (enrolled.state, enrolled.detail) == ("open", "pending")
+
+
+def test_prtg_having_the_probe_settles_its_enrollment() -> None:
+    half = probe(status=ProbeStatus.ENROLLED)
+
+    checklist = evaluate_setup(inputs(half), None)
+    assert step(checklist, "probe_connected").state == "done"
+    assert step(checklist, "probe_enrolled").state == "done"
+
+
+def test_a_token_removed_later_changes_the_mode_not_the_milestone() -> None:
+    linked = probe(state="connected")
+    manual_now = probe(source="manual", state="not_registered", object_id=None)
+
+    assert evaluate_setup(inputs(linked), None).milestone_reached
+    before = evaluate_setup(inputs(manual_now, api=False), None)
+    assert not before.milestone_reached
+    after = evaluate_setup(inputs(manual_now, api=False), NOW)
+    assert after.milestone_reached
+    assert step(after, "prtg_core").detail == "manual"
 
 
 def test_an_enrollment_that_never_reached_the_host_is_still_open() -> None:
@@ -267,13 +346,45 @@ async def test_nothing_is_recorded_before_the_milestone(db: AsyncSession) -> Non
     assert await db.get(Setting, SETTING_KEY) is None
 
 
-async def test_an_unreadable_record_is_replaced(db: AsyncSession) -> None:
-    db.add(Setting(key=SETTING_KEY, value={"completed_at": "not a date"}))
-    await db.flush()
+@pytest.mark.parametrize(
+    "value",
+    [{"completed_at": "not a date"}, {"completed_at": 17}, {"other": "x"}],
+)
+async def test_an_unreadable_record_is_replaced(
+    db: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    value: dict[str, Any],
+) -> None:
+    db.add(Setting(key=SETTING_KEY, value=value))
+    await db.commit()
 
     assert (await setup_checklist(db, inputs())).completed_at is None
+    await db.commit()
     recorded = await setup_checklist(db, inputs(probe()))
     assert recorded.completed_at is not None
-    row = await db.get(Setting, SETTING_KEY)
-    assert row is not None
-    assert row.value["completed_at"] == recorded.completed_at.isoformat()
+    async with session_factory() as fresh:
+        row = await fresh.get(Setting, SETTING_KEY)
+        assert row is not None
+        assert row.value["completed_at"] == recorded.completed_at.isoformat()
+
+
+async def test_a_naive_time_is_read_as_utc(db: AsyncSession) -> None:
+    db.add(Setting(key=SETTING_KEY, value={"completed_at": "2026-12-01T08:00:00"}))
+    await db.commit()
+
+    checklist = await setup_checklist(db, inputs())
+    assert checklist.completed_at == datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
+
+
+async def test_concurrent_loads_agree_on_one_time(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async def load() -> datetime | None:
+        async with session_factory() as db:
+            # Each request has read before it writes, as the dashboard has.
+            await db.get(Setting, SETTING_KEY)
+            return (await setup_checklist(db, inputs(probe()))).completed_at
+
+    times = await asyncio.gather(*(load() for _ in range(5)))
+    assert len(set(times)) == 1
+    assert times[0] is not None

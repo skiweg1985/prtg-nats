@@ -603,6 +603,11 @@ class ProbeSummary:
     # The probe reported a client certificate that has expired. The channel
     # cannot deliver with it, so the repair need not wait for the silence.
     channel_certificate_expired: bool = False
+    # A 4.x probe's own word on its session with the PRTG core, as last
+    # observed; None on 3.x and from a helper too old to report it. The
+    # first-setup checklist needs it where the badge does not: a missing
+    # report keeps the badge healthy but proves no connection.
+    core_session: CoreSession | None = None
 
 
 @dataclass(frozen=True, slots=True)

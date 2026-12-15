@@ -148,8 +148,11 @@
       "progress": "{{done}} von {{total}}",
       "hide": "Checkliste ausblenden",
       "optional": "optional",
-      "completedOn": "Abgeschlossen am {{date}}. Ausblenden bringt sie nur über die Anleitung zurück.",
-      "notAllowed": "Erledigt jemand mit Administratorrechten.",
+      "completedOn": "Abgeschlossen am {{date}}. Einmal ausgeblendet, holst du sie nur über die Anleitung zurück.",
+      "notAllowed": {
+        "administrator": "Erledigt jemand mit Administratorrechten.",
+        "operator": "Erledigt jemand mit Operator- oder Administratorrechten."
+      },
       "state": {
         "done": "erledigt",
         "open": "offen",
@@ -170,7 +173,7 @@
         "stack": {
           "title": "NATS-Server eingerichtet",
           "not_configured": "Die Einrichtung auf dem Server steht aus: „sudo ./prtg-nats setup“.",
-          "runtime_incomplete": "Im Laufzeitverzeichnis fehlen Dateien; die Einrichtung ergänzt sie.",
+          "runtime_incomplete": "Im Laufzeitverzeichnis fehlen Dateien; „Jetzt initialisieren“ oben ergänzt sie.",
           "nats_unavailable": "Der NATS-Server antwortet nicht."
         },
         "prtg_core": {
@@ -191,14 +194,15 @@
           "open": "Folgt, sobald eine Probe eingebunden ist.",
           "pending_approval": "Wartet im PRTG-Core auf deine Genehmigung.",
           "disconnected": "PRTG meldet die Probe als getrennt.",
-          "not_found": "PRTG kennt das verknüpfte Objekt nicht.",
+          "not_found": "PRTG kennt das verknüpfte Objekt nicht mehr.",
           "not_linked": "Verknüpfe die Probe auf ihrer Seite mit ihrem Objekt in PRTG.",
           "not_checked": "PRTG wurde noch nicht abgefragt.",
           "prtg_unreachable": "PRTG ist nicht erreichbar oder lehnt das API-Token ab.",
           "prtg_stale": "Die letzte Antwort von PRTG ist veraltet.",
           "not_registered": "Genehmige die Probe in PRTG und bestätige auf ihrer Seite, dass sie eingetragen ist.",
           "not_working": "Als eingetragen bestätigt, aber die Probe meldet noch keine Verbindung.",
-          "stale": "Von der Probe gibt es keine aktuelle Beobachtung."
+          "ambiguous": "Mehrere Objekte in PRTG passen; wähle auf der Seite der Probe das richtige.",
+          "connection_unknown": "Die Probe meldet gerade nicht, ob sie verbunden ist."
         },
         "first_sensor": {
           "title": "Ersten Sensor ausgerollt",

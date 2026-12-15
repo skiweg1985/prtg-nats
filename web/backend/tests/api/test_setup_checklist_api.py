@@ -9,7 +9,7 @@ from app.core.permissions import RoleName
 from tests.api.test_probe_access_key import sign_in
 
 
-@pytest.mark.parametrize("role", [RoleName.VIEWER, RoleName.ADMINISTRATOR])
+@pytest.mark.parametrize("role", list(RoleName))
 async def test_the_dashboard_answers_with_the_checklist(
     client: AsyncClient, role: RoleName
 ) -> None:
