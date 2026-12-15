@@ -6,6 +6,7 @@ import { useAuth } from '@/app/providers'
 import { Spinner } from '@/components/ui/primitives'
 
 const MAJORS: MppMajor[] = [4, 3]
+type Unavailable = 'tunnel_unconfigured' | 'not_configured' | undefined
 
 /**
  * Which prtgmpprobe generation a new probe starts on, with the reason beside
@@ -22,16 +23,16 @@ export function MppGenerationChoice({
   onChange,
   readiness,
   pending,
+  unavailable,
 }: {
   /** Null while the recommendation is still out and nobody has chosen. */
   value: MppMajor | null
   onChange: (major: MppMajor) => void
   readiness: Mpp4Readiness | undefined
   pending: boolean
+  unavailable: Unavailable
 }) {
   const { t } = useTranslation()
-  // Without a core address the server refuses a 4.x invitation outright.
-  const unavailable = readiness?.adapter === 'not_configured'
 
   return (
     <fieldset className="space-y-2">
@@ -39,7 +40,7 @@ export function MppGenerationChoice({
         {t('probes.enroll.generation.legend')}
       </legend>
       {MAJORS.map((major) => {
-        const disabled = major === 4 && unavailable
+        const disabled = major === 4 && unavailable !== undefined
         return (
           <label
             key={major}
@@ -64,7 +65,7 @@ export function MppGenerationChoice({
           </label>
         )
       })}
-      <ReadinessNote readiness={readiness} pending={pending} chosen={value} />
+      <ReadinessNote readiness={readiness} pending={pending} chosen={value} unavailable={unavailable} />
     </fieldset>
   )
 }
@@ -73,10 +74,12 @@ function ReadinessNote({
   readiness,
   pending,
   chosen,
+  unavailable,
 }: {
   readiness: Mpp4Readiness | undefined
   pending: boolean
   chosen: MppMajor | null
+  unavailable: Unavailable
 }) {
   const { t } = useTranslation()
   const { can } = useAuth()
@@ -99,7 +102,14 @@ function ReadinessNote({
   }
 
   const lines: string[] = []
-  if (readiness.adapter === 'not_configured') {
+  if (unavailable === 'tunnel_unconfigured') {
+    return (
+      <p className="text-ink-3 text-xs">
+        {t('errors.probe.tunnel_core_missing')} {t('errors.probe.tunnel_core_missing.action')}
+      </p>
+    )
+  }
+  if (unavailable === 'not_configured') {
     return (
       <p className="text-ink-3 text-xs">
         {t('probes.enroll.generation.notConfigured')}{' '}

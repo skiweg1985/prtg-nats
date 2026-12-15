@@ -18,10 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.domain.enums import JobStatus
 from app.infrastructure.prtg_core import PrtgCoreStore
+from app.infrastructure.runtime_files import RuntimeFileStore
 from app.persistence.models.jobs import Job, JobEvent
 from tests.api.test_probe_mpp_upgrade import build_runner, drain, probe_info, sign_in
 from tests.api.test_prtg_name import self_signed_pem
-from tests.conftest import ScriptedTransport, write_probe_inventory
+from tests.conftest import ScriptedTransport, enable_test_overlay, write_probe_inventory
 
 PROBE = "mpp-berlin-01"
 TOKEN = "b33c1a0d-aed6-4e3b-b95b-17dbedbb1fab:EXAMPLEPUBLICKEYEXAMPLEPUBLICKEYEXAMPLEPUBLIC~"
@@ -151,6 +152,44 @@ async def test_the_check_changes_nothing_and_says_so(
     assert "jobs.probe.mpp_identity" not in codes
 
 
+@pytest.mark.parametrize("mode", ["on", "auto", "off"])
+@pytest.mark.parametrize("check_only", [True, False])
+async def test_migration_of_an_old_overlay_uses_the_hub_core_only_for_active_peers(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+    mode: str,
+    check_only: bool,
+) -> None:
+    write_probe_inventory(project_dir, PROBE)
+    configure_core(settings)
+    enable_test_overlay(settings)
+    RuntimeFileStore(settings).write_probe_overlay(
+        PROBE, address="10.83.1.1", public_key="example", mode=mode
+    )
+    await sign_in(client)
+    transport.responses["probe-info"] = [
+        probe_info("3.11.0-1", helper=28),
+        probe_info("3.11.0-1"),
+        *[probe_info("4.3.0-1")] * 4,
+    ]
+    transport.responses["mpp-migrate"] = (
+        "OK mpp-migrate-checked from=3.11.0-1 to=4.3.0-1 state=checked "
+        "protocol=quic via=tunnel\n"
+        if check_only
+        else MIGRATED
+    )
+    await migrate(client, settings, transport, check_only=check_only)
+    request = next(r for _, r in transport.calls if r.command.value == "mpp-migrate")
+    assert "helper-update" in transport.commands()
+    assert "overlay-configure" not in transport.commands()
+    if mode == "off":
+        assert "overlay" not in request.arguments
+    else:
+        assert request.arguments[2:] == ("check" if check_only else "apply", "overlay")
+
+
 async def test_without_a_stored_ca_the_probe_trusts_its_system_store(
     client: AsyncClient,
     settings: Settings,
@@ -197,6 +236,30 @@ async def test_a_site_without_a_core_is_refused_before_the_probe_is_asked(
         assert job is not None
         assert job.status is JobStatus.FAILED
         assert job.error_code == "probe.migration_core_missing"
+
+
+async def test_tunnel_only_with_url_but_no_core_ip_stops_before_touching_probe(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_probe_inventory(project_dir, PROBE)
+    configure_core(settings)
+    enable_test_overlay(settings)
+    RuntimeFileStore(settings).write_probe_overlay(
+        PROBE, address="10.83.1.1", public_key="example", mode="on"
+    )
+    env = project_dir / ".env"
+    env.write_text(env.read_text().replace("PRTG_CORE_IP=192.0.2.20\n", ""))
+    monkeypatch.delenv("PRTG_CORE_IP", raising=False)
+    await sign_in(client)
+    job_id = await migrate(client, settings, transport, check_only=True)
+    job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert job["error_code"] == "probe.tunnel_core_missing"
+    assert "mpp-migrate" not in transport.commands()
+    assert "helper-update" not in transport.commands()
 
 
 async def test_a_probe_waiting_for_its_token_is_not_a_failure(

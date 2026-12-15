@@ -518,10 +518,21 @@ there is none. The adapter certificate names hosts, so a probe that dials the
 address is told the host of the core URL as the name to verify.
 
 Start with the option "Only check the connection to the PRTG core", which is
-ticked when the dialog opens. Each probe then provisions a throwaway copy with
-the 4.x tool and connects to the core once - QUIC first, then TCP, and through
-the overlay if the direct path does not get there - and nothing on the probe
-changes. The job says per probe which way worked.
+ticked when the dialog opens. Each probe provisions a throwaway copy with the
+4.x tool and tries QUIC, then TCP. The job reports the route to the adapter
+on port 23563 for the protocol that worked. With the overlay set to `on`,
+the check uses only the tunnel. In `auto`, it tries the current route first.
+
+Helper 29 can also check an older tunnel configured for NATS alone. Set
+`PRTG_CORE_IP` to the IPv4 address the hub forwards to. The job updates an
+older helper first. The connection check adds missing routes temporarily,
+without restarting WireGuard. It leaves the installed probe software, the
+stored tunnel settings and existing rules in place. The move saves the core
+route after a successful check, before installing 4.x. In `auto`, if the
+direct connection works while the tunnel interface is down, the route is
+saved for the next time the interface starts. If the stored core
+address differs, check the address on the server and reapply the probe's
+overlay mode first.
 
 The move itself runs the same check first and stops there if the core cannot
 be reached. Then it installs the newest 4.x from the Paessler repository,

@@ -2181,7 +2181,7 @@ mpp_provision_scenario() {
       MPP4_PROTOCOL="quic"
       MPP4_VIA="direct"
     }
-    remove_core_overlay_rules() { printf 'remove-rules\n' >> "${calls}"; }
+    persist_core_overlay() { :; }
     keep_mpp_pin() { :; }
     apt-get() { printf 'apt-get %s\n' "${*: -1}" >> "${calls}"; printf 4.3.0-1 > "${version}"; }
     start_mpp4_service() { MPP4_SERVICE_STATE="active"; }
@@ -2322,7 +2322,7 @@ mpp_migrate_resume_scenario() {
     refuse_pending_packages() { :; }
     fetch_mpp4_tool() { MPP4_TARGET="4.3.0-1"; }
     check_mpp4_connection() { MPP4_PROTOCOL="quic"; MPP4_VIA="direct"; }
-    remove_core_overlay_rules() { :; }
+    persist_core_overlay() { :; }
     keep_mpp_pin() { :; }
     start_mpp4_service() { MPP4_SERVICE_STATE="active"; }
     apt-get() {
@@ -2398,9 +2398,8 @@ check "the probe helper finds a 4.x release behind an epoch" \
     newest_mpp4_version
   )" "1:4.3.0-1"
 
-check "the probe helper takes a fourth argument for mpp-provision only" \
-  "$(grep -c '"${command_name}" == "mpp-provision" ]] ||' \
-    libexec/prtg-nats-probe-helper)" "1"
+check "MPP 4.x detects and preserves the actual overlay path" \
+  "$(bash tests/check-mpp4-overlay.sh)" 'MPP 4.x overlay paths OK'
 
 commit_response_loss_wait_scenario() {
   local sandbox=""

@@ -370,6 +370,21 @@ def transport() -> ScriptedTransport:
     return ScriptedTransport()
 
 
+def enable_test_overlay(settings: Settings) -> None:
+    from app.infrastructure.overlay import OverlayRuntime, OverlaySettings
+
+    overlay = OverlayRuntime(settings)
+    overlay.write_settings(
+        OverlaySettings(
+            enabled=True,
+            endpoint_host="vpn.example.test",
+            subnet="10.83.0.0/16",
+            default_mode="auto",
+        )
+    )
+    overlay.ensure_hub_key()
+
+
 def write_probe_inventory(
     project_dir: Path,
     username: str,

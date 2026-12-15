@@ -836,6 +836,7 @@ class ProbeHelperClient:
         address: str,
         server_name: str | None,
         ca_pem: str | None,
+        route_core: bool = False,
         check_only: bool = False,
         finish_pending: bool = False,
     ) -> HelperResponse:
@@ -847,7 +848,10 @@ class ProbeHelperClient:
         the upgrade's: a download, an install and two connection checks.
         """
         mode = "check" if check_only else "finish-pending" if finish_pending else ""
-        arguments = (address, server_name or "-", *((mode,) if mode else ()))
+        options = (
+            (mode or "apply", "overlay") if route_core else ((mode,) if mode else ())
+        )
+        arguments = (address, server_name or "-", *options)
         return await self._call(
             connection,
             HelperCommand.MPP_MIGRATE,

@@ -428,6 +428,13 @@ class ProbeMigrationCoreMissingError(AppError):
     http_status = status.HTTP_409_CONFLICT
 
 
+class ProbeTunnelCoreMissingError(AppError):
+    """The core URL alone cannot tell the hub which IPv4 address to route."""
+
+    code = "probe.tunnel_core_missing"
+    http_status = status.HTTP_409_CONFLICT
+
+
 class ProbeRunsMpp3Error(AppError):
     """A host already running a 3.x probe was invited with 4.x.
 

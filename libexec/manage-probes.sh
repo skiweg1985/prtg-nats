@@ -678,12 +678,25 @@ migrate_probe_software() {
   local mode="${2:-}"
   local helper="${SCRIPT_DIR}/prtg-nats-probe-helper"
   local bundle="${RUNTIME_DIR}/private/prtg/ca-bundle.pem"
-  local shipped="" reported="" answer="" address="" server_name="" target=""
+  local shipped="" reported="" answer="" address="" server_name="" target="" inventory=""
+  local overlay_mode="" route_core=false
 
   # Through a variable, not a process substitution: a die in there would end
   # only the subshell, and the probe would be asked with an empty address.
   target="$(mpp4_core_target)" || exit 1
+  inventory="$(probe_path "${username}")"
   read -r address server_name <<<"${target}"
+  overlay_mode="$(read_optional_env_value "${inventory}" OVERLAY_MODE)"
+  if [[ "${address}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ &&
+        "${address}" == "${PRTG_CORE_IP:-}" &&
+        -n "$(read_optional_env_value "${inventory}" OVERLAY_ADDRESS)" &&
+        -n "$(read_optional_env_value "${inventory}" OVERLAY_PUBLIC_KEY)" &&
+        "${overlay_mode}" =~ ^(on|auto)$ &&
+        "$(read_optional_env_value "${RUNTIME_DIR}/overlay/settings" ENABLED)" == true ]]; then
+    route_core=true
+  elif [[ "${overlay_mode}" == on ]]; then
+    die "A tunnel-only probe needs an active overlay and an IPv4 address in PRTG_CORE_IP"
+  fi
   shipped="$(sed -n 's/^HELPER_VERSION=\([0-9][0-9]*\)$/\1/p' "${helper}" | head -n 1)"
   [[ -n "${shipped}" ]] || die "Probe helper declares no version: ${helper}"
   reported="$(
@@ -695,7 +708,11 @@ migrate_probe_software() {
   fi
   answer="$(
     {
-      printf 'mpp-migrate\t%s\t%s\t%s\n' "${address}" "${server_name}" "${mode}"
+      if [[ "${route_core}" == true ]]; then
+        printf 'mpp-migrate\t%s\t%s\t%s\toverlay\n' "${address}" "${server_name}" "${mode:-apply}"
+      else
+        printf 'mpp-migrate\t%s\t%s\t%s\n' "${address}" "${server_name}" "${mode}"
+      fi
       if [[ -f "${bundle}" ]]; then cat "${bundle}"; else printf 'system\n'; fi
     } | managed_ssh "${username}"
   )" || return
