@@ -3,6 +3,28 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.2 - test version (2026-12-15)
+
+This test version on `dev` distinguishes successful local enrollment from a
+confirmed connection to the PRTG core.
+
+- With API access configured, the dashboard, probe list and probe page use
+  the last status reported by PRTG. If the core stops responding, the status
+  is marked stale. Manual confirmation is available only without API access.
+- The enrollment wizard, job result and probe page show the same next steps
+  for approval and matching a probe in PRTG. Revealing a 3.x access key still
+  requires permission and leaves an audit record. A 4.x probe uses a token.
+- Two simultaneous attempts to redeem the same probe or iperf invitation now
+  start only one job. Its reserved overlay address stays in use until the job
+  finishes.
+- A slow probe refresh no longer holds the SQLite write lock while waiting
+  for SSH, so other requests can read job status and save probe observations.
+- Restore checks older backups against their own database revision. Backups
+  made before the PRTG status migration no longer fail for missing columns.
+
+The update adds a database migration for PRTG status. To return to
+`v0.2.0-dev.1`, restore the runtime archive taken before the update first.
+
 ## 0.2.0-dev.1 - test version (2026-12-15)
 
 This test version on `dev` adds a migration path from prtgmpprobe 3.x to 4.x.
