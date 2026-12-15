@@ -27,7 +27,7 @@ The values these commands read and write are in
 
 | Command | What it does |
 | --- | --- |
-| `setup` | ask for site settings, start the stack, initialise the runtime, print the setup code |
+| `setup` | collect site settings, initialise the runtime and start the stack |
 | `setup-code` | issue a new one-time code for creating the first web administrator |
 | `config` / `config --edit` | show or rewrite the site settings in `.env` |
 | `status` | container state and certificate validity |
@@ -35,20 +35,23 @@ The values these commands read and write are in
 | `start` / `stop` / `restart` | stack lifecycle |
 | `update` | pull images and force-recreate the stack; the API migrates its database when it comes back |
 
-`setup` starts the stack first and initialises afterwards, because the
-initialisation runs in the `prtg-nats-web-api` container. Nothing has to be
-installed on the host for it, and it cannot be deferred to the web interface:
-the proxy that serves the interface needs the certificate the initialisation
-issues, so until it has run there is no interface to defer to. NATS and the
-proxy restart against the missing state in the meantime and are restarted once
-it is there.
+For a first installation, run `sudo ./prtg-nats setup`. If `.env` is missing
+or incomplete, it opens the same dialog as `config --edit`. It starts the
+management API alone to initialise the volume, then starts the full stack and
+waits for NATS to become healthy. A complete runtime is reused. A partial
+runtime stops setup so you can restore the missing files.
+
+In a terminal, `setup` offers to install the command and tab completion.
+**Next steps** then shows the web URL, the setup code if needed, the CA
+fingerprint (SHA-256 of the DER certificate), the four configured firewall
+ports and the [PRTG core guide](../getting-started/connect-prtg-core.md).
 
 The web interface creates its first administrator only with the setup code
 `setup` prints at the end. Without it, whoever reached the page first on a
 fresh installation would own it. The code is valid for 24 hours and for one
 account; `setup-code` issues a new one at any time and voids the previous one.
 Only its hash is kept, in the runtime's `private/` directory, and it is gone
-once the administrator exists. `setup` prints nothing once an account exists.
+once the administrator exists. `setup` then omits the code.
 
 `build` and `up` stamp the commit of this checkout into the images they build,
 and `git describe --tags` alongside it, which is what lets the interface say

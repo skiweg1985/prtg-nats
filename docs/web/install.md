@@ -1,7 +1,7 @@
 ---
 title: Install the web platform
 role: operator
-updated: 2026-11-08
+updated: 2026-12-15
 ---
 
 # Install the web platform
@@ -15,39 +15,32 @@ The shell tooling depends on it in one direction: the recovery commands - and
 therefore `setup` - run `python -m app.ops` inside the `prtg-nats-web-api`
 container, because that is where the backend and its dependencies live.
 
-## Before you start
+## First installation
 
-`.env` has to exist with the site settings, and the runtime has to be
-initialised. Both are what `sudo ./prtg-nats setup` does, in that order, and
-there is no way around doing it first: the reverse proxy that serves this
-interface refuses to start without the certificate the initialisation issues,
-so an uninitialised installation has no interface to be configured from.
-
-Once it is up, the platform reports `runtime_state` on its status page, so a
-partial installation is visible rather than mysterious.
-
-## Start it
-
-The whole stack, including NATS:
+Follow [Install the server](../getting-started/install-the-server.md). The
+same command sets up the web platform and NATS:
 
 ```bash
-docker compose up -d
+sudo ./prtg-nats setup
 ```
 
-That builds three images and starts five services:
+`setup` collects missing site settings in `.env` and starts the management
+API to initialise the runtime volume. Only then can the proxy serve the
+interface with its new certificate. The full stack includes these services:
 
 | Service | What it does |
 | --- | --- |
 | `prtg-nats-runtime-init` | creates the directories the others mount, then exits |
+| `prtg-nats-runtime-check` | checks the NATS configuration and certificates before the stack starts |
 | `prtg-nats` | the NATS server itself |
 | `prtg-nats-web-api` | the management API and the job workers |
 | `prtg-nats-web-frontend` | builds the interface into a volume and exits |
 | `prtg-nats-web-proxy` | Caddy: terminates TLS, serves the interface and the public CA |
 | `prtg-nats-updater-build` | builds the image an update runs from, then exits |
+| `prtg-nats-overlay-build` | builds the optional overlay hub image, then exits |
 
-The interface is then at `https://<NATS_FQDN>`. The port is configurable with
-`WEB_HTTPS_PORT` in `.env`; whoever calls the host over plain HTTP is sent
-there, so the port never has to be guessed.
+Use the URL under **Next steps**. It defaults to `https://<NATS_FQDN>` and
+reflects any changes to `WEB_FQDN` and `WEB_HTTPS_PORT` in `.env`.
 
 ## Network access
 
@@ -75,7 +68,7 @@ administrator needs the setup code `prtg-nats setup` prints at its end, so the
 installation belongs to someone with a shell on the host - not to whoever
 reaches the page first:
 
-1. Open `https://<NATS_FQDN>`.
+1. Open the URL printed by `setup`.
 2. Enter the setup code, a user name and a password of at least twelve
    characters.
 3. That account holds the `administrator` role and can create the others.
@@ -113,10 +106,8 @@ is deliberate: an operator who compared the CA fingerprint once trusts the
 interface, the NATS server and the enrolment channel with that single decision.
 A browser will warn on first visit until the CA is trusted.
 
-It follows that the proxy cannot start before the initialisation has issued
-that certificate. `Error: … open /etc/caddy/certs/web.pem: no such file or
-directory` in a restart loop means exactly that, and `sudo ./prtg-nats setup`
-is the answer - not a certificate problem.
+Before trusting the CA, compare its SHA-256 fingerprint with the one printed
+by `setup` on the host.
 
 For a name that resolves publicly, replace the `tls` line in
 [web/Caddyfile](../../web/Caddyfile) with an ACME email address and Caddy takes

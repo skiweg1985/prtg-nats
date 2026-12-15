@@ -1,7 +1,7 @@
 ---
 title: Monitoring
 role: operator
-updated: 2026-11-08
+updated: 2026-12-15
 ---
 
 # Monitoring
@@ -32,9 +32,8 @@ serving rather than what merely looks idle
 
 `prtg-nats-web-proxy` has none and needs none: it refuses to start without the
 interface certificate, so a proxy that is running is a proxy that is serving.
-Both containers restart in a loop on an uninitialised runtime, which is what
-lets the stack come up before it is configured - `./prtg-nats setup` ends that
-state.
+Compose checks the runtime before starting either container. If the check
+fails on a new installation, run `sudo ./prtg-nats setup`.
 
 `js-enabled-only=true` is deliberate. A NATS that answers but has lost
 JetStream would pass a plain liveness check while every persistent stream is

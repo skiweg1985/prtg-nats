@@ -10,17 +10,18 @@ Every regular task runs through `./prtg-nats` or the web interface.
 
 ## The web interface instead of memory
 
-Day-to-day administration - deploying sensors, rotating accounts, renewing
-certificates, following jobs - happens in the web interface:
+On a new host, [install the server](../getting-started/install-the-server.md)
+once:
 
 ```bash
-docker compose up -d
+sudo ./prtg-nats setup
 ```
 
-Then open `https://<NATS_FQDN>`. Details in
-[../web/install.md](../web/install.md). The former terminal menu (`tui`) was
-replaced by the web interface; the commands that remain are listed in
-[../reference/cli.md](../reference/cli.md).
+Open the URL under **Next steps** and create the first administrator with
+the setup code. Use [the web interface](../web/install.md) for day-to-day
+administration: deploying sensors, rotating accounts, renewing certificates
+and following jobs. See the [command reference](../reference/cli.md) for
+the shell commands.
 
 ## Set up the command line
 

@@ -17,15 +17,15 @@ usage() {
   cat <<'EOF'
 PRTG-NATS bootstrap and deployment tooling
 
-Regular administration happens in the web interface:
-  docker compose up -d
-  https://<NATS_FQDN>
+First installation:
+  sudo ./prtg-nats setup
+  Continue at the web address printed by setup.
 
 Usage:
   ./prtg-nats <command> [options]
 
 First deployment:
-  setup                 Ask for site settings, start the stack, initialise it
+  setup                 Configure the site, initialise and start the stack
   setup-code            Issue the one-time code for the first web administrator
   config [--edit]       Show the site settings; --edit asks and rewrites .env
 
@@ -461,7 +461,7 @@ show_site_settings() {
 
   if [[ -z "$(environment_value NATS_FQDN)" ]]; then
     printf 'Not configured yet.\n' >&2
-    printf 'Run "./prtg-nats config --edit" or "./prtg-nats setup".\n' >&2
+    printf 'Run "sudo ./prtg-nats setup".\n' >&2
     return 1
   fi
   # shellcheck source=libexec/common.sh
@@ -576,29 +576,43 @@ ensure_public_ca() {
 
 start_stack() {
   compose up -d
-  if [[ "$(runtime_state)" == "complete" ]]; then
-    wait_until_healthy prtg-nats nats
-  else
-    # Both restart in a loop until the configuration and the certificates are
-    # there - that is what lets the stack come up before it is configured, and
-    # it is also why the interface cannot be the place this gets fixed.
-    printf 'The runtime is not initialised yet; NATS and the proxy wait for it.\n'
-    printf 'Initialise it with: sudo ./prtg-nats init\n'
-  fi
+  wait_until_healthy prtg-nats nats
 }
 
-# After an initialisation both containers are still restarting against what
-# was missing a moment ago. Without this they sit out their backoff first.
-#
-# "init" is also run on a machine where the stack is not up at all, so the
-# containers have to exist before there is anything to restart. Existence, not
-# health: mid-backoff a container is "restarting", which is exactly the state
-# this is here to end.
+# Recovery with "init" can also run offline, before any containers exist.
 activate_initialised_runtime() {
-  docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'prtg-nats' ||
+  docker ps -a --format '{{.Names}}' 2>/dev/null | grep -x 'prtg-nats' >/dev/null ||
     return 0
   compose restart nats web-proxy
   wait_until_healthy prtg-nats nats
+}
+
+print_next_steps() {
+  local fingerprint=""
+
+  printf '\nNext steps\n\n'
+  printf '  Web interface: %s\n\n' \
+    "$(web_interface_address "${WEB_FQDN}" "${WEB_HTTPS_PORT}")"
+  if ! run_ops setup-code --if-needed; then
+    printf 'No setup code could be issued. Once the stack is healthy, run:\n' >&2
+    printf '  sudo ./prtg-nats setup-code\n' >&2
+  fi
+
+  # The interface shows the DER digest as lowercase hex without separators.
+  fingerprint="$(openssl x509 -in "${CERT_DIR}/ca.pem" -noout -fingerprint -sha256 |
+    cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+  cat <<EOF
+
+  CA fingerprint (SHA-256): ${fingerprint}
+
+Allow inbound connections through the firewall:
+  ${CA_HTTP_PORT}/tcp   Public CA from the PRTG core and probes
+  ${WEB_HTTPS_PORT}/tcp   Web interface from administrators and enrolling probes
+  ${PROBE_CHANNEL_PORT}/tcp   Return channel from every probe
+  ${NATS_PORT}/tcp   NATS from the PRTG core and every probe
+
+Connect the PRTG core: docs/getting-started/connect-prtg-core.md
+EOF
 }
 
 print_mpp_info() {
@@ -1670,36 +1684,24 @@ case "${command_name}" in
     ;;
   setup)
     ensure_environment
-    # The stack comes up before the initialisation, not after it. The runtime
-    # lives in a volume the containers own, and the initialisation runs in the
-    # API container - so there has to be a stack for it to run in. NATS and the
-    # proxy restart against the missing state until "init" writes it.
-    printf 'Starting the stack...\n'
-    compose up -d
-    # After the volume exists, so the comparison is against the real runtime
-    # rather than against the fallback path.
-    # shellcheck source=libexec/runtime-dir.sh
-    source "${LIBEXEC_DIR}/runtime-dir.sh"
+    # The API initialises the volume. Let it finish migrations and certificate
+    # recovery before init creates a CA that startup could mistake for an old one.
+    printf 'Starting the management API...\n'
+    compose up -d --no-deps --wait web-api
+    # shellcheck source=libexec/common.sh
+    source "${LIBEXEC_DIR}/common.sh"
     warn_about_legacy_runtime
     case "$(runtime_state)" in
       missing)
         printf '\nInitialising the runtime...\n'
-        if run_ops init; then
-          # shellcheck source=libexec/common.sh
-          source "${LIBEXEC_DIR}/common.sh"
-          ensure_public_ca
-          activate_initialised_runtime
-        else
-          printf '\nThe initialisation did not run. The stack is up, but NATS and\n' >&2
-          printf 'the web interface stay down until it does - the proxy needs the\n' >&2
-          printf 'certificate the initialisation issues. Retry with:\n' >&2
-          printf '  sudo ./prtg-nats init\n' >&2
+        if ! run_ops init; then
+          printf '\nInitialisation failed. Retry with sudo ./prtg-nats setup.\n' >&2
           exit 1
         fi
+        ensure_public_ca
         ;;
       complete)
         printf 'Existing runtime state found; initialization skipped.\n'
-        wait_until_healthy prtg-nats nats
         ;;
       partial)
         printf 'Incomplete runtime state found. It was not overwritten.\n' >&2
@@ -1709,24 +1711,11 @@ case "${command_name}" in
         exit 1
         ;;
     esac
-    cat <<EOF
-
-The stack is up. Continue in the web interface:
-
-  $(web_interface_address "${WEB_FQDN}" "${WEB_HTTPS_PORT}")
-
-EOF
-    # The first visit creates the administrator account, and only with this
-    # code: otherwise whoever reached the page first would own the
-    # installation. Nothing is printed once an account exists.
-    if ! run_ops setup-code --if-needed; then
-      printf 'No setup code could be issued; run "./prtg-nats setup-code" once\n' >&2
-      printf 'the stack is healthy.\n' >&2
-    fi
+    start_stack
     if [[ -t 0 ]]; then
       printf '\nSet up the "prtg-nats" command and tab completion now?\n'
       read -r -p 'This links it into PATH and edits your shell startup file. [Y/n]: ' \
-        setup_shell_answer
+        setup_shell_answer || setup_shell_answer=n
       case "$(printf '%s' "${setup_shell_answer}" | tr '[:upper:]' '[:lower:]')" in
         n|no|nein)
           printf 'Skipped; run "./prtg-nats self install" later if you change your mind.\n'
@@ -1736,6 +1725,7 @@ EOF
           ;;
       esac
     fi
+    print_next_steps
     ;;
   init)
     ensure_environment

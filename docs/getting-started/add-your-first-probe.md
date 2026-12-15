@@ -18,8 +18,13 @@ The target host needs:
 - outbound access to the web interface over HTTPS and to the public CA endpoint
   over HTTP;
 - outbound TLS access to the configured NATS endpoint;
+- outbound access to TCP `8443` (`PROBE_CHANNEL_PORT`) on the platform host
+  for sensor logs, heartbeats and channel certificate renewal;
 - access to `packages.paessler.com` when the `prtgmpprobe` package is not
   already installed.
+
+If the return channel is blocked, the platform marks the probe as silent
+after 15 minutes by default, even if NATS is reachable.
 
 After the host reports in, the NATS server must be able to reach its management
 address over TCP `22`. If the callback crosses NAT, enter that reachable
