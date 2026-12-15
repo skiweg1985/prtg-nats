@@ -1141,6 +1141,13 @@ The server never returns a translated sentence. `message_key` and `params` are
 resolved by the client; `details` is technical output and is never translated.
 See [Languages and translation](../web/i18n.md).
 
+For probe helper requests, the platform tries the next address only if it
+cannot establish the SSH connection. If no address works, it reports
+`probe.unreachable`. Once connected, a timeout or a lost session leaves the
+outcome unknown. The platform reports `probe.command_interrupted` (HTTP 502,
+`retryable: false`) and does not send the command over another route. Check
+the probe's state before repeating the command.
+
 `correlation_id` is echoed in the `X-Correlation-ID` response header and
 appears in the server logs, in the job the request started and in the audit
 record - one identifier follows an action all the way down.

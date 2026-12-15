@@ -21,6 +21,7 @@ from app.api import sse as sse_module
 from app.api.v1.routes import jobs as jobs_route
 from app.core.config import Settings
 from app.core.errors import (
+    ProbeCommandInterruptedError,
     ProbeProtocolError,
     ProbeRejectedError,
     ProbeUnreachableError,
@@ -904,14 +905,22 @@ async def test_stale_recovery_never_follows_the_new_transaction(
     )
 
 
+@pytest.mark.parametrize(
+    "lost_answer",
+    [
+        ProbeUnreachableError.of("mpp-berlin-01", details="timed out"),
+        ProbeCommandInterruptedError(details="connection lost"),
+    ],
+)
 async def test_lost_recovery_answer_rechecks_only_the_original_transaction(
     client: AsyncClient,
     settings: Settings,
     transport: ScriptedTransport,
     recovery_url: str,
+    lost_answer: Exception,
 ) -> None:
     transport.responses["sensor-recover"] = [
-        ProbeUnreachableError.of("mpp-berlin-01", details="timed out"),
+        lost_answer,
         "OK sensor-recovered internet-speed transaction=tx-2 already-committed\n",
         TimeoutError(),
         "OK sensor-recovered internet-speed transaction=tx-1 already-committed\n",

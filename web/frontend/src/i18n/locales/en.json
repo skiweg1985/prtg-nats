@@ -1536,6 +1536,7 @@
     },
     "probe": {
       "unreachable": "The probe \"{{probe}}\" did not answer over the management channel.",
+      "command_interrupted": "The probe \"{{probe}}\" may have run \"{{command}}\". Check the probe's state before repeating the command.",
       "unreachable.cause": "The host is down, the network path is blocked, or the management key was removed on the probe.",
       "unreachable.action": "Check that the host is reachable and that the SSH service accepts the management key, then run the job again.",
       "protocol_error": "The probe answered in a way the management protocol does not allow.",

@@ -18,7 +18,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import NotFoundError, ProbeUnreachableError, RuntimeStateError
+from app.core.errors import (
+    NotFoundError,
+    ProbeCommandInterruptedError,
+    ProbeUnreachableError,
+    RuntimeStateError,
+)
 from app.core.logging import get_logger
 from app.domain.core_session import CoreSession
 from app.domain.enums import (
@@ -650,7 +655,7 @@ class ProbeService:
             )
         try:
             sensor_response = await self._helper.sensor_list(connection)
-        except ProbeUnreachableError:
+        except (ProbeUnreachableError, ProbeCommandInterruptedError):
             # The probe answered probe-info a moment ago; a sensor-list failure
             # is worth noting but does not make the probe unknown - unless the
             # caller is about to judge the sensors, in which case not knowing

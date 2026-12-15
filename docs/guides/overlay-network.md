@@ -1,7 +1,7 @@
 ---
 title: Connect probes over the overlay
 role: operator
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Connect probes over the overlay
@@ -295,8 +295,10 @@ sudo ./prtg-nats overlay remove mpp-berlin-01     # give it back
 
 Both go over the probe's ordinary address on purpose: the request takes down
 the tunnel that would otherwise carry it. A probe that does not answer there
-is refused rather than left unreachable. `--force` overrides that when you
-know what you are doing.
+is refused rather than left unreachable. `--force` lets you send the request
+through the tunnel itself. If the tunnel closes before the reply arrives,
+the platform keeps the last confirmed settings. Check the probe directly
+before repeating the command: the tunnel may already be down.
 
 Removing a probe from the overlay also removes its routing rules for the NATS
 address and the core, whatever mode it was in. Before helper version 21, a
