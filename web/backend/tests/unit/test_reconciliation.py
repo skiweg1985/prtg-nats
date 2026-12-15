@@ -18,6 +18,7 @@ from app.domain.enums import (
 from app.domain.models import (
     DesiredProbeState,
     DesiredSensor,
+    DeviationValue,
     InstalledSensor,
     ObservedProbeState,
 )
@@ -154,8 +155,15 @@ def test_managed_tool_version_and_digest_are_part_of_sensor_state() -> None:
             )
         },
     )[0]
-    assert deviation.expected == "iperf3 3.21"
-    assert deviation.actual == "iperf3 3.20"
+    # Raw values with a token naming them, never a sentence: the interface
+    # translates the token and shows each side whole.
+    assert deviation.values == (
+        DeviationValue("tool_version", "3.21", "3.20"),
+        DeviationValue("tool_sha256", "cccc", "bbbb"),
+    )
+    assert deviation.expected == "3.21"
+    assert deviation.actual == "3.20"
+    assert deviation.params["tool"] == "iperf3"
 
 
 def test_unknown_tool_platform_is_drift_not_current() -> None:
@@ -275,8 +283,13 @@ def test_system_tool_below_minimum_is_outdated() -> None:
         catalogue_versions={"iperf-throughput": "2"},
         catalogue_tools={"iperf-throughput": expectation},
     )[0]
-    assert deviation.expected == "iperf3 >=3.18"
-    assert deviation.actual == "iperf3 3.17"
+    # A system tool only has to be new enough, which the token carries - and
+    # the probe also said it cannot use the tool, a second finding the old
+    # one-line summary folded into "compatible=False".
+    assert deviation.values == (
+        DeviationValue("tool_min_version", "3.18", "3.17"),
+        DeviationValue("tool_compatible", "true", "false"),
+    )
 
 
 def test_system_tool_without_authentication_is_drifted() -> None:
@@ -624,3 +637,171 @@ def test_the_quiet_findings_plan_no_automatic_action() -> None:
     )
     plan = build_plan("mpp-berlin-01", deviations)
     assert all(action.kind != "reserve_interface" for action in plan.actions)
+
+
+def _system_iperf(**overrides: object) -> ToolExpectation:
+    values: dict[str, object] = {
+        "name": "iperf3",
+        "version": "3.18",
+        "platform": "linux-armhf-v6-glibc",
+        "source": "system",
+        "path": "/usr/bin/iperf3",
+        "sha256": None,
+        "supported": True,
+    }
+    values.update(overrides)
+    return ToolExpectation(**values)  # type: ignore[arg-type]
+
+
+def test_a_drifted_tool_names_every_aspect_that_differs() -> None:
+    desired = DesiredProbeState(sensors=(DesiredSensor(name="iperf-throughput"),))
+    state = observed(
+        sensors=(
+            InstalledSensor(
+                name="iperf-throughput",
+                version="2",
+                sha256=None,
+                tool_name="iperf3",
+                tool_version="3.21",
+                tool_platform="linux-arm64-glibc",
+                tool_sha256="bbbb",
+                tool_source="managed",
+                tool_path="/opt/prtg-nats/tools/iperf3/3.21/linux-arm64-glibc/iperf3",
+                tool_compatible=True,
+            ),
+        )
+    )
+    deviation = find_deviations(
+        desired,
+        state,
+        catalogue_versions={"iperf-throughput": "2"},
+        catalogue_tools={"iperf-throughput": _system_iperf()},
+    )[0]
+
+    assert deviation.kind is DeviationKind.SENSOR_DRIFTED
+    assert deviation.values == (
+        DeviationValue("tool_platform", "linux-armhf-v6-glibc", "linux-arm64-glibc"),
+        DeviationValue("tool_source", "system", "managed"),
+        DeviationValue(
+            "tool_path",
+            "/usr/bin/iperf3",
+            "/opt/prtg-nats/tools/iperf3/3.21/linux-arm64-glibc/iperf3",
+        ),
+    )
+    # No English sentence anywhere in what reaches the interface.
+    assert all(
+        " " not in (value or "")
+        for entry in deviation.values
+        for value in (entry.expected, entry.actual)
+    )
+
+
+def test_a_tool_without_a_source_for_the_platform_names_the_platform() -> None:
+    desired = DesiredProbeState(sensors=(DesiredSensor(name="iperf-throughput"),))
+    state = observed(
+        sensors=(
+            InstalledSensor(
+                name="iperf-throughput",
+                version="2",
+                sha256=None,
+                tool_name="iperf3",
+                tool_version="3.21",
+                tool_platform="linux-unknown-glibc",
+            ),
+        )
+    )
+    deviation = find_deviations(
+        desired,
+        state,
+        catalogue_versions={"iperf-throughput": "2"},
+        catalogue_tools={
+            "iperf-throughput": _system_iperf(
+                platform="linux-unknown-glibc", source=None, path=None, supported=False
+            )
+        },
+    )[0]
+
+    assert deviation.values == (
+        DeviationValue("tool_unsupported", None, "linux-unknown-glibc"),
+    )
+    assert deviation.params["tool"] == "iperf3"
+
+
+def test_a_drifted_helper_shows_its_own_digests() -> None:
+    """Not the script's: those agree, which is why the helper is the finding."""
+    desired = DesiredProbeState(sensors=(DesiredSensor(name="wlan-auth"),))
+    state = observed(
+        sensors=(
+            InstalledSensor(
+                name="wlan-auth",
+                version="2",
+                sha256="a" * 64,
+                helper_sha256="c" * 64,
+            ),
+        )
+    )
+    deviation = find_deviations(
+        desired,
+        state,
+        catalogue_versions={"wlan-auth": "2"},
+        catalogue_checksums={"wlan-auth": "a" * 64},
+        catalogue_helper_checksums={"wlan-auth": "b" * 64},
+    )[0]
+
+    assert deviation.values == (DeviationValue("helper_sha256", "b" * 64, "c" * 64),)
+
+
+def test_a_drifted_sensor_plans_its_version_not_its_digest() -> None:
+    desired = DesiredProbeState(sensors=(DesiredSensor(name="internet-speed"),))
+    state = observed(
+        sensors=(InstalledSensor(name="internet-speed", version="2", sha256="b" * 64),)
+    )
+    deviations = find_deviations(
+        desired,
+        state,
+        catalogue_versions={"internet-speed": "2"},
+        catalogue_checksums={"internet-speed": "a" * 64},
+        expected_ca_sha256=CA,
+    )
+    drifted = next(d for d in deviations if d.kind is DeviationKind.SENSOR_DRIFTED)
+    assert drifted.values == (DeviationValue("script_sha256", "a" * 64, "b" * 64),)
+
+    plan = build_plan("mpp-berlin-01", deviations)
+    assert plan.actions[0].params["version"] == "2"
+
+
+def test_a_probe_name_mismatch_carries_both_names_whole() -> None:
+    long_name = "Standort Hamburg-Altona Rechenzentrum Etage 3 Raum 312"
+    deviations = find_deviations(
+        DesiredProbeState(probe_name=long_name),
+        observed(probe_name="Standort Hamburg"),
+        catalogue_versions={},
+        expected_ca_sha256=CA,
+    )
+    mismatch = next(
+        d for d in deviations if d.kind is DeviationKind.PROBE_NAME_MISMATCH
+    )
+    assert mismatch.values == (
+        DeviationValue("probe_name", long_name, "Standort Hamburg"),
+    )
+
+
+def test_an_assignment_that_outlived_its_variant_or_endpoint_is_named() -> None:
+    deviations = find_deviations(
+        DesiredProbeState(),
+        observed(),
+        catalogue_versions={},
+        expected_ca_sha256=CA,
+        missing_variants=(("wlan-auth", "lager-nord"),),
+        missing_endpoints=("rz-frankfurt",),
+    )
+    missing = [d for d in deviations if d.kind is DeviationKind.PROFILE_MISSING]
+
+    assert [d.params for d in missing] == [
+        {"probe": "mpp-berlin-01", "sensor": "wlan-auth", "variant": "lager-nord"},
+        {"probe": "mpp-berlin-01", "endpoint": "rz-frankfurt"},
+    ]
+    # The platform cannot choose between re-creating and unassigning, so the
+    # finding informs and the plan leaves it alone.
+    assert not any(needs_attention(d) for d in missing)
+    assert build_plan("mpp-berlin-01", missing).is_empty

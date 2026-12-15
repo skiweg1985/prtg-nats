@@ -7,7 +7,7 @@ and the part that decides what "fix deviations" actually does.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.domain.enums import (
     CaState,
@@ -19,6 +19,7 @@ from app.domain.enums import (
 from app.domain.models import (
     DesiredProbeState,
     Deviation,
+    DeviationValue,
     InstalledSensor,
     ObservedProbeState,
 )
@@ -327,8 +328,16 @@ def find_deviations(
     catalogue_tools: dict[str, ToolExpectation] | None = None,
     catalogue_needs_interface: set[str] | None = None,
     expected_ca_sha256: str | None = None,
+    missing_variants: tuple[tuple[str, str], ...] = (),
+    missing_endpoints: tuple[str, ...] = (),
 ) -> list[Deviation]:
-    """Everything that differs, ordered by how much it hurts."""
+    """Everything that differs, ordered by how much it hurts.
+
+    ``missing_variants`` holds the ``(sensor, variant)`` pairs and
+    ``missing_endpoints`` the endpoint names assigned to this probe that no
+    longer exist on the server - the caller reads both from the runtime, which
+    keeps this function free of the filesystem.
+    """
     deviations: list[Deviation] = []
 
     if not observed.reachable:
@@ -346,6 +355,11 @@ def find_deviations(
                 expected=ServiceState.ACTIVE.value,
                 actual=observed.service.value,
                 remediation="probe.restart_service",
+                values=(
+                    DeviationValue(
+                        "service", ServiceState.ACTIVE.value, observed.service.value
+                    ),
+                ),
             )
         )
 
@@ -358,7 +372,13 @@ def find_deviations(
                     severity=DeviationSeverity.CRITICAL,
                     object_type="probe",
                     object_ref=observed.nats_username,
+                    expected=expected_ca_sha256,
                     remediation="probe.install_ca",
+                    values=(
+                        (DeviationValue("ca_sha256", expected_ca_sha256, None),)
+                        if expected_ca_sha256
+                        else ()
+                    ),
                 )
             )
         elif ca_state is CaState.MISMATCHED:
@@ -371,6 +391,11 @@ def find_deviations(
                     expected=expected_ca_sha256,
                     actual=observed.ca_sha256,
                     remediation="probe.install_ca",
+                    values=(
+                        DeviationValue(
+                            "ca_sha256", expected_ca_sha256, observed.ca_sha256
+                        ),
+                    ),
                 )
             )
 
@@ -388,6 +413,11 @@ def find_deviations(
                 expected=desired.probe_name,
                 actual=observed.probe_name,
                 remediation="probe.configure",
+                values=(
+                    DeviationValue(
+                        "probe_name", desired.probe_name, observed.probe_name
+                    ),
+                ),
             )
         )
 
@@ -441,8 +471,43 @@ def find_deviations(
                         "probe": observed.nats_username,
                         "sensor": sensor.name,
                     },
+                    values=(
+                        DeviationValue(
+                            "helper_state", "listening", sensor.helper_state
+                        ),
+                    ),
                 )
             )
+
+    # An assignment that outlived what it points at. A rollout skips it with a
+    # warning in the job log, which nobody reads once the job is green - so it
+    # is named here, with what is missing. Info rather than warning: the
+    # platform cannot choose between re-creating the variant and dropping the
+    # assignment, and a warning nobody can clear teaches people to ignore one.
+    for sensor_name, variant in missing_variants:
+        deviations.append(
+            Deviation(
+                kind=DeviationKind.PROFILE_MISSING,
+                severity=DeviationSeverity.INFO,
+                object_type="variant",
+                object_ref=f"{sensor_name}/{variant}",
+                params={
+                    "probe": observed.nats_username,
+                    "sensor": sensor_name,
+                    "variant": variant,
+                },
+            )
+        )
+    for endpoint in missing_endpoints:
+        deviations.append(
+            Deviation(
+                kind=DeviationKind.PROFILE_MISSING,
+                severity=DeviationSeverity.INFO,
+                object_type="iperf_endpoint",
+                object_ref=endpoint,
+                params={"probe": observed.nats_username, "endpoint": endpoint},
+            )
+        )
 
     order = {
         DeviationSeverity.CRITICAL: 0,
@@ -453,109 +518,197 @@ def find_deviations(
 
 
 def _sensor_deviation(probe: str, comparison: SensorComparison) -> Deviation | None:
+    # The version the sensor is meant to have travels in the params as well:
+    # the plan names it, and for a drifted sensor the first pair of values is
+    # a digest, not a version.
+    params = {
+        "probe": probe,
+        "sensor": comparison.name,
+        "version": comparison.desired_version or "",
+    }
+    if comparison.tool_name:
+        params["tool"] = comparison.tool_name
     match comparison.status:
         case SensorInstallationStatus.ABSENT:
-            return Deviation(
-                kind=DeviationKind.SENSOR_MISSING,
-                severity=DeviationSeverity.WARNING,
-                object_type="sensor",
-                object_ref=comparison.name,
-                expected=comparison.desired_version,
-                actual=None,
-                remediation="sensor.deploy",
-                params={"probe": probe, "sensor": comparison.name},
+            values: list[DeviationValue] = []
+            if comparison.desired_version:
+                values.append(
+                    DeviationValue("sensor_version", comparison.desired_version, None)
+                )
+            return _with_values(
+                Deviation(
+                    kind=DeviationKind.SENSOR_MISSING,
+                    severity=DeviationSeverity.WARNING,
+                    object_type="sensor",
+                    object_ref=comparison.name,
+                    remediation="sensor.deploy",
+                    params=params,
+                ),
+                values,
             )
         case SensorInstallationStatus.OUTDATED:
-            expected = comparison.desired_version
-            actual = comparison.installed_version
-            if _tool_version_is_outdated(comparison):
-                qualifier = ">=" if comparison.expected_tool_source == "system" else ""
-                expected = (
-                    f"{comparison.tool_name} {qualifier}"
-                    f"{comparison.expected_tool_version}"
-                )
-                actual = (
-                    f"{comparison.installed_tool_name or 'none'} "
-                    f"{comparison.installed_tool_version or 'none'}"
-                )
-            return Deviation(
-                kind=DeviationKind.SENSOR_OUTDATED,
-                severity=DeviationSeverity.WARNING,
-                object_type="sensor",
-                object_ref=comparison.name,
-                expected=expected,
-                actual=actual,
-                remediation="sensor.deploy",
-                params={"probe": probe, "sensor": comparison.name},
-            )
-        case SensorInstallationStatus.DRIFTED:
-            expected = comparison.expected_sha256
-            actual = comparison.installed_sha256
-            if comparison.tool_supported is False:
-                expected = (
-                    f"supported {comparison.tool_name} source for "
-                    f"{comparison.expected_tool_platform}"
-                )
-                actual = f"unsupported platform {comparison.tool_platform}"
-            elif comparison.expected_tool_version and (
-                comparison.installed_tool_name != comparison.tool_name
-                or comparison.installed_tool_platform
-                != comparison.expected_tool_platform
-                or comparison.tool_source != comparison.expected_tool_source
-                or comparison.tool_path != comparison.expected_tool_path
-                or comparison.tool_compatible is not True
-                or (
-                    comparison.expected_tool_source == "managed"
-                    and comparison.installed_tool_sha256
-                    != comparison.expected_tool_sha256
-                )
-            ):
-                version = (
-                    f">={comparison.expected_tool_version}"
-                    if comparison.expected_tool_source == "system"
-                    else comparison.expected_tool_version
-                )
-                expected = " ".join(
-                    (
-                        comparison.tool_name or "none",
-                        version,
-                        comparison.expected_tool_platform or "none",
-                        comparison.expected_tool_source or "none",
-                        comparison.expected_tool_path or "none",
+            values = []
+            if comparison.installed_version != comparison.desired_version:
+                values.append(
+                    DeviationValue(
+                        "sensor_version",
+                        comparison.desired_version,
+                        comparison.installed_version,
                     )
                 )
-                actual = (
-                    f"{comparison.installed_tool_name or 'none'} "
-                    f"{comparison.installed_tool_version or 'none'} "
-                    f"{comparison.installed_tool_platform or 'none'} "
-                    f"{comparison.tool_source or 'none'} "
-                    f"{comparison.tool_path or 'none'} "
-                    f"compatible={comparison.tool_compatible}"
+            values.extend(_tool_values(comparison))
+            return _with_values(
+                Deviation(
+                    kind=DeviationKind.SENSOR_OUTDATED,
+                    severity=DeviationSeverity.WARNING,
+                    object_type="sensor",
+                    object_ref=comparison.name,
+                    remediation="sensor.deploy",
+                    params=params,
+                ),
+                values,
+            )
+        case SensorInstallationStatus.DRIFTED:
+            values = []
+            if comparison.tool_supported is False:
+                # Nothing on the probe can be compared with a source that does
+                # not exist for its platform; the platform is the finding.
+                values.append(
+                    DeviationValue(
+                        "tool_unsupported",
+                        None,
+                        comparison.installed_tool_platform
+                        or comparison.expected_tool_platform,
+                    )
                 )
-            return Deviation(
-                kind=DeviationKind.SENSOR_DRIFTED,
-                severity=DeviationSeverity.WARNING,
-                object_type="sensor",
-                object_ref=comparison.name,
-                expected=expected,
-                actual=actual,
-                remediation="sensor.deploy",
-                params={"probe": probe, "sensor": comparison.name},
+            else:
+                if (
+                    comparison.expected_sha256
+                    and comparison.installed_sha256
+                    and comparison.installed_sha256 != comparison.expected_sha256
+                ):
+                    values.append(
+                        DeviationValue(
+                            "script_sha256",
+                            comparison.expected_sha256,
+                            comparison.installed_sha256,
+                        )
+                    )
+                # Reported separately because it is the half that runs as root:
+                # until it had its own pair, an edited helper showed the
+                # script's two identical digests side by side.
+                if (
+                    comparison.expected_helper_sha256
+                    and comparison.installed_helper_sha256
+                    and comparison.installed_helper_sha256
+                    != comparison.expected_helper_sha256
+                ):
+                    values.append(
+                        DeviationValue(
+                            "helper_sha256",
+                            comparison.expected_helper_sha256,
+                            comparison.installed_helper_sha256,
+                        )
+                    )
+                values.extend(_tool_values(comparison))
+            return _with_values(
+                Deviation(
+                    kind=DeviationKind.SENSOR_DRIFTED,
+                    severity=DeviationSeverity.WARNING,
+                    object_type="sensor",
+                    object_ref=comparison.name,
+                    remediation="sensor.deploy",
+                    params=params,
+                ),
+                values,
             )
         case SensorInstallationStatus.UNMANAGED:
-            return Deviation(
-                kind=DeviationKind.SENSOR_UNMANAGED,
-                severity=DeviationSeverity.INFO,
-                object_type="sensor",
-                object_ref=comparison.name,
-                actual=comparison.installed_version,
-                # No automatic removal: adopting it into the desired state is
-                # the more likely intent, and the operator decides which.
-                remediation=None,
-                params={"probe": probe, "sensor": comparison.name},
+            return _with_values(
+                Deviation(
+                    kind=DeviationKind.SENSOR_UNMANAGED,
+                    severity=DeviationSeverity.INFO,
+                    object_type="sensor",
+                    object_ref=comparison.name,
+                    # No automatic removal: adopting it into the desired state
+                    # is the more likely intent, and the operator decides which.
+                    remediation=None,
+                    params=params,
+                ),
+                [DeviationValue("sensor_version", None, comparison.installed_version)]
+                if comparison.installed_version
+                else [],
             )
         case _:
             return None
+
+
+def _tool_values(comparison: SensorComparison) -> list[DeviationValue]:
+    """Every aspect of the sensor's tool that differs from its contract.
+
+    All of them, not the first: a tool from the wrong source usually sits at
+    the wrong path too, and listing one would send the reader back after the
+    next refresh for the other.
+    """
+    if not comparison.expected_tool_version:
+        return []
+    values: list[DeviationValue] = []
+
+    def differs(aspect: str, expected: str | None, actual: str | None) -> None:
+        if expected != actual:
+            values.append(DeviationValue(aspect, expected, actual))
+
+    differs("tool_name", comparison.tool_name, comparison.installed_tool_name)
+    differs(
+        "tool_platform",
+        comparison.expected_tool_platform,
+        comparison.installed_tool_platform,
+    )
+    differs("tool_source", comparison.expected_tool_source, comparison.tool_source)
+    differs("tool_path", comparison.expected_tool_path, comparison.tool_path)
+    if _tool_version_is_outdated(comparison):
+        # A system tool only has to be new enough; the token says so, and the
+        # interface puts "at least" in front of the wanted value.
+        aspect = (
+            "tool_min_version"
+            if comparison.expected_tool_source == "system"
+            else "tool_version"
+        )
+        values.append(
+            DeviationValue(
+                aspect,
+                comparison.expected_tool_version,
+                comparison.installed_tool_version,
+            )
+        )
+    if comparison.tool_compatible is not True:
+        values.append(
+            DeviationValue(
+                "tool_compatible",
+                "true",
+                None
+                if comparison.tool_compatible is None
+                else str(comparison.tool_compatible).lower(),
+            )
+        )
+    if comparison.expected_tool_source == "managed":
+        differs(
+            "tool_sha256",
+            comparison.expected_tool_sha256,
+            comparison.installed_tool_sha256,
+        )
+    return values
+
+
+def _with_values(deviation: Deviation, values: list[DeviationValue]) -> Deviation:
+    """Attach the compared values, the first of them as the top-level pair."""
+    if not values:
+        return deviation
+    return replace(
+        deviation,
+        expected=values[0].expected,
+        actual=values[0].actual,
+        values=tuple(values),
+    )
 
 
 def _tool_version_is_outdated(comparison: SensorComparison) -> bool:
@@ -624,7 +777,9 @@ def build_plan(probe_username: str, deviations: list[Deviation]) -> Reconciliati
                         params={
                             "probe": probe_username,
                             "sensor": deviation.object_ref,
-                            "version": deviation.expected or "",
+                            # Not ``expected``: for a drifted sensor or its
+                            # tool that is a digest or a tool version.
+                            "version": str(deviation.params.get("version") or ""),
                         },
                     )
                 )

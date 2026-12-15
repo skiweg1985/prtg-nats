@@ -275,6 +275,24 @@ interface is a decision about a specific interface, and an inactive helper
 wants a look rather than a blind redeploy. Every deviation also carries
 `remediation`, a token naming the fix.
 
+`values` lists every aspect that differs as `{aspect, expected, actual}`, in
+the order the comparison checks them; `expected` and `actual` on the deviation
+repeat the first entry. `aspect` is a token the interface translates -
+`service`, `ca_sha256`, `probe_name`, `sensor_version`, `script_sha256`,
+`helper_sha256`, `helper_state`, `tool_name`, `tool_version`,
+`tool_min_version` (a system tool, where `expected` is a minimum),
+`tool_platform`, `tool_source`, `tool_path`, `tool_compatible` (`true` or
+`false`, `null` when the probe did not say), `tool_sha256` and
+`tool_unsupported` (`actual` is the platform no approved source exists for).
+The values are raw: versions, paths, names and 64-character digests, never a
+sentence. Sensor deviations carry `params.version`, the version the sensor is
+meant to have, and `params.tool` when the sensor has a tool.
+
+`profile_missing` reports an assignment that outlived what it points at:
+`params.sensor` and `params.variant` for a variant, `params.endpoint` for an
+endpoint. A rollout skips such an assignment, so the deviation is `info` and
+joins no plan.
+
 Each row of `GET /probes` carries `prtg`. The detail returns the same object
 as `prtg` and `summary.prtg`. Neither endpoint waits for the PRTG core.
 

@@ -547,6 +547,22 @@ class DesiredProbeState:
 
 
 @dataclass(frozen=True, slots=True)
+class DeviationValue:
+    """One aspect of a deviation, the wanted value set against the actual one.
+
+    ``aspect`` is a token the interface translates, never prose: a sentence
+    built here would reach a German reader in English and could only be
+    shortened by cutting it in half. Values stay raw for the same reason - a
+    version, a path or a digest, each of which the interface knows how to
+    show.
+    """
+
+    aspect: str
+    expected: str | None = None
+    actual: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Deviation:
     """One difference between wanted and actual, with the fix attached."""
 
@@ -560,6 +576,10 @@ class Deviation:
     # this into the button on "fix deviations".
     remediation: str | None = None
     params: dict[str, Any] = field(default_factory=dict)
+    # Every aspect that differs, in the order the comparison checks them.
+    # ``expected`` and ``actual`` above repeat the first of them, for callers
+    # that only ever read one pair.
+    values: tuple[DeviationValue, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

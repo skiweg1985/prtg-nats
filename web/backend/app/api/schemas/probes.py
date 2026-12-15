@@ -79,6 +79,12 @@ class SensorStateOut(ApiModel):
     tool_compatible: bool | None = None
 
 
+class DeviationValueOut(ApiModel):
+    aspect: str
+    expected: str | None = None
+    actual: str | None = None
+
+
 class DeviationOut(ApiModel):
     kind: DeviationKind
     severity: DeviationSeverity
@@ -88,6 +94,7 @@ class DeviationOut(ApiModel):
     actual: str | None = None
     remediation: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
+    values: list[DeviationValueOut] = Field(default_factory=list)
 
 
 class ProbeInventoryOut(ApiModel):

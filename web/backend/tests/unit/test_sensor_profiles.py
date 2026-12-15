@@ -284,3 +284,34 @@ def test_a_decision_in_the_variant_lifts_a_requirement() -> None:
         assert schema.field_required(ca, {"AUTH": "peap", "NO_VERIFY_SERVER": off}), off
     # The group still decides first: a PSK variant needs no CA either way.
     assert not schema.field_required(ca, {"AUTH": "psk"})
+
+
+def test_an_assignment_that_outlived_its_variant_or_endpoint_is_reported(
+    settings: Settings,
+) -> None:
+    store = RuntimeFileStore(settings)
+    enrol(store, "mpp-nord", "192.0.2.10")
+    store.write_sensor_profile("wlan-auth", "gaeste", {"SSID": "Guest"})
+    store.assign_profile("mpp-nord", "wlan-auth", "gaeste")
+    store.assign_profile("mpp-nord", "wlan-auth", "lager-nord")
+    store.remember_iperf("mpp-nord", "rz-frankfurt")
+
+    assert store.missing_assignments("mpp-nord") == (
+        (("wlan-auth", "lager-nord"),),
+        ("rz-frankfurt",),
+    )
+
+
+def test_a_hand_edited_assignment_no_rollout_can_deploy_counts_as_missing(
+    settings: Settings,
+) -> None:
+    store = RuntimeFileStore(settings)
+    enrol(store, "mpp-nord", "192.0.2.10")
+    (settings.probe_dir / "mpp-nord.profiles").write_text(
+        "wlan-auth/../etc\n", encoding="utf-8"
+    )
+
+    assert store.missing_assignments("mpp-nord") == (
+        (("wlan-auth", "../etc"),),
+        (),
+    )
