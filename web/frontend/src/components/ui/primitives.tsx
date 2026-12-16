@@ -574,20 +574,39 @@ export function Tabs<T extends string>({
   active,
   onSelect,
   renderLabel,
+  panelId,
 }: {
   tabs: readonly T[]
   active: T
   onSelect: (tab: T) => void
   renderLabel: (tab: T) => ReactNode
+  /** One shared panel whose content changes with the active tab. */
+  panelId?: string
 }) {
   return (
     <nav role="tablist" className="border-rule flex gap-1 overflow-x-auto border-b">
-      {tabs.map((entry) => (
+      {tabs.map((entry, index) => (
         <button
           key={entry}
           type="button"
           role="tab"
           aria-selected={entry === active}
+          aria-controls={panelId}
+          id={panelId && `${panelId}-${entry}`}
+          tabIndex={panelId && entry !== active ? -1 : undefined}
+          onKeyDown={(event) => {
+            if (!panelId) return
+            const next = {
+              ArrowLeft: (index + tabs.length - 1) % tabs.length,
+              ArrowRight: (index + 1) % tabs.length,
+              Home: 0,
+              End: tabs.length - 1,
+            }[event.key]
+            if (next === undefined) return
+            event.preventDefault()
+            onSelect(tabs[next])
+            document.getElementById(`${panelId}-${tabs[next]}`)?.focus()
+          }}
           onClick={() => onSelect(entry)}
           className={
             entry === active
@@ -1270,13 +1289,16 @@ export function Dialog({
   title,
   onClose,
   size = 'sm',
+  framed = true,
   children,
 }: {
   title: string
   /** Escape, a click beside the panel, and nothing else - the content owns
       its own buttons and decides what closing means. */
   onClose: () => void
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'xl'
+  /** A multi-pane editor can supply its own header and scrolling body. */
+  framed?: boolean
   children: ReactNode
 }) {
   const panel = useRef<HTMLDivElement>(null)
@@ -1326,7 +1348,13 @@ export function Dialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-(--z-dialog) flex items-center justify-center bg-black/40 p-4"
+      className={clsx(
+        'fixed inset-0 z-(--z-dialog) bg-black/40',
+        // Keep a multi-pane editor's navigation still as its content changes.
+        size === 'xl'
+          ? 'grid grid-cols-1 grid-rows-[min(100%,44rem)] content-center items-start justify-items-center p-2 sm:p-4'
+          : 'flex items-center justify-center p-4',
+      )}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -1342,9 +1370,10 @@ export function Dialog({
           size === 'sm' && 'max-w-md',
           size === 'md' && 'max-w-lg',
           size === 'lg' && 'max-w-2xl',
+          size === 'xl' && 'flex max-w-3xl flex-col',
         )}
       >
-        <Card title={title}>{children}</Card>
+        {framed ? <Card title={title}>{children}</Card> : children}
       </div>
     </div>,
     document.body,

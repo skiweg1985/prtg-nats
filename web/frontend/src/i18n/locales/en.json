@@ -2300,14 +2300,50 @@
   },
   "siteCheck": {
     "settings": "Settings",
-    "targets": "Test targets and thresholds",
+    "targets": "Targets",
     "unverifiedTarget": "Use only for temporary tests. A response from the wrong server can count as a success.",
     "profile": "Each probe receives the default settings during rollout. Saving sends changes to the selected probes.",
     "empty": "Leave the PRTG parameters blank",
     "configure": "Set up the default variant first",
     "download": "Download PRTG lookup",
     "install": "Put the file in lookups/custom on the PRTG core and reload lookups in Administrative Tools. Set the PRTG interval to 60 seconds and leave the parameters blank.",
-    "deploy": "Deploy site check"
+    "deploy": "Deploy site check",
+    "title": "Site check settings",
+    "limits": "Limits",
+    "probes": "Probes",
+    "internalColumn": "Internal",
+    "scope": {
+      "INTERNAL": "Internal network",
+      "INTERNET": "Internet",
+      "LAN": "LAN"
+    },
+    "target": {
+      "PRIMARY": "Primary target",
+      "SECONDARY": "Backup target",
+      "NAME": "DNS name",
+      "URL": "HTTPS URL",
+      "STATUS": "HTTP status"
+    },
+    "timeouts": "Timeouts in seconds",
+    "time": {
+      "NETWORK_TIMEOUT": "Ping & TCP",
+      "DNS_TIMEOUT": "DNS",
+      "HTTPS_TIMEOUT": "HTTPS"
+    },
+    "warnings": "Warning thresholds",
+    "warningHint": "A warning starts at the specified value. Set a limit to 0 to disable it.",
+    "metric": {
+      "PING": "Ping (ms)",
+      "TCP": "TCP (ms)",
+      "LOSS": "Packet loss (%)",
+      "DNS": "DNS (ms)",
+      "HTTPS": "HTTPS (ms)"
+    },
+    "recipients_one": "{{count}} probe selected",
+    "recipients_other": "{{count}} probes selected",
+    "storeOnly": "Save on server only",
+    "missing_one": "{{count}} required field missing",
+    "missing_other": "{{count}} required fields missing"
   },
   "sensorFields": {
     "site-check": {

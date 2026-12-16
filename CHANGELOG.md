@@ -3,6 +3,22 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.10 - test version (2026-12-16)
+
+This test version on `dev` splits the site check settings into **Targets**,
+**Limits** and **Probes**. You can compare warning thresholds for LAN,
+the internal network and the internet side by side. Long addresses wrap
+on small screens, and certificate warnings appear beside the affected
+target. Save and Cancel stay visible as you scroll.
+
+The dialog shows how many probes will receive the settings. You can search
+long probe lists without losing your selection. If a required field is
+empty, click the message at the bottom to jump to it.
+
+Existing profiles, PRTG parameters and lookups stay unchanged. No database
+migration or sensor redeployment is required when updating from
+`v0.2.0-dev.9`. To roll back, restore that version of the platform.
+
 ## 0.2.0-dev.9 - test version (2026-12-16)
 
 This test version on `dev` makes site check failures easier to diagnose.

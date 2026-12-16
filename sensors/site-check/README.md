@@ -6,9 +6,11 @@ let you compare a slow application with the network and the probe itself.
 ## Set up
 
 1. In the web platform open **Sensors**, select `site-check` and open
-   **Settings** to configure `default`. Enter two internal IP addresses with TCP
-   ports, an internal DNS name and a small HTTPS page without a login. Check
-   the public references and save. You can leave the probe selection empty.
+   **Settings** to configure `default`. Under **Targets**, enter two internal
+   IP addresses with TCP ports, an internal DNS name and a small HTTPS page
+   without a login. Check the public targets. Review timeouts and warning
+   thresholds under **Limits**. To save only on the server, leave the
+   selection under **Probes** empty. Click **Save** from any tab.
 2. Deploy to one or more probes. The rollout sends `default` even on the
    first installation. After enrollment the site check is preselected when
    this variant exists. On older probes refresh the return channel after
@@ -55,9 +57,10 @@ compare the reported status with the expected one. The sensor log also
 explains when the probe skipped LAN TCP because it found no local resolver.
 
 To test a service before the probe trusts its CA, deploy sensor version 2.
-Open **Settings** for the variant, select **Ignore the internal target's
-certificate** or **Ignore the internet target's certificate**, and save to
-the selected probes. No change to PRTG parameters or lookups is needed.
+Open **Settings** for the variant. Under **Targets**, select **Ignore the
+internal target's certificate** or **Ignore the internet target's
+certificate** and save to the selected probes. No change to PRTG parameters
+or lookups is needed.
 
 Use the exception temporarily. The probe can accept a reply from the wrong
 server. It still checks HTTPS, the expected status and the response time.
