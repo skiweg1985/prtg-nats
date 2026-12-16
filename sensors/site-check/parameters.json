@@ -1,0 +1,180 @@
+{
+  "parameters": [
+    {
+      "name": "--profile",
+      "type": "string",
+      "description": "Site profile on the probe.",
+      "default": "default"
+    },
+    {
+      "name": "--warn",
+      "type": "string",
+      "description": "Override a warning limit, e.g. INTERNAL_TCP=250. Zero disables it.",
+      "repeatable": true
+    },
+    {
+      "name": "--self-check",
+      "type": "boolean",
+      "group": "internal",
+      "description": "Verify local prerequisites."
+    }
+  ],
+  "settings": [
+    {
+      "name": "INTERNAL_PRIMARY",
+      "type": "string",
+      "description": "IP address and TCP port, e.g. 192.0.2.1:443.",
+      "required": true
+    },
+    {
+      "name": "INTERNAL_SECONDARY",
+      "type": "string",
+      "description": "IP address and TCP port, e.g. 192.0.2.1:443.",
+      "required": true
+    },
+    {
+      "name": "INTERNAL_NAME",
+      "type": "string",
+      "description": "Name to resolve through the system resolver.",
+      "required": true
+    },
+    {
+      "name": "INTERNAL_URL",
+      "type": "string",
+      "description": "Small HTTPS page without authentication.",
+      "required": true
+    },
+    {
+      "name": "INTERNAL_STATUS",
+      "type": "integer",
+      "description": "Expected status without following redirects.",
+      "default": 200
+    },
+    {
+      "name": "INTERNET_PRIMARY",
+      "type": "string",
+      "description": "IP address and TCP port, e.g. 192.0.2.1:443.",
+      "default": "1.1.1.1:443"
+    },
+    {
+      "name": "INTERNET_SECONDARY",
+      "type": "string",
+      "description": "IP address and TCP port, e.g. 192.0.2.1:443.",
+      "default": "8.8.8.8:443"
+    },
+    {
+      "name": "INTERNET_NAME",
+      "type": "string",
+      "description": "Name to resolve through the system resolver.",
+      "default": "example.com"
+    },
+    {
+      "name": "INTERNET_URL",
+      "type": "string",
+      "description": "Small HTTPS page without authentication.",
+      "default": "https://example.com/"
+    },
+    {
+      "name": "INTERNET_STATUS",
+      "type": "integer",
+      "description": "Expected status without following redirects.",
+      "default": 200
+    },
+    {
+      "name": "NETWORK_TIMEOUT",
+      "type": "integer",
+      "description": "Seconds per test.",
+      "default": 2
+    },
+    {
+      "name": "DNS_TIMEOUT",
+      "type": "integer",
+      "description": "Seconds per test.",
+      "default": 3
+    },
+    {
+      "name": "HTTPS_TIMEOUT",
+      "type": "integer",
+      "description": "Seconds per test.",
+      "default": 8
+    },
+    {
+      "name": "WARN_LAN_PING",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 20
+    },
+    {
+      "name": "WARN_INTERNAL_PING",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 100
+    },
+    {
+      "name": "WARN_INTERNET_PING",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 150
+    },
+    {
+      "name": "WARN_LAN_TCP",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 100
+    },
+    {
+      "name": "WARN_INTERNAL_TCP",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 300
+    },
+    {
+      "name": "WARN_INTERNET_TCP",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 500
+    },
+    {
+      "name": "WARN_LAN_LOSS",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 40
+    },
+    {
+      "name": "WARN_INTERNAL_LOSS",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 40
+    },
+    {
+      "name": "WARN_INTERNET_LOSS",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 40
+    },
+    {
+      "name": "WARN_INTERNAL_DNS",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 500
+    },
+    {
+      "name": "WARN_INTERNET_DNS",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 500
+    },
+    {
+      "name": "WARN_INTERNAL_HTTPS",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 2000
+    },
+    {
+      "name": "WARN_INTERNET_HTTPS",
+      "type": "integer",
+      "description": "Warn at this value. Zero disables the limit.",
+      "default": 2000
+    }
+  ]
+}

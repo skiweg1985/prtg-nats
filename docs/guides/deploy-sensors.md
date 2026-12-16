@@ -205,13 +205,13 @@ is not subject to the seccomp rules of the MPP unit. A DHCP request needs
 
 ## Writing to the sensor log
 
-All five sensors hand each completed attempt to the return channel service
+All sensors hand each completed attempt to the return channel service
 on the probe, including manual tests and failures
 ([ADR 0013](../architecture/decisions/0013-probes-report-back-over-a-channel-of-their-own.md)).
 The sensor never talks to the platform itself: the service buffers the
 record on disk and delivers it over mutual TLS, also after an outage.
 
-Update the probe helper to version 30 or later and refresh the return
+Update the probe helper to version 31 or later and refresh the return
 channel before deploying the new sensor versions. Check that the channel is
 active on the probe page. Redeploy `link-quality` 2, `internet-speed` 3,
 `iperf-throughput` 3, `aruba-uplink` 5 and `wlan-auth` 24 or newer. An old
@@ -222,7 +222,7 @@ The helper installs `/usr/local/lib/prtg-nats/sensor_log.py` as root. The
 service listens on `/run/prtg-nats-return-channel.sock` with mode `0660`,
 owned by root and the MPP user's primary group. It checks the kernel's peer
 UID as well. Only root and the MPP service user may submit records. The
-latter may submit only the four unprivileged scripts' sensor names. The
+latter may submit only the five unprivileged scripts' sensor names. The
 WLAN daemon still writes its own records. Keys and buffer stay root-only.
 The scripts time out locally and never wait for the hub. A failed local
 handoff can cost the record, but does not change the result PRTG receives.
@@ -863,6 +863,7 @@ profiles and remaining reservations stay untouched.
 | `wlan-auth` | check Wi-Fi sign-in (WPA2-PSK, PEAP, EAP-TLS) | [README](../../sensors/wlan-auth/README.md) |
 | `internet-speed` | measure the throughput of the uplink (download, upload, latency) | [README](../../sensors/internet-speed/README.md) |
 | `link-quality` | reachability and quality of the uplink (loss, latency, jitter) | [README](../../sensors/link-quality/README.md) |
+| `site-check` | LAN, corporate and internet connectivity, DNS, HTTPS and probe health | [README](../../sensors/site-check/README.md) |
 | `iperf-throughput` | the uplink against a self-operated iperf3 endpoint (throughput, loss, jitter, latency) | [README](../../sensors/iperf-throughput/README.md) |
 | `aruba-uplink` | which uplink of an Aruba gateway carries the site (one or two uplinks, path quality, LTE signal) | [README](../../sensors/aruba-uplink/README.md) |
 

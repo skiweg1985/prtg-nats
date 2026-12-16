@@ -5,7 +5,10 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import ipaddress
+import re
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, status
 from sqlalchemy import select
@@ -334,6 +337,11 @@ async def write_profile(
         )
 
     values = _merge_values(runtime, definition.name, profile, schema, payload.values)
+    if definition.name == "site-check":
+        for setting in schema.settings:
+            if setting.default is not None:
+                values.setdefault(setting.name, str(setting.default))
+        _validate_site_check(values)
     # The file paths are generated, never taken from the caller: they are what
     # the helper builds on the probe, and a value from outside would be a way
     # to point a sensor at any file on it.
@@ -379,6 +387,48 @@ async def write_profile(
         status=job.status.value,
         events_url=f"/api/v1/jobs/{job.id}/events",
     )
+
+
+def _validate_site_check(values: dict[str, str]) -> None:
+    """Reject an unusable fleet profile before replacing the working one."""
+    for key, value in values.items():
+        try:
+            if key.endswith(("_PRIMARY", "_SECONDARY")):
+                host, _, port = value.rpartition(":")
+                address = ipaddress.ip_address(host.strip("[]"))
+                valid = (
+                    not address.is_unspecified
+                    and not address.is_multicast
+                    and 1 <= int(port) <= 65535
+                )
+                if key.endswith("_SECONDARY"):
+                    primary = values[key.replace("_SECONDARY", "_PRIMARY")]
+                    valid &= address != ipaddress.ip_address(
+                        primary.rpartition(":")[0].strip("[]")
+                    )
+            elif key.endswith("_URL"):
+                url = urlsplit(value)
+                valid = (
+                    url.scheme == "https"
+                    and bool(url.hostname)
+                    and url.username is None
+                    and url.port != 0
+                    and not any(c.isspace() for c in value)
+                )
+            elif key.endswith("_NAME"):
+                valid = bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", value))
+            elif key.endswith("_STATUS"):
+                valid = bool(re.fullmatch("[1-5][0-9]{2}", value))
+            elif key.endswith("_TIMEOUT"):
+                valid = 1 <= int(value) <= (10 if key == "NETWORK_TIMEOUT" else 30)
+            else:
+                valid = 0 <= int(value) <= (100 if key.endswith("_LOSS") else 60000)
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValidationFailedError(
+                params={"fields": key}, details=f"Invalid site-check field: {key}"
+            )
 
 
 def _merge_values(

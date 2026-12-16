@@ -4648,6 +4648,46 @@ def exercise_sensor_logs(directory, path):
     link.work(args)
     link.work(args)
 
+    site = script("site-check")
+    site.PROFILES = site.Path(directory)
+    profile = {field["name"]: field["default"] for field in
+               read_declaration("site-check")["settings"] if "default" in field}
+    profile.update(INTERNAL_PRIMARY="192.0.2.1:443", INTERNAL_SECONDARY="192.0.2.2:443",
+                   INTERNAL_NAME="site.example", INTERNAL_URL="https://site.example/")
+    (site.PROFILES / "default.env").write_text(
+        "".join(f"{key}={value}\n" for key, value in profile.items()))
+    args = Mock(profile="default", warn=["INTERNAL_TCP=300"], self_check=False)
+    routes = ("Iface Destination Gateway Flags Ref Use Metric Mask\n"
+              "eth0 00000000 010200C0 0003 0 0 1 00000000\n"
+              "eth0 000200C0 00000000 0001 0 0 1 00FFFFFF\n")
+    check("only direct LAN DNS accepts the TCP test",
+          site.detect_targets(routes, "nameserver 127.0.0.53\nnameserver 192.0.2.53"),
+          ("192.0.2.1", ("192.0.2.53", 53)))
+    site.optional_text = lambda path: routes if path.endswith("route") else "nameserver 198.51.100.1"
+    site.health = lambda: {"load": 0.4, "temp": 45, "ram": 700}
+    site.helper = lambda job, timeout: {
+        t["name"]: {"reachable": True, "loss_percent": 0, "rtt_avg_ms": 4}
+        for t in job["targets"]}
+    site.tcp = lambda endpoint, timeout: 10
+    site.dns = lambda name, timeout: 15
+    site.https = lambda url, timeout: {"status": "200", "ms": 125}
+    def readings():
+        result = site.work(args)
+        return {c["id"]: c["value"] for c in result["channels"]}
+    first = readings()
+    check("site-check keeps all 23 channels", sorted(first), list(range(10, 33)))
+    check("no invented LAN TCP latency", first[13], -1)
+    def partial(endpoint, timeout):
+        if endpoint[0].startswith("192.0.2."):
+            raise TimeoutError
+        return 12
+    site.tcp = partial
+    site.dns = Mock(side_effect=TimeoutError)
+    site.https = lambda url, timeout: {"status": "503", "ms": 125}
+    second = readings()
+    check("TCP outage wins over ping; independent DNS and HTTPS ratings",
+          [second[i] for i in (14, 18, 22, 25, 27)], [3, 1, 3, 2, 2])
+
     speed = script("internet-speed")
     speed.load_speedtest = Mock(return_value=object())
     tester = Mock()
@@ -4698,7 +4738,7 @@ def check_sensor_runs():
     with tempfile.TemporaryDirectory() as directory, return_channel_stub() as (path, stored):
         exercise_sensor_logs(directory, path)
         records = stored()
-        check("one record per actual attempt", len(records), 10)
+        check("one record per actual attempt", len(records), 2 * len(sensor_names()))
         check("credentials never reach disk", "log-secret" in json.dumps(records), False)
         check("no device identifiers in diagnostics", "IMEI" in json.dumps(records), False)
         client = load_module("sensor_log", os.path.join(directory, "sensor_log.py"))

@@ -149,6 +149,8 @@ async def deploy_one(
     transaction: str | None = None
 
     try:
+        if definition.name == "site-check":
+            context.runtime.sensor_profile_content(definition.name, DEFAULT_PROFILE)
         inventory = context.runtime.read_probe(username)
         connection = ProbeConnection.for_probe(inventory)
         # Read before the commit step below records the sensor, because that is
@@ -660,7 +662,10 @@ async def deploy_assigned_variants(
     measure, and a variant that fails to transfer must not roll the sensor
     back to the version before.
     """
-    for profile in context.runtime.assigned_profiles(username, definition.name):
+    profiles = list(context.runtime.assigned_profiles(username, definition.name))
+    if definition.name == "site-check" and DEFAULT_PROFILE not in profiles:
+        profiles.insert(0, DEFAULT_PROFILE)
+    for profile in profiles:
         if not context.runtime.sensor_profile_exists(definition.name, profile):
             # The assignment outlived the variant - someone deleted it while a
             # probe was unreachable. Saying so beats a stack trace.

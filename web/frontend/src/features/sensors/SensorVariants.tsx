@@ -95,7 +95,9 @@ export function SensorVariants({
         </PermissionGate>
       }
     >
-      <p className="text-ink-3 mb-3 text-sm">{t('sensors.variants.intro')}</p>
+      <p className="text-ink-3 mb-3 text-sm">
+        {sensorName === 'site-check' ? t('siteCheck.profile') : t('sensors.variants.intro')}
+      </p>
 
       {isLoading ? (
         <Skeleton className="h-24" />
@@ -132,7 +134,9 @@ export function SensorVariants({
               <div className="flex items-start gap-2">
                 {/* What to paste into PRTG - the point where the variant
                     actually arrives at the sensor. */}
-                <span>
+                {sensorName === 'site-check' && variant.name === 'default' ? (
+                  <span className="text-ink-3 text-sm">{t('siteCheck.empty')}</span>
+                ) : <><span>
                   <InlineCode>
                     {variant.parameter_line}
                   </InlineCode>
@@ -142,7 +146,7 @@ export function SensorVariants({
                     </span>
                   )}
                 </span>
-                <CopyButton value={variant.parameter_line} />
+                <CopyButton value={variant.parameter_line} /></>}
                 <PermissionGate permission="sensor.configure">
                   <Button
                     size="sm"
@@ -249,8 +253,12 @@ function VariantDialog({
   )
   const write = useWriteSensorProfile(sensorName)
 
-  const [name, setName] = useState(existing ?? '')
-  const [values, setValues] = useState<Record<string, string>>({})
+  const [name, setName] = useState(existing ?? (sensorName === 'site-check' ? 'default' : ''))
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    existing || sensorName !== 'site-check' ? {} : Object.fromEntries(
+      schema.settings.filter((field) => field.default != null).map((field) => [field.name, String(field.default)]),
+    ),
+  )
   const [selected, setSelected] = useState<Set<string> | null>(null)
   const [files, setFiles] = useState<Record<string, { name: string; base64: string }>>({})
   const [touched, setTouched] = useState(false)
@@ -633,6 +641,7 @@ function ProfileInput({
       ) : (
         <Input
           type={field.type === 'integer' ? 'number' : 'text'}
+          placeholder={field.default == null ? undefined : String(field.default)}
           value={value}
           onChange={(event) => onChange(event.target.value)}
         />

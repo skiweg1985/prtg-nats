@@ -7,6 +7,7 @@ import {
   useIperfEndpoints,
   useProbes,
   useSensor,
+  useSensorProfiles,
   useSensors,
 } from '@/api/hooks'
 import { useAuth } from '@/app/providers'
@@ -56,6 +57,9 @@ export function DeployDialog({
   const create = useCreateDeployment()
 
   const [sensor, setSensor] = useState(sensorName ?? '')
+  const siteCheck = sensor === 'site-check'
+  const profiles = useSensorProfiles('site-check', siteCheck)
+  const needsProfile = siteCheck && !profiles.data?.some((item) => item.name === 'default')
   const [selected, setSelected] = useState<Set<string>>(new Set(probeIds ?? []))
   const [dryRun, setDryRun] = useState(false)
   const [query, setQuery] = useState('')
@@ -246,6 +250,15 @@ export function DeployDialog({
           onRunningChange={setRenewingHelpers}
         />
 
+        {siteCheck && (
+          <div className="space-y-2 text-sm">
+            {profiles.error ? <ErrorDetails error={profiles.error} /> : needsProfile && !profiles.isLoading && (
+              <Banner tone="warn"><a className="underline" href="/sensors/site-check">{t('siteCheck.configure')}</a></Banner>
+            )}
+            <a className="underline" download href="/prtg.sitecheck.status.ovl">{t('siteCheck.download')}</a>
+            <p>{t('siteCheck.install')}</p>
+          </div>
+        )}
         {chosenSensor?.needs_interface && (
           // The rollout succeeds without a reservation and the sensor then
           // refuses every run - the probe page is where the reservation
@@ -277,7 +290,7 @@ export function DeployDialog({
           <Button
             variant="primary"
             onClick={submit}
-            disabled={!sensor || selected.size === 0 || create.isPending || renewingHelpers}
+            disabled={!sensor || needsProfile || selected.size === 0 || create.isPending || renewingHelpers}
           >
             {t('deployments.start')}
           </Button>

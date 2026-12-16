@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Eye } from 'lucide-react'
 
-import { useProbe, useProbes, useRevealAccessKey, useUpdateProbe } from '@/api/hooks'
+import { useProbe, useProbes, useRevealAccessKey, useSensorProfiles, useUpdateProbe } from '@/api/hooks'
+import { DeployDialog } from '@/features/deployments/DeployDialog'
 import type { ProbeSummary } from '@/api/types'
 import { useAuth } from '@/app/providers'
 import { CopyButton } from '@/components/ui/CopyBlock'
@@ -12,6 +13,7 @@ import {
   Button,
   ButtonLink,
   Card,
+  CheckboxField,
   DetailRow,
   Dialog,
   Mono,
@@ -56,6 +58,10 @@ export function EnrollmentResult({
       : undefined,
   )
   const ready = probe && prtgPresentation(probe.prtg).tone === 'ok'
+  const [deploy, setDeploy] = useState(false)
+  const [includeSiteCheck, setIncludeSiteCheck] = useState(true)
+  const profiles = useSensorProfiles('site-check', Boolean(probe && can('deployment.create') && can('sensor.read')))
+  const configured = profiles.data?.some((profile) => profile.name === 'default')
 
   let body
   if (!mayRead) {
@@ -89,18 +95,28 @@ export function EnrollmentResult({
   return (
     <Card title={t('probes.enroll.step3.doneTitle')}>
       {body}
+      {probe && configured && can('deployment.create') && (
+        <div className="mt-3">
+          <CheckboxField label={t('siteCheck.deploy')} checked={includeSiteCheck} onChange={setIncludeSiteCheck} />
+          {deploy && <DeployDialog probeIds={[probe.id]} sensorName="site-check" onClose={() => setDeploy(false)} />}
+        </div>
+      )}
       {detail.error && (
         <ErrorDetails error={detail.error} onRetry={() => void detail.refetch()} />
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        {probe && can('deployment.create') && (
+        {probe && can('deployment.create') && (configured && includeSiteCheck ? (
+          <Button onClick={() => setDeploy(true)} variant={jobId && ready ? 'primary' : 'secondary'}>
+            {t('probes.enroll.step3.toDeploy')}
+          </Button>
+        ) : (
           <ButtonLink
             to={`/probes/${probe.id}?tab=sensors`}
             variant={jobId && ready ? 'primary' : 'secondary'}
           >
             {t('probes.enroll.step3.toDeploy')}
           </ButtonLink>
-        )}
+        ))}
         {mayRead && (
           <ButtonLink to={probe ? `/probes/${probe.id}` : '/probes'} variant="secondary">
             {probe ? t('probes.enroll.step3.toProbe') : t('probes.enroll.step3.toProbes')}
