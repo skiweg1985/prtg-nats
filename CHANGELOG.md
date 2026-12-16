@@ -3,6 +3,17 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.12 - test version (2026-12-16)
+
+This test version on `dev` fixes enrollment on hosts without an MPP package.
+The platform now installs and configures MPP 4.x before setting up the
+return channel, which needs the service account created by the package.
+If enrollment failed with "Could not determine an unprivileged MPP service
+user", retry the failed job after updating. You do not need a new invitation.
+
+No database migration is required. To roll back, restore the platform at
+`v0.2.0-dev.11`.
+
 ## 0.2.0-dev.11 - test version (2026-12-16)
 
 This test version on `dev` changes the default LAN TCP check. After updating
