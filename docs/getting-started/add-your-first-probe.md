@@ -1,7 +1,7 @@
 ---
 title: Add your first probe
 role: deployer
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Add your first probe
@@ -77,9 +77,14 @@ to enroll through the tunnel forces `on` even if the site defaults to `auto`.
 For 4.x the command registers the Paessler repository but installs no
 package, and no NATS account is created. The enrollment job checks the way
 from the probe to the core with a throwaway copy, installs exactly the 4.x
-release it checked and provisions it. A host that already runs a 3.x probe is
-refused: enroll it with 3.x and move it, which keeps its probe id. 3.x probes
-keep working unchanged next to 4.x probes.
+release it checked and provisions it. It then sets up the return channel
+using the service account the package created. If an earlier job failed at
+this step because the account was missing, retry that job after updating
+the platform. You do not need a new invitation.
+
+A host that already runs a 3.x probe is refused: enroll it with 3.x and
+move it, which keeps its probe id. 3.x probes keep working unchanged next
+to 4.x probes.
 
 The next page shows the command, the CA fingerprint, and the remaining
 lifetime. Compare the fingerprint with the CA under **Certificates**, or on

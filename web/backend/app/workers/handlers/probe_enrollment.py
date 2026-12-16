@@ -49,15 +49,15 @@ from app.workers.context import JobContext
 from app.workers.handlers import probe_lifecycle, return_channel
 from app.workers.handlers.deploy_sensor import ensure_current_helper
 
-ENROLL_STEPS: tuple[str, ...] = (
+_COMMON_STEPS = (
     "pin_host_key",
     "ensure_account",
     "verify_access",
     "write_inventory",
     "install_ca",
-    return_channel.STEP,
-    "configure",
 )
+ENROLL_STEPS = (*_COMMON_STEPS, return_channel.STEP, "configure")
+MPP4_ENROLL_STEPS = (*_COMMON_STEPS, "configure", return_channel.STEP)
 ENROLL_JOB_TYPE = "probe.enroll"
 
 
@@ -308,22 +308,22 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
     await context.helper.install_ca(connection, ca_path.read_text(encoding="utf-8"))
     await context.log("jobs.probe.ca_installed", params={"probe": username})
 
-    # --- 6. The return channel ----------------------------------------------
-    # Before the configuration, so a probe that comes up is already able to
-    # report back. Enrolment always issues a fresh certificate: re-enrolling
-    # is how an operator starts a probe over, and that includes its key.
-    await context.step(return_channel.STEP)
-    await return_channel.install_return_channel(context, username, connection)
-
-    # --- 7. The configuration ----------------------------------------------
-    await context.step("configure")
+    # The channel socket needs the MPP service group and UID. The bootstrap
+    # installs 3.x, but on 4.x only mpp-provision installs the package.
     provisioned: dict[str, Any] = {}
     if mpp4:
+        await context.step("configure")
         provisioned = await _provision_mpp4(
             context, username, connection, response, probe_name=probe_name
         )
+
+    await context.step(return_channel.STEP)
+    await return_channel.install_return_channel(context, username, connection)
+
+    if mpp4:
         enrolled_name = str(provisioned.pop("probe_name"))
     else:
+        await context.step("configure")
         configured = await probe_lifecycle.run_config_transaction(
             context, username, probe_name=probe_name
         )
@@ -359,7 +359,7 @@ def _require_mpp4_host(
     """Turn a host away before the inventory when 4.x cannot go on it.
 
     The helper refuses the same cases, but only in the configuration step,
-    after the inventory, the CA and the return channel - an operator would
+    after the inventory and the CA - an operator would
     then clean up an entry for a probe that was never going to work.
     """
     error = context.payload.get("package_error")

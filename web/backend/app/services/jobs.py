@@ -172,6 +172,7 @@ class JobService:
         principal: Principal,
         *,
         payload_override: dict[str, Any] | None = None,
+        steps_override: tuple[str, ...] | None = None,
         resources_override: tuple[ResourceRef, ...] | None = None,
         target_id: str | None = None,
         target_label: str | None = None,
@@ -201,7 +202,7 @@ class JobService:
         retry = await self.create(
             JobRequest(
                 type=original.type,
-                steps=tuple(step.name for step in original.steps),
+                steps=steps_override or tuple(step.name for step in original.steps),
                 resources=resources,
                 target_type=original.target_type,
                 target_id=target_id or original.target_id,
