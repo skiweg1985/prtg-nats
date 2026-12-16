@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { FIELD } from './field-query'
 import { QueryClient } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
@@ -138,11 +141,65 @@ function wrap(sensorName = 'wlan-auth', schema = SCHEMA) {
   )
 }
 
+const SITE_SCHEMA: ParameterSchema = {
+  ...SCHEMA,
+  settings: JSON.parse(
+    readFileSync(join(__dirname, '../../../sensors/site-check/parameters.json'), 'utf8'),
+  ).settings,
+  credentials: [],
+  files: [],
+}
+
+it('guides the user to missing site targets and keeps edits across tabs', async () => {
+  const user = userEvent.setup()
+  server.use(http.get('/api/v1/sensors/site-check/profiles', () => HttpResponse.json([])))
+  wrap('site-check', SITE_SCHEMA)
+  await screen.findByText(/No variant has been created/)
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  const targets = await screen.findByRole('tab', { name: 'Targets' })
+  expect(targets).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  const fields = screen.getAllByRole('textbox')
+  expect(fields).toHaveLength(8)
+  const targetCount =
+    fields.length + screen.getAllByRole('spinbutton').length + screen.getAllByRole('checkbox').length
+  await user.type(fields[0], '192.0.2.1:443')
+  await user.click(screen.getByRole('tab', { name: 'Limits' }))
+  expect(targetCount + screen.getAllByRole('spinbutton').length).toBe(SITE_SCHEMA.settings.length)
+  await user.keyboard('{End}')
+  expect(screen.getByRole('tab', { name: 'Probes' })).toHaveFocus()
+  await user.click(screen.getByRole('button', { name: '3 required fields missing' }))
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: /internal network backup target/i })).toHaveFocus(),
+  )
+  expect(screen.getByDisplayValue('192.0.2.1:443')).toBeInTheDocument()
+})
+
 it('sends edited site settings to the assigned probe without changing PRTG parameters', async () => {
   const user = userEvent.setup()
   const path = '/api/v1/sensors/site-check/profiles'
-  const profile = { name: 'default', probes: ['mpp-nord'], files: [], secrets_set: [], values: { WARN_INTERNAL_TCP: '300' } }
+  const profile = {
+    name: 'default',
+    probes: ['mpp-nord'],
+    files: [],
+    secrets_set: [],
+    values: {
+      INTERNAL_PRIMARY: '192.0.2.1:443',
+      INTERNAL_SECONDARY: '192.0.2.2:443',
+      INTERNAL_NAME: 'monitor.example.test',
+      INTERNAL_URL: 'https://monitor.example.test/health',
+      WARN_INTERNAL_TCP: '300',
+    },
+  }
   server.use(
+    http.get('/api/v1/probes', () => HttpResponse.json([
+      { id: 'p1', nats_username: 'mpp-nord', display_name: 'Nord' },
+      ...Array.from({ length: 6 }, (_, index) => ({
+        id: `south-${index}`,
+        nats_username: `mpp-south-${index}`,
+        display_name: `South ${index}`,
+      })),
+    ])),
     http.get(path, () => HttpResponse.json([profile])),
     http.get(`${path}/default`, () => HttpResponse.json(profile)),
     http.put(`${path}/default`, async ({ request }) => {
@@ -150,21 +207,15 @@ it('sends edited site settings to the assigned probe without changing PRTG param
       return HttpResponse.json({ job_id: 'j2', status: 'queued' })
     }),
   )
-  wrap('site-check', {
-    ...SCHEMA,
-    settings: [
-      { name: 'WARN_INTERNAL_TCP', type: 'integer', default: 300 },
-      { name: 'INTERNAL_SKIP_TLS_VERIFY', type: 'boolean' },
-      { name: 'INTERNET_SKIP_TLS_VERIFY', type: 'boolean' },
-    ],
-    credentials: [],
-    files: [],
-  })
+  wrap('site-check', SITE_SCHEMA)
   await screen.findByText('default')
   await user.click(await screen.findByRole('button', { name: 'Settings' }))
-  const limit = await screen.findByDisplayValue('300')
+  await user.click(await screen.findByRole('tab', { name: 'Limits' }))
+  const limit = screen.getByRole('spinbutton', { name: /internal tcp/i })
+  expect(limit).toHaveValue(300)
   await user.clear(limit)
   await user.type(limit, '420')
+  await user.click(screen.getByRole('tab', { name: 'Targets' }))
   const internal = screen.getByRole('checkbox', { name: /ignore the internal target/i })
   const internet = screen.getByRole('checkbox', { name: /ignore the internet target/i })
   expect(internal).not.toBeChecked()
@@ -175,6 +226,16 @@ it('sends edited site settings to the assigned probe without changing PRTG param
   expect(screen.queryByText(/response from the wrong server/i)).not.toBeInTheDocument()
   await user.click(internal)
   expect(internet).not.toBeChecked()
+  await user.click(screen.getByRole('tab', { name: 'Probes' }))
+  const probe = screen.getByRole('checkbox', { name: 'Nord' })
+  expect(probe).toBeChecked()
+  await user.click(probe)
+  expect(screen.getByText('Save on server only')).toBeInTheDocument()
+  await user.click(probe)
+  await user.type(screen.getByRole('searchbox'), 'south 2')
+  expect(screen.queryByRole('checkbox', { name: 'Nord' })).not.toBeInTheDocument()
+  expect(screen.getByRole('checkbox', { name: 'South 2' })).not.toBeChecked()
+  expect(screen.getByText('1 probe selected')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(requests[0]?.body).toMatchObject({
     values: { WARN_INTERNAL_TCP: '420', INTERNAL_SKIP_TLS_VERIFY: 'true', INTERNET_SKIP_TLS_VERIFY: '' },

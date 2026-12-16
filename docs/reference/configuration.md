@@ -498,7 +498,8 @@ service is described in
 
 ### Site check HTTPS targets
 
-In **Sensors** open **site-check** and edit the variant under **Settings**.
+In **Sensors**, open **site-check** and edit the variant under **Settings**.
+On the **Targets** tab, each HTTPS target has its own certificate setting.
 The [site check](../../sensors/site-check/README.md) verifies both servers by
 default. Version 2 of the sensor supports these optional variant settings.
 

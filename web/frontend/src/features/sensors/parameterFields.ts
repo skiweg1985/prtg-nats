@@ -67,3 +67,11 @@ export function choiceLabel(
   const key = localKey(sensor, field.name, `choices.${value}`)
   return key && i18n.exists(key) ? t(key) : value
 }
+
+/** Whether a stored profile value reads as a switch that is on.
+
+    A variant is lines of text on the probe, so a boolean travels as one.
+    The helper on the probe reads the same spellings. */
+export function isSwitchedOn(value: string | undefined): boolean {
+  return ['true', '1', 'yes', 'on'].includes((value ?? '').trim().toLowerCase())
+}

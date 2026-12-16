@@ -17,7 +17,6 @@ import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import {
   ActionMenu,
   Badge,
-  Banner,
   Button,
   Card,
   CheckboxField,
@@ -35,7 +34,8 @@ import { InfoButton, usePopover } from '@/components/ui/Popover'
 import { formatBytes, formatDateTime, shortFingerprint } from '@/utils/format'
 import { useProbeNames } from '@/features/probes/probeName'
 
-import { choiceLabel, fieldDescription, fieldLabel } from './parameterFields'
+import { SiteCheckSettings } from './SiteCheckSettings'
+import { choiceLabel, fieldDescription, fieldLabel, isSwitchedOn } from './parameterFields'
 
 /** fieldDescription returns '' where this dialog wants undefined. */
 function hintOf(
@@ -270,8 +270,9 @@ function VariantDialog({
   const write = useWriteSensorProfile(sensorName)
 
   const [name, setName] = useState(existing ?? (initialDefault ? 'default' : ''))
-  const standard = sensorName === 'site-check' && (initialDefault || existing === 'default')
-  const loadError = profileError ?? (standard ? probeError : null)
+  const siteCheck = sensorName === 'site-check'
+  const standard = siteCheck && (initialDefault || existing === 'default')
+  const loadError = profileError ?? (siteCheck ? probeError : null)
   const [values, setValues] = useState<Record<string, string>>(() =>
     existing || sensorName !== 'site-check' ? {} : Object.fromEntries(
       schema.settings.filter((field) => field.default != null).map((field) => [field.name, String(field.default)]),
@@ -402,39 +403,67 @@ function VariantDialog({
     )
   }
 
-  return (
-    <Dialog
-      title={
-        standard ? t('siteCheck.settings') : existing
-          ? t('sensors.variants.editTitle', { name: existing })
-          : t('sensors.variants.addTitle')
-      }
-      onClose={onClose}
-      size="lg"
+  const nameField = !standard && (
+    <Field
+      label={t('sensors.variants.name')}
+      hint={t('sensors.variants.nameHint')}
+      error={name && !nameIsValid ? t('sensors.variants.nameInvalid') : undefined}
     >
+      <Input
+        value={name}
+        required={siteCheck}
+        disabled={Boolean(existing)}
+        placeholder="standort-nord"
+        onChange={(event) => setName(event.target.value)}
+      />
+    </Field>
+  )
+  const title = standard ? t('siteCheck.title') : existing
+    ? t('sensors.variants.editTitle', { name: existing })
+    : t('sensors.variants.addTitle')
+  const loading = (existing && isLoading) || (siteCheck && loadingProbes)
+  const disabled = !nameIsValid || missing.length > 0 || write.isPending
+
+  function toggleProbe(id: string, checked: boolean) {
+    const next = new Set(chosen)
+    if (checked) next.add(id)
+    else next.delete(id)
+    setSelected(next)
+  }
+
+  if (siteCheck && !loadError && !loading) {
+    return (
+      <SiteCheckSettings
+        title={title}
+        nameField={nameField}
+        fields={visibleSettings}
+        values={values}
+        onChange={update}
+        probes={(probes ?? []).map((probe) => ({ id: probe.id, name: nameOfProbe(probe) }))}
+        selected={chosen}
+        onToggle={toggleProbe}
+        missingCount={missing.length + (nameIsValid ? 0 : 1)}
+        disabled={disabled}
+        pending={write.isPending}
+        error={write.error}
+        onSave={submit}
+        onClose={onClose}
+      />
+    )
+  }
+
+  return (
+    <Dialog title={title} onClose={onClose} size="lg">
       {loadError ? (
         <ErrorDetails error={loadError} />
-      ) : (existing && isLoading) || (standard && loadingProbes) ? (
+      ) : loading ? (
         <Skeleton className="h-48" />
       ) : (
         <div className="space-y-4">
-          {!standard && <Field
-            label={t('sensors.variants.name')}
-            hint={t('sensors.variants.nameHint')}
-            error={
-              name && !nameIsValid ? t('sensors.variants.nameInvalid') : undefined
-            }
-          >
-            <Input
-              value={name}
-              disabled={Boolean(existing)}
-              placeholder="standort-nord"
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>}
+          {nameField}
 
           {visibleSettings.length > 0 && (
-            <FieldGroup title={standard ? t('siteCheck.targets') : t('sensors.variants.settings')}>
+            <FieldGroup title={t('sensors.variants.settings')}>
               {visibleSettings.map((field) => (
                 <ProfileInput
                   key={field.name}
@@ -519,12 +548,7 @@ function VariantDialog({
                   <input
                     type="checkbox"
                     checked={chosen.has(probe.id)}
-                    onChange={(event) => {
-                      const next = new Set(chosen)
-                      if (event.target.checked) next.add(probe.id)
-                      else next.delete(probe.id)
-                      setSelected(next)
-                    }}
+                    onChange={(event) => toggleProbe(probe.id, event.target.checked)}
                   />
                   <span>{nameOfProbe(probe)}</span>
                 </label>
@@ -538,7 +562,7 @@ function VariantDialog({
             <Button
               variant="primary"
               size="sm"
-              disabled={!nameIsValid || missing.length > 0 || write.isPending}
+              disabled={disabled}
               onClick={submit}
             >
               {t('common.save')}
@@ -604,14 +628,6 @@ function FieldGroup({
   )
 }
 
-/** Whether a stored profile value reads as a switch that is on.
-
-    A variant is lines of text on the probe, so a boolean travels as one.
-    The helper on the probe reads the same spellings. */
-function isSwitchedOn(value: string | undefined): boolean {
-  return ['true', '1', 'yes', 'on'].includes((value ?? '').trim().toLowerCase())
-}
-
 function ProfileInput({
   sensorName,
   field,
@@ -630,25 +646,15 @@ function ProfileInput({
   // A switch carries its own label, so it does not go through Field: a
   // checkbox under a heading of its own reads as a second, nameless control.
   if (field.type === 'boolean') {
-    const checked = isSwitchedOn(value)
-    const checkbox = (
+    return (
       <CheckboxField
         label={fieldLabel(t, field, sensorName)}
         technicalName={keyName(field)}
         hint={hintOf(t, field, sensorName)}
-        checked={checked}
+        checked={isSwitchedOn(value)}
         onChange={(checked) => onChange(checked ? 'true' : '')}
       />
     )
-    if (sensorName === 'site-check' && field.name.endsWith('_SKIP_TLS_VERIFY')) {
-      return (
-        <div className="space-y-2">
-          {checkbox}
-          {checked && <Banner tone="warn">{t('siteCheck.unverifiedTarget')}</Banner>}
-        </div>
-      )
-    }
-    return checkbox
   }
   return (
     <Field

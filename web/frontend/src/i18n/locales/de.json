@@ -2300,14 +2300,50 @@
   },
   "siteCheck": {
     "settings": "Einstellungen",
-    "targets": "Messziele und Grenzwerte",
+    "targets": "Messziele",
     "unverifiedTarget": "Nur für vorübergehende Tests. Auch eine Antwort vom falschen Server kann als Erfolg zählen.",
     "profile": "Beim Rollout erhält jede Probe die Standardeinstellungen. Änderungen werden beim Speichern an die ausgewählten Probes gesendet.",
     "empty": "Parameterfeld in PRTG leer lassen",
     "configure": "Zuerst die Variante default einrichten",
     "download": "PRTG-Lookup herunterladen",
     "install": "Lege die Datei auf dem PRTG-Core unter lookups/custom ab und lade die Lookups in den Verwaltungstools neu. Wähle in PRTG ein Intervall von 60 Sekunden und lass das Parameterfeld leer.",
-    "deploy": "Standortcheck ausrollen"
+    "deploy": "Standortcheck ausrollen",
+    "title": "Standortcheck",
+    "limits": "Grenzwerte",
+    "probes": "Probes",
+    "internalColumn": "Firmennetz",
+    "scope": {
+      "INTERNAL": "Firmennetz",
+      "INTERNET": "Internet",
+      "LAN": "LAN"
+    },
+    "target": {
+      "PRIMARY": "Hauptziel",
+      "SECONDARY": "Vergleichsziel",
+      "NAME": "DNS-Name",
+      "URL": "HTTPS-URL",
+      "STATUS": "HTTP-Status"
+    },
+    "timeouts": "Zeitlimits in Sekunden",
+    "time": {
+      "NETWORK_TIMEOUT": "Ping & TCP",
+      "DNS_TIMEOUT": "DNS",
+      "HTTPS_TIMEOUT": "HTTPS"
+    },
+    "warnings": "Warngrenzen",
+    "warningHint": "Die Probe warnt ab dem eingetragenen Wert. Mit 0 schaltest du die jeweilige Grenze aus.",
+    "metric": {
+      "PING": "Ping (ms)",
+      "TCP": "TCP (ms)",
+      "LOSS": "Paketverlust (%)",
+      "DNS": "DNS (ms)",
+      "HTTPS": "HTTPS (ms)"
+    },
+    "recipients_one": "{{count}} Probe ausgewählt",
+    "recipients_other": "{{count}} Probes ausgewählt",
+    "storeOnly": "Nur auf dem Server speichern",
+    "missing_one": "{{count}} Pflichtfeld fehlt",
+    "missing_other": "{{count}} Pflichtfelder fehlen"
   },
   "sensorFields": {
     "site-check": {
