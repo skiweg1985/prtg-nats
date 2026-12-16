@@ -3,6 +3,23 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.9 - test version (2026-12-16)
+
+This test version on `dev` makes site check failures easier to diagnose.
+PRTG and the sensor log explain certificate problems, connection failures
+and timeouts. Unexpected HTTP responses show both the actual and expected
+status. The log also explains a skipped LAN TCP test.
+
+After updating the platform, deploy `site-check` version 2 to the probes.
+The existing 23 channels, lookup file and PRTG parameters stay the same.
+Under **Settings**, each variant can temporarily skip certificate and
+hostname verification for either HTTPS target. Both checks default to on.
+An exception can let a reply from the wrong server count as a success.
+PRTG and the log identify the target with verification disabled.
+
+No database migration is required. To roll back, clear the exceptions,
+restore `v0.2.0-dev.8` and redeploy the previous sensor.
+
 ## 0.2.0-dev.8 - test version (2026-12-16)
 
 This test version on `dev` adds `site-check`. A single Script v2 sensor now
