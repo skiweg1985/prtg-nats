@@ -2298,7 +2298,135 @@
       "confirm": "Ausblenden"
     }
   },
+  "siteCheck": {
+    "settings": "Einstellungen",
+    "targets": "Messziele und Grenzwerte",
+    "profile": "Beim Rollout erhält jede Probe die Standardeinstellungen. Änderungen werden beim Speichern an die ausgewählten Probes gesendet.",
+    "empty": "Parameterfeld in PRTG leer lassen",
+    "configure": "Zuerst die Variante default einrichten",
+    "download": "PRTG-Lookup herunterladen",
+    "install": "Lege die Datei auf dem PRTG-Core unter lookups/custom ab und lade die Lookups in den Verwaltungstools neu. Wähle in PRTG ein Intervall von 60 Sekunden und lass das Parameterfeld leer.",
+    "deploy": "Standortcheck ausrollen"
+  },
   "sensorFields": {
+    "site-check": {
+      "self_check": {
+        "label": "Selbsttest",
+        "hint": "Prüft die lokalen Voraussetzungen."
+      },
+      "profile": {
+        "label": "Profil",
+        "hint": "Profil auf der Probe. Ohne Angabe gilt default."
+      },
+      "warn": {
+        "label": "Warngrenze",
+        "hint": "Beispiel: INTERNAL_TCP=250. Mit 0 schaltest du die Grenze aus. Mehrfach verwendbar."
+      },
+      "internal_primary": {
+        "label": "Firmennetz: Hauptziel",
+        "hint": "IP-Adresse mit TCP-Port, z. B. 192.0.2.1:443."
+      },
+      "internal_secondary": {
+        "label": "Firmennetz: Vergleichsziel",
+        "hint": "IP-Adresse mit TCP-Port, z. B. 192.0.2.1:443."
+      },
+      "internal_name": {
+        "label": "Firmennetz: DNS-Name",
+        "hint": "Diesen Namen löst die Probe über den Systemresolver auf."
+      },
+      "internal_url": {
+        "label": "Firmennetz: URL",
+        "hint": "Kleine HTTPS-Seite ohne Anmeldung."
+      },
+      "internal_status": {
+        "label": "Firmennetz: HTTP-Status",
+        "hint": "Erwarteter Status vor einer Weiterleitung."
+      },
+      "internet_primary": {
+        "label": "Internet: Hauptziel",
+        "hint": "IP-Adresse mit TCP-Port, z. B. 192.0.2.1:443."
+      },
+      "internet_secondary": {
+        "label": "Internet: Vergleichsziel",
+        "hint": "IP-Adresse mit TCP-Port, z. B. 192.0.2.1:443."
+      },
+      "internet_name": {
+        "label": "Internet: DNS-Name",
+        "hint": "Diesen Namen löst die Probe über den Systemresolver auf."
+      },
+      "internet_url": {
+        "label": "Internet: URL",
+        "hint": "Kleine HTTPS-Seite ohne Anmeldung."
+      },
+      "internet_status": {
+        "label": "Internet: HTTP-Status",
+        "hint": "Erwarteter Status vor einer Weiterleitung."
+      },
+      "network_timeout": {
+        "label": "Ping und TCP: Zeitlimit (s)",
+        "hint": "Sekunden pro Test."
+      },
+      "dns_timeout": {
+        "label": "DNS: Zeitlimit (s)",
+        "hint": "Sekunden pro Test."
+      },
+      "https_timeout": {
+        "label": "HTTPS: Zeitlimit (s)",
+        "hint": "Sekunden pro Test."
+      },
+      "warn_lan_ping": {
+        "label": "LAN: Ping (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internal_ping": {
+        "label": "Firmennetz: Ping (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internet_ping": {
+        "label": "Internet: Ping (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_lan_tcp": {
+        "label": "LAN: TCP (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internal_tcp": {
+        "label": "Firmennetz: TCP (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internet_tcp": {
+        "label": "Internet: TCP (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_lan_loss": {
+        "label": "LAN: Paketverlust (%)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internal_loss": {
+        "label": "Firmennetz: Paketverlust (%)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internet_loss": {
+        "label": "Internet: Paketverlust (%)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internal_dns": {
+        "label": "Firmennetz: DNS (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internet_dns": {
+        "label": "Internet: DNS (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internal_https": {
+        "label": "Firmennetz: HTTPS (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      },
+      "warn_internet_https": {
+        "label": "Internet: HTTPS (ms)",
+        "hint": "Ab diesem Wert warnen. Mit 0 schaltest du die Grenze aus."
+      }
+    },
     "aruba-uplink": {
       "host": {
         "label": "Gateway-Adresse",

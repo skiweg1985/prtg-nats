@@ -1,7 +1,7 @@
 ---
 title: Install the server
 role: operator
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Install the server
@@ -23,6 +23,8 @@ up with the same stack.
 - TCP `8443` (`PROBE_CHANNEL_PORT`) from every probe to the NATS host for the
   return channel (sensor logs, heartbeats and certificate renewal)
 - TCP `22` from the NATS host to centrally managed probes
+- Outbound HTTPS from the Docker builder to `proxy.golang.org`,
+  `sum.golang.org` and `storage.googleapis.com` for the Caddy build
 
 The monitoring port `8222` must not be reachable from the network. With
 Docker-published ports, do not assume an existing UFW rule takes effect

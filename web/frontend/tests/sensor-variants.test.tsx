@@ -127,16 +127,42 @@ afterEach(() => {
 })
 afterAll(() => server.close())
 
-function wrap() {
+function wrap(sensorName = 'wlan-auth', schema = SCHEMA) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <AppProviders client={client}>
       <MemoryRouter>
-        <SensorVariants sensorName="wlan-auth" schema={SCHEMA} />
+        <SensorVariants sensorName={sensorName} schema={schema} />
       </MemoryRouter>
     </AppProviders>,
   )
 }
+
+it('sends edited site settings to the assigned probe without changing PRTG parameters', async () => {
+  const user = userEvent.setup()
+  const path = '/api/v1/sensors/site-check/profiles'
+  const profile = { name: 'default', probes: ['mpp-nord'], files: [], secrets_set: [], values: { WARN_INTERNAL_TCP: '300' } }
+  server.use(
+    http.get(path, () => HttpResponse.json([profile])),
+    http.get(`${path}/default`, () => HttpResponse.json(profile)),
+    http.put(`${path}/default`, async ({ request }) => {
+      requests.push({ path, body: await request.json() })
+      return HttpResponse.json({ job_id: 'j2', status: 'queued' })
+    }),
+  )
+  wrap('site-check', {
+    ...SCHEMA, settings: [{ name: 'WARN_INTERNAL_TCP', type: 'integer', default: 300 }], credentials: [], files: [],
+  })
+  await screen.findByText('default')
+  await user.click(await screen.findByRole('button', { name: 'Settings' }))
+  const limit = await screen.findByDisplayValue('300')
+  await user.clear(limit)
+  await user.type(limit, '420')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(requests[0]?.body).toMatchObject({
+    values: { WARN_INTERNAL_TCP: '420' }, probes: ['p1'],
+  }))
+})
 
 /** The wlan-auth shape: an AUTH switch and fields that belong to one kind. */
 const GROUPED_SCHEMA: ParameterSchema = {

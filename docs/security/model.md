@@ -1,7 +1,7 @@
 ---
 title: Security model
 role: everyone
-updated: 2026-11-08
+updated: 2026-12-16
 ---
 
 # Security model
@@ -116,8 +116,8 @@ The web platform adds its own considerations; those are in
   that look like keys on purpose are allowed in `.gitleaks.toml` by file and
   rule, nothing broader.
 - Trivy over the lockfiles, development dependencies included, over every
-  image `compose.yaml` pins, and over the API and interface images this
-  repository builds. High and critical advisories with a fixed release fail
+  image `compose.yaml` pins, and over the API, interface and reverse proxy
+  images built here. High and critical advisories with a fixed release fail
   the run. One that does not apply is recorded in `.trivyignore.yaml` with the
   reason and an expiry date, after which it fails again.
 - Each built image's SBOM (CycloneDX) is kept with the run for 90 days, so a

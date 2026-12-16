@@ -1,7 +1,7 @@
 ---
 title: Screenshot demo
 role: developer
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Screenshot demo
@@ -15,9 +15,9 @@ installation in daily use. Nothing here runs in production or in an image.
 
 Real: the backend, its database, the runtime it creates with its own setup
 job, every job, deployment and audit entry (created through the API as the
-account that would have done it), and a NATS server (`nats:2.15.2-alpine`
-in the container `prtg-nats-guide-demo-nats`) that the six probes connect
-to with their own credentials.
+account that would have done it), and a NATS server using the image pinned
+in `compose.yaml`. The six probes connect to `prtg-nats-guide-demo-nats`
+with their own credentials.
 
 Faked, in `fakes.py`:
 

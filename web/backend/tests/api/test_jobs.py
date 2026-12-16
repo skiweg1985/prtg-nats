@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import shutil
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
@@ -48,6 +49,7 @@ from app.workers.handlers.fanout import over_targets
 from app.workers.job_runner import JobRunner
 from tests.api.test_job_cancellation import on_update
 from tests.conftest import (
+    REPO_ROOT,
     SETUP_CODE,
     ScriptedTransport,
     write_probe_inventory,
@@ -204,6 +206,46 @@ async def test_expired_locks_are_reaped(
 
 
 # --- A rollout, end to end --------------------------------------------------
+
+
+async def test_site_check_rollout_supplies_the_default_profile(
+    client: AsyncClient, settings: Settings, project_dir, transport: ScriptedTransport
+) -> None:
+    write_probe_inventory(project_dir, "mpp-berlin-01")
+    shutil.copytree(
+        REPO_ROOT / "sensors/site-check", project_dir / "sensors/site-check"
+    )
+    transport.responses["probe-info"] = (
+        f"OK probe-info\nservice=active\nhelper_version={CURRENT_HELPER_VERSION}\n"
+    )
+    await sign_in(client)
+    probe_id = (await client.get("/api/v1/probes")).json()[0]["id"]
+    url = "/api/v1/sensors/site-check/profiles/default"
+    values = {
+        "INTERNAL_PRIMARY": "192.0.2.1:443",
+        "INTERNAL_SECONDARY": "192.0.2.2:443",
+        "INTERNAL_NAME": "service.example",
+        "INTERNAL_URL": "https://service.example/",
+    }
+    saved = await client.put(url, json={"values": values})
+    assert saved.status_code == 202, saved.text
+    values["INTERNAL_URL"] = "http://service.example/"
+    rejected = await client.put(url, json={"values": values})
+    assert rejected.is_error
+    stored = (await client.get(url)).json()["values"]
+    assert stored["INTERNAL_URL"] == "https://service.example/"
+    assert stored["WARN_INTERNAL_TCP"] == "300"
+    runner = build_runner(settings, transport)
+    await drain(runner)
+    created = await client.post(
+        "/api/v1/deployments",
+        json={"sensor": "site-check", "probe_ids": [probe_id]},
+    )
+    assert created.status_code == 202, created.text
+    await drain(runner)
+    commands = transport.commands()
+    assert commands.index("sensor-commit") < commands.index("sensor-write-profile")
+    assert (await client.get(url)).json()["probes"] == ["mpp-berlin-01"]
 
 
 async def test_a_sensor_rollout_drives_the_helper_transaction(

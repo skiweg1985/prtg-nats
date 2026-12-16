@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ValueLookup id="prtg.sitecheck.status" desiredValue="1"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="PaeValueLookup.xsd">
+  <Lookups>
+    <SingleInt state="None" value="0">Not checked</SingleInt>
+    <SingleInt state="OK" value="1">Healthy</SingleInt>
+    <SingleInt state="Warning" value="2">Degraded</SingleInt>
+    <SingleInt state="Error" value="3">Unavailable</SingleInt>
+  </Lookups>
+</ValueLookup>

@@ -198,13 +198,20 @@ while IFS= read -r image; do
   check "image ${image%%@*} is pinned by digest" \
     "$([[ "${image}" =~ @sha256:[0-9a-f]{64}$ ]] && echo pinned || echo floating)" \
     "pinned"
-done < <(awk '$1 == "image:" { print $2 }' "${PROJECT_DIR}/compose.yaml")
+done < <(
+  awk '$1 == "image:" { print $2 }' "${PROJECT_DIR}/compose.yaml"
+  awk '$1 == "FROM" { print $2 }' "${PROJECT_DIR}/web/proxy/Dockerfile"
+)
 nats_version="$(compose_image nats | sed -E 's/^nats:([0-9.]+).*/\1/')"
-caddy_version="$(compose_image caddy | sed -E 's/^caddy:([0-9.]+).*/\1/')"
-check "NATS is at least 2.15.2 (found ${nats_version})" \
-  "$(version_at_least "${nats_version}" 2.15.2 && echo yes || echo no)" "yes"
+check "NATS is at least 2.15.4 (found ${nats_version})" \
+  "$(version_at_least "${nats_version}" 2.15.4 && echo yes || echo no)" "yes"
+caddy_version="$(sed -nE 's/^FROM caddy:([0-9.]+)-builder-alpine@.*/\1/p' \
+  "${PROJECT_DIR}/web/proxy/Dockerfile")"
 check "Caddy is at least 2.11.9 (found ${caddy_version})" \
   "$(version_at_least "${caddy_version}" 2.11.9 && echo yes || echo no)" "yes"
+check "Caddy builder and runtime use the same release" \
+  "$(sed -nE 's/^FROM caddy:([0-9.]+)-alpine@.*/\1/p' "${PROJECT_DIR}/web/proxy/Dockerfile")" \
+  "${caddy_version}"
 
 printf '\n== Configuration template ==\n'
 # shellcheck source=../libexec/mpp-config.sh

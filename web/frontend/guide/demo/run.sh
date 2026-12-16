@@ -15,7 +15,7 @@ STATE_DIR="${1:-${PRTG_NATS_DEMO_STATE:-/tmp/prtg-nats-guide-demo}}"
 NATS_CONTAINER="prtg-nats-guide-demo-nats"
 # The image compose.yaml pins, so the demo runs the server version the stack
 # ships.
-NATS_IMAGE="nats:2.15.2-alpine@sha256:afae2fdbe2e326c65e1246cb83b9d05d319188734f3bd577ac8072daae78a10f"
+NATS_IMAGE="$(awk '$1 == "image:" && $2 ~ /^nats:/ { print $2; exit }' "${REPO_DIR}/compose.yaml")"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'run.sh: %s\n' "$*" >&2; exit 1; }

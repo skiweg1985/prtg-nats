@@ -378,10 +378,9 @@ phase_build() {
 # The point of no return. This replaces prtg-nats-web-api, so the process that
 # asked for the update stops existing partway through this command.
 #
-# No --force-recreate, deliberately, and unlike the shell path: compose then
-# recreates only what actually changed. The proxy runs a pinned image with an
-# unchanged configuration and stays up, which is what lets the browser show a
-# "coming back" page instead of a connection error.
+# Let Compose recreate only what changed. When the proxy image and its
+# configuration stay the same, it can keep serving the "coming back" page
+# while the API restarts.
 phase_recreate() {
   require_checkout || return 1
   phase_marker recreate
@@ -404,7 +403,7 @@ phase_recreate() {
 # So compare what the proxy reads with the file bound into it, and recreate
 # only the proxy when they differ. Content rather than commits, because that
 # also catches a Caddyfile pulled by hand before a rebuild, and the proxy keeps
-# serving through every update that leaves its configuration alone.
+# serving through updates that leave its image and configuration alone.
 recreate_proxy_if_stale() {
   local proxy source running
   proxy="$(docker compose --project-directory "${CHECKOUT}" ps -q web-proxy 2>/dev/null)" ||

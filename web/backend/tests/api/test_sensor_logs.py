@@ -105,7 +105,7 @@ async def test_offline_sensor_runs_replay_once_through_readback(
     with checks["return_channel_stub"]() as (path, stored):
         checks["exercise_sensor_logs"](str(tmp_path), path)
         records = stored()
-        assert len(records) == 10
+        assert len(records) == 2 * len(checks["sensor_names"]())
         directory = str(Path(path).parent / "buffer")
         buffer = service.Buffer(directory)
 
@@ -127,12 +127,12 @@ async def test_offline_sensor_runs_replay_once_through_readback(
             )
             assert response.status_code == 200, response.text
             ack = response.json()
-            assert len(ack["stored" if lost else "duplicates"]) == 10
+            assert len(ack["stored" if lost else "duplicates"]) == len(records)
             if not lost:
                 service.acknowledge(buffer, response.status_code, ack)
         assert not buffer.pending()
     listed = await client.get("/api/v1/sensor-logs", params={"probe": PROBE})
-    assert listed.json()["total"] == 10
+    assert listed.json()["total"] == len(records)
     for item in records:
         detail = (await client.get(f"/api/v1/sensor-logs/{item['id']}")).json()
         assert detail["probe"] == PROBE

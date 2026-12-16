@@ -67,8 +67,11 @@ FROM python:3.11-slim-bookworm AS base
 # upgrade: the python base image trails Debian's security updates by weeks,
 # and every package it ships is part of this image's attack surface whether
 # the API uses it or not. The build already pulls the base fresh; this takes
-# the fixes Debian has published since the base was cut.
-RUN apt-get update \
+# the fixes Debian has published since the base was cut. The version file
+# invalidates the cached upgrade on each release, even if the Python image
+# has not changed. A missing security index must fail the build.
+RUN --mount=type=bind,source=web/backend/pyproject.toml,target=/tmp/pyproject.toml \
+    apt-get -o APT::Update::Error-Mode=any update \
     && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
         openssh-client ca-certificates iproute2 \

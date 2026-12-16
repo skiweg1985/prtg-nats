@@ -52,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=30
+HELPER_VERSION=31
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -2004,7 +2004,7 @@ def handle_line(buffer, line, privileged=True):
     try:
         record = normalise(json.loads(line))
         if not privileged and record["sensor"] not in (
-                "link-quality", "internet-speed", "iperf-throughput", "aruba-uplink"):
+                "link-quality", "internet-speed", "iperf-throughput", "aruba-uplink", "site-check"):
             raise ValueError("sensor not allowed for this user")
         identity = buffer.append(record)
     except ValueError as error:
@@ -3216,6 +3216,9 @@ ensure_venv_support() {
 # already on every Raspberry Pi OS, so this normally installs nothing.
 sensor_system_package() {
   case "$1" in
+    site-check)
+      printf 'curl curl\n'
+      ;;
     wlan-auth)
       printf 'busybox busybox\n'
       ;;
@@ -4590,7 +4593,9 @@ write_sensor_profile() {
   # otherwise the management channel could be used to make a secret
   # readable that is not supposed to be.
   directory="${SENSOR_CONFIG_ROOT}/${name}/profiles"
-  if [[ -f "$(sensor_slot_target "${name}" wrapper)" ]]; then
+  # site-check uses the wrapper only for ICMP. Its non-secret target list
+  # belongs to the unprivileged script that makes the DNS and HTTP requests.
+  if [[ "${name}" != site-check && -f "$(sensor_slot_target "${name}" wrapper)" ]]; then
     install -d -o root -g root -m 0700 \
       "${SENSOR_CONFIG_ROOT}/${name}" "${directory}"
     mode=0600

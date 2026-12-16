@@ -7,7 +7,7 @@ const sensorNames = ['wlan-auth', 'internet-speed', 'iperf3']
 const observed = new Date().toISOString()
 const system = {
   site: { nats_endpoint: 'nats.example.test:23561', prtg_core_ip: '192.0.2.20', is_configured: true },
-  nats: { available: true, healthy: true, version: '2.15.2', uptime: '24d 6h', connections: 4, slow_consumers: 0, server_name: 'demo-hub', jetstream: null },
+  nats: { available: true, healthy: true, version: '2.15.4', uptime: '24d 6h', connections: 4, slow_consumers: 0, server_name: 'demo-hub', jetstream: null },
   containers: [], certificates: [], runtime_missing: [], capabilities: { docker: false, runtime_state: 'initialised', dev_auth: false },
 }
 const principal = { user_id: 'topology-demo', display_name: 'Demo · Beispieldaten', username: 'demo', roles: ['viewer'], locale: 'de', permissions: ['system.read', 'probe.read', 'sensor_log.read', 'sensor.read', 'job.read', 'iperf.read', 'overlay.read', 'certificate.read', 'audit.read'], is_development: false, must_change_password: false }
