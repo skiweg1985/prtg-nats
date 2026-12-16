@@ -79,7 +79,7 @@ services:
       - no-new-privileges:true
 
   nats:
-    image: nats:2.15.2-alpine@sha256:afae2fdbe2e326c65e1246cb83b9d05d319188734f3bd577ac8072daae78a10f
+    image: nats:2.15.4-alpine@sha256:9d87459b262d93aded7f4cd00b68e4c7d8e3c86a232d8bde61597affabe62a13
     container_name: prtg-nats
     command:
       - --config
@@ -243,10 +243,9 @@ services:
     image: prtg-nats-updater:current
     # Never pulled, always built. Without this, `compose pull` tries to fetch
     # prtg-nats-updater from a registry that does not have it and fails the
-    # whole command - which took `prtg-nats update` down with it. The other
-    # two built services get away without it only because they carry no
-    # `image:` at all; this one needs the fixed name, because the platform
-    # starts containers from it by that name.
+    # whole command - which took `prtg-nats update` down with it. Only the
+    # updater and overlay need fixed names because the platform starts
+    # containers from those images through the Docker API.
     pull_policy: build
     container_name: prtg-nats-updater-build
     command: ["noop"]
@@ -270,7 +269,8 @@ services:
     restart: "no"
 
   web-proxy:
-    image: caddy:2.11.9-alpine@sha256:0bbb055bda6793c999bde78b1b5ce3e89f829fb031af2cf50056ea1246559fee
+    build:
+      context: ./web/proxy
     container_name: prtg-nats-web-proxy
     # Host network like the API: the Caddyfile forwards /api to the backend on
     # the host's loopback, which a bridge-network container cannot reach. The

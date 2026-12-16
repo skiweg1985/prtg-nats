@@ -11,6 +11,12 @@ probe health across 23 channels. Create the `default` variant once and
 leave the PRTG parameters empty. The rollout dialog supplies the lookup
 file to install on the PRTG core. Select a 60-second scanning interval.
 
+The stack moves to NATS 2.15.4, refreshes the API's Debian security updates
+and builds Caddy 2.11.9 with updated Go dependencies. The first proxy build
+takes longer and needs outbound HTTPS to `proxy.golang.org`,
+`sum.golang.org` and `storage.googleapis.com`. The update replaces the
+proxy, so the interface may briefly disconnect.
+
 Rollout upgrades the probe helper to version 31. Refresh the return channel
 on existing probes to receive the new sensor's logs. No database migration
 is required. To roll back, remove the new sensor and restore the previous

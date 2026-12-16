@@ -78,6 +78,12 @@ if runtime_subpaths != {"conf", "certs"}:
         f"nats should mount exactly conf/ and certs/, got {runtime_subpaths}"
     )
 
+# The rollout test and the security scan both build web/proxy. A different
+# context here would ship a proxy neither check covered.
+proxy = services["web-proxy"]
+if Path(proxy.get("build", {}).get("context", "")).resolve() != Path("web/proxy").resolve():
+    failures.append("web-proxy must build the same web/proxy image as CI")
+
 # The interface private key goes to the proxy and nowhere else.
 for name in services:
     if name == "web-proxy":

@@ -1,7 +1,7 @@
 ---
 title: Operations and maintenance
 role: operator
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Operations and maintenance
@@ -700,6 +700,11 @@ shows none. Afterwards the version card keeps the release notes of the
 installed version, collapsed under the version details. The interface is
 unavailable for a few minutes while the containers are replaced; the page says
 so and comes back on its own.
+
+The first build of the reverse proxy takes extra time while the Go compiler
+downloads and builds Caddy. Allow the Docker builder to reach the
+[Go module services](../getting-started/install-the-server.md#1-prerequisites)
+over HTTPS. The running proxy stays up during the build.
 
 Two things it refuses, both on purpose. A checkout with uncommitted changes -
 an update would have to move over somebody's work. And any other job queued or
