@@ -33,7 +33,12 @@ from app.persistence.models.inventory import (
 )
 from app.services.events import job_topic
 from app.services.jobs import JobService, ResourceRef
-from app.workers.handlers import deploy_sensor, get_definition, iperf_provisioning
+from app.workers.handlers import (
+    deploy_sensor,
+    get_definition,
+    iperf_provisioning,
+    probe_enrollment,
+)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -203,6 +208,14 @@ async def retry_job(
             "from the foreign endpoint page",
         )
     overrides: dict[str, Any] = {}
+    deployment = None
+    # A failed 4.x enrolment from before the update lists the channel first.
+    # Step completion and progress depend on the order in the new job.
+    if (
+        original.type == probe_enrollment.ENROLL_JOB_TYPE
+        and original.payload.get("mpp_major") == 4
+    ):
+        overrides["steps_override"] = probe_enrollment.MPP4_ENROLL_STEPS
     if (
         original.type == deploy_sensor.JOB_TYPE
         and original.payload.get("deployment_id")
@@ -262,7 +275,7 @@ async def retry_job(
         }
 
     job = await jobs.retry(job_id, principal, **overrides)
-    if overrides:
+    if deployment is not None:
         deployment.job_id = job.id
         await db.flush()
     audit.record(

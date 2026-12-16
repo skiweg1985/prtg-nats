@@ -769,10 +769,15 @@ async def bootstrap_callback(
         raise EnrollmentTokenInvalidError()
 
     username = record.payload["nats_username"]
+    mpp4 = record.payload.get("mpp_major") == 4
     job = await jobs.create(
         JobRequest(
             type=probe_enrollment.ENROLL_JOB_TYPE,
-            steps=probe_enrollment.ENROLL_STEPS,
+            steps=(
+                probe_enrollment.MPP4_ENROLL_STEPS
+                if mpp4
+                else probe_enrollment.ENROLL_STEPS
+            ),
             resources=(
                 ResourceRef("credential", username),
                 ResourceRef("ssh", "known_hosts"),
@@ -797,7 +802,7 @@ async def bootstrap_callback(
                 # way to learn about a naming rule.
                 "invitation_id": record.id,
                 "overlay_bootstrap": bool(record.payload.get("overlay_bootstrap")),
-                "mpp_major": 4 if record.payload.get("mpp_major") == 4 else 3,
+                "mpp_major": 4 if mpp4 else 3,
             },
         ),
         # No principal: the host did this, not a person. The audit record

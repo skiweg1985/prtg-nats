@@ -28,15 +28,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.permissions import RoleName
+from app.domain.enums import JobStatus
 from app.infrastructure.nats import NatsMonitoringClient
 from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.overlay import OverlayRuntime, OverlaySettings
 from app.infrastructure.probe_helper import CURRENT_HELPER_VERSION
 from app.infrastructure.prtg_core import PrtgCoreStore
 from app.infrastructure.runtime_files import RuntimeFileStore
-from app.persistence.models.jobs import JobEvent
+from app.persistence.models.jobs import Job, JobEvent
 from app.services import mpp4
 from app.services.mpp4 import AdapterCheck, AdapterState, CoreTarget
+from app.workers.handlers import probe_enrollment
 from tests.api.test_enrollment import (
     _build_runner,
     _drain,
@@ -383,12 +385,15 @@ async def test_only_who_may_invite_may_ask(
 # --- The enrolment job ------------------------------------------------------
 
 
+@pytest.mark.parametrize("retry_legacy_job", [False, True])
 async def test_a_4x_probe_is_provisioned_and_hands_back_its_token(
     client: AsyncClient,
     settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
     project_dir: Path,
     transport: ScriptedTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    retry_legacy_job: bool,
 ) -> None:
     await _sign_in(client)
     await _initialise(project_dir)
@@ -403,26 +408,45 @@ async def test_a_4x_probe_is_provisioned_and_hands_back_its_token(
     ]
     transport.responses["mpp-provision"] = PROVISIONED
 
-    job_id = await report_in(client, token)
+    if retry_legacy_job:
+        # Older jobs persisted the 3.x order even for a 4.x invitation.
+        with monkeypatch.context() as legacy:
+            legacy.setattr(
+                probe_enrollment, "MPP4_ENROLL_STEPS", probe_enrollment.ENROLL_STEPS
+            )
+            original_id = await report_in(client, token)
+        async with session_factory() as db:
+            original = await db.get(Job, original_id)
+            assert original is not None
+            original.status = JobStatus.FAILED
+            original.current_step = "install_return_channel"
+            await db.commit()
+        retry = await client.post(f"/api/v1/jobs/{original_id}/retry")
+        assert retry.status_code == 202, retry.text
+        job_id = retry.json()["job_id"]
+    else:
+        job_id = await report_in(client, token)
     await _drain(_build_runner(settings, transport))
 
     job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
     assert job["status"] == "successful", job.get("error_details")
-    # The same steps as a 3.x enrolment, so the wizard shows one list.
+    # The return channel needs the service user created by the 4.x package.
+    commands = transport.commands()
+    assert commands.index("mpp-provision") < commands.index("channel-csr")
+    assert commands.index("channel-csr") < commands.index("channel-install")
     assert [step["name"] for step in job["steps"]] == [
         "pin_host_key",
         "ensure_account",
         "verify_access",
         "write_inventory",
         "install_ca",
-        "install_return_channel",
         "configure",
+        "install_return_channel",
     ]
     request = provision_request(transport)
     # The overlay's core address, the name in the core URL, the probe name.
     assert request.arguments == ("192.0.2.20", "prtg.example.test", "Berlin")
     assert request.payload == CA
-    commands = transport.commands()
     assert "write-config" not in commands
     assert "stage" not in commands
     assert job["result"]["mpp_major"] == 4
@@ -690,6 +714,7 @@ async def test_a_refused_provisioning_leaves_the_probe_to_retry(
     assert job["status"] == "failed"
     assert job["current_step"] == "configure"
     assert "23563" in (job["error_details"] or "")
+    assert "channel-csr" not in transport.commands()
 
 
 async def test_a_3x_invitation_still_enrols_over_nats(
