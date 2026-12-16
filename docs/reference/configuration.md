@@ -496,6 +496,23 @@ the web certificate the channel port answers with. What sensors send to the
 service is described in
 [Deploy sensors](../guides/deploy-sensors.md#writing-to-the-sensor-log).
 
+### Site check LAN TCP target
+
+In **Sensors**, open **site-check**, then **Settings** and **Targets**.
+Under **Local network**, configure the TCP check independently of the
+gateway ping. Deploy sensor version 3 or later to apply these settings.
+Existing profiles use the gateway on port 443 without a profile edit.
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `LAN_TCP_TARGET` | `gateway`, `dns` (directly connected IPv4 resolver) or `custom` | `gateway` |
+| `LAN_TCP_PORT` | 1 to 65535 | 443, or 53 for `dns` |
+| `LAN_TCP_IP` | IPv4 address without a port, required for `custom` | None |
+| `LAN_TCP_MISSING` | `skip` or `warn` when no automatic target is available | `skip` |
+
+A failed connection always warns. The check measures only TCP connection
+time. The HTTPS settings below have no effect on LAN TCP.
+
 ### Site check HTTPS targets
 
 In **Sensors**, open **site-check** and edit the variant under **Settings**.

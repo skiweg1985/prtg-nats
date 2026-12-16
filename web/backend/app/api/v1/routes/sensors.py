@@ -338,6 +338,10 @@ async def write_profile(
 
     values = _merge_values(runtime, definition.name, profile, schema, payload.values)
     if definition.name == "site-check":
+        if values.get("LAN_TCP_TARGET") == "dns":
+            values.setdefault("LAN_TCP_PORT", "53")
+        if values.get("LAN_TCP_TARGET") != "custom":
+            values.pop("LAN_TCP_IP", None)
         for setting in schema.settings:
             if setting.default is not None:
                 values.setdefault(setting.name, str(setting.default))
@@ -393,7 +397,24 @@ def _validate_site_check(values: dict[str, str]) -> None:
     """Reject an unusable fleet profile before replacing the working one."""
     for key, value in values.items():
         try:
-            if key.endswith(("_PRIMARY", "_SECONDARY")):
+            if key == "LAN_TCP_TARGET":
+                valid = value in {"gateway", "dns", "custom"}
+            elif key == "LAN_TCP_MISSING":
+                valid = value in {"skip", "warn"}
+            elif key == "LAN_TCP_PORT":
+                valid = (
+                    bool(re.fullmatch(r"[0-9]{1,5}", value))
+                    and 1 <= int(value) <= 65535
+                )
+            elif key == "LAN_TCP_IP":
+                ip = ipaddress.IPv4Address(value)
+                valid = not (
+                    ip.is_loopback
+                    or ip.is_unspecified
+                    or ip.is_multicast
+                    or ip.is_reserved
+                )
+            elif key.endswith(("_PRIMARY", "_SECONDARY")):
                 host, _, port = value.rpartition(":")
                 address = ipaddress.ip_address(host.strip("[]"))
                 valid = (

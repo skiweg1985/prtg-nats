@@ -2299,6 +2299,7 @@
     }
   },
   "siteCheck": {
+    "localNetwork": "Local network",
     "settings": "Settings",
     "targets": "Targets",
     "unverifiedTarget": "Use only for temporary tests. A response from the wrong server can count as a success.",
@@ -2358,6 +2359,31 @@
       "warn": {
         "label": "Warning limit",
         "hint": "Override a warning limit, e.g. INTERNAL_TCP=250. Zero disables it."
+      },
+      "lan_tcp_target": {
+        "label": "TCP target",
+        "hint": "Ping always checks the default gateway. You can choose a different target for TCP.",
+        "choices": {
+          "gateway": "Default gateway",
+          "dns": "Local DNS server",
+          "custom": "Custom IPv4 address"
+        }
+      },
+      "lan_tcp_port": {
+        "label": "TCP port",
+        "hint": "Enter a port from 1 to 65535. The default is 443, or 53 for local DNS. The probe only measures TCP connection time."
+      },
+      "lan_tcp_missing": {
+        "label": "If target is missing",
+        "hint": "Applies when the probe cannot find a target. Refused connections and timeouts always trigger a warning.",
+        "choices": {
+          "skip": "Skip",
+          "warn": "Warn"
+        }
+      },
+      "lan_tcp_ip": {
+        "label": "IPv4 address",
+        "hint": "Enter the IPv4 address of the local service without a port."
       },
       "internal_primary": {
         "label": "Internal Primary",
