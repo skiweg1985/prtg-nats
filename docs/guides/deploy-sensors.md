@@ -1,7 +1,7 @@
 ---
 title: Deploy sensors
 role: deployer
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Manage sensor scripts centrally
@@ -205,15 +205,27 @@ is not subject to the seccomp rules of the MPP unit. A DHCP request needs
 
 ## Writing to the sensor log
 
-A sensor that wants a run to show up in the sensor log hands a record to the
-return channel service on the probe
+All five sensors hand each completed attempt to the return channel service
+on the probe, including manual tests and failures
 ([ADR 0013](../architecture/decisions/0013-probes-report-back-over-a-channel-of-their-own.md)).
 The sensor never talks to the platform itself: the service buffers the
 record on disk and delivers it over mutual TLS, also after an outage.
 
-The service listens on `/run/prtg-nats-return-channel.sock`, owned by root
-with mode `0600`. Only the privileged part of a sensor can write to it; the
-script that runs as the MPP service user cannot.
+Update the probe helper to version 30 or later and refresh the return
+channel before deploying the new sensor versions. Check that the channel is
+active on the probe page. Redeploy `link-quality` 2, `internet-speed` 3,
+`iperf-throughput` 3, `aruba-uplink` 5 and `wlan-auth` 24 or newer. An old
+script does not start logging just because the helper changed. If the MPP
+account changes, refresh the channel again to pick up the new UID and group.
+
+The helper installs `/usr/local/lib/prtg-nats/sensor_log.py` as root. The
+service listens on `/run/prtg-nats-return-channel.sock` with mode `0660`,
+owned by root and the MPP user's primary group. It checks the kernel's peer
+UID as well. Only root and the MPP service user may submit records. The
+latter may submit only the four unprivileged scripts' sensor names. The
+WLAN daemon still writes its own records. Keys and buffer stay root-only.
+The scripts time out locally and never wait for the hub. A failed local
+handoff can cost the record, but does not change the result PRTG receives.
 
 Connect with `AF_UNIX`/`SOCK_STREAM` and write one record per line as a JSON
 object. The service answers every line with one line:
@@ -241,6 +253,56 @@ A record may be at most 64 KB as one line. Anything beyond these fields is
 dropped, a `probe` field in particular: which probe sent a record is what its
 certificate says. Keep the body free of keys the platform masks in its logs,
 such as `password`, `secret` or `token`.
+
+### Measurement body, version 1
+
+For a new sensor, add its name to the service's MPP allow-list and use the
+installed client's `report` at the measurement boundary, once per attempt.
+Skip self-checks, cached reads and lock contention before a test starts.
+Keep the same UUID and UTC completion time across delivery attempts. The
+service owns retries. A successful measurement of a bad line is still `ok`:
+for example, 100% measured packet loss is a reading. If the attempt itself
+failed, send `error`, a stable `code`, the failed stage and any readings
+already obtained. Do not copy PRTG's placeholder zeros or stale results.
+
+Example body for a run that measured download before the upload failed:
+
+```json
+{
+  "schema_version": 1,
+  "target": "endpoint.example:5201 TCP download/upload",
+  "duration_ms": 7130,
+  "failure_stage": "upload",
+  "endpoint": "endpoint.example:5201",
+  "protocol": "tcp",
+  "directions": ["download", "upload"],
+  "channels": [
+    {"name": "throughput", "value": 29990.0, "unit": "kbit/s", "target": "download"}
+  ],
+  "diagnostics": ["download: iperf3 exit 0", "upload: iperf3 exit 1"]
+}
+```
+
+Keep field names fixed. `schema_version` and `duration_ms` are integers.
+`target` is a readable label, `failure_stage` a string present on errors.
+Each item of `channels` has a stable name, a numeric value and a unit. The
+optional channel target identifies a direction, link or uplink. `bool` is
+1 for yes, 0 for no. Omit missing readings. Index the array as nested objects
+if the destination needs to match a value to its name and target. Use the
+envelope's `id` for deduplication and `probe`, `sensor`, `job` for comparisons.
+
+`diagnostics` holds short text excerpts. Select fields before formatting,
+strip credentials from text and identifiers **before** hashing, shortening
+or buffering, and never include whole command lines, URLs, sessions or
+gateway replies. Diagnostic text gives way first at the size limit.
+
+| Sensor | Additional context |
+| --- | --- |
+| `link-quality` | `targets` identifies each configured host, scope, protocol (`mode`), port and outcome code. Reachability, loss, latency and jitter use the target name. |
+| `internet-speed` | `server` and `server_id` identify the selected server. Automatic selection keeps one job across changes of server. |
+| `iperf-throughput` | `endpoint`, `protocol`, `directions` and `hold_seconds` describe the test. `fallback_age_seconds` is present when PRTG got an older value after a busy endpoint. |
+| `aruba-uplink` | `gateway`, `primary` and `backup` identify the paths. Uplink states are individual readings; path quality and LTE figures use the uplink kind. |
+| `wlan-auth` | `ssid`, `profile`, stage timings, radio details and cleaned transcripts remain available alongside the common fields. Older records have no `schema_version`. |
 
 A sensor that needs the record ID - to put it into its PRTG message, for
 example - either takes it from the answer or sets `id` itself before it

@@ -191,6 +191,25 @@ describe('the sensor log page', () => {
     await waitFor(() => expect(lastRequest().get('probe')).toBe('mpp-berlin-01'))
   })
 
+  it('opens the exact job from a run with partial measurements', async () => {
+    const user = userEvent.setup()
+    server.use(http.get('/api/v1/sensor-logs/:id', () => HttpResponse.json({
+      ...record({ sensor: 'iperf-throughput', ssid: null, target: 'endpoint.example',
+        code: 'busy', summary: 'Endpoint busy' }),
+      body: { schema_version: 1, duration_ms: 420, failure_stage: 'upload',
+        channels: [{ name: 'throughput', target: 'download', value: 9700, unit: 'kbit/s' }],
+        diagnostics: ['iperf3 exit 1'] },
+    })))
+    wrap('/sensor-logs/R1')
+    expect(await screen.findByText('download · throughput')).toBeInTheDocument()
+    expect(screen.getByText('9,700 kbit/s')).toBeInTheDocument()
+    expect(screen.getByText('iperf3 exit 1')).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'endpoint.example' }))
+    await waitFor(() => expect(lastRequest().get('job')).toBe('a1b2c3d4e5f6'))
+    expect(lastRequest().get('sensor')).toBe('iperf-throughput')
+    expect(lastRequest().get('probe')).toBe('mpp-berlin-01')
+  })
+
   it('shows the runs as cards on a phone, without sideways scrolling', async () => {
     const original = window.matchMedia
     window.matchMedia = ((query: string) => ({

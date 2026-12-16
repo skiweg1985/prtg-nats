@@ -1054,6 +1054,7 @@ export interface SensorLogSummary {
   probe: string
   sensor: string
   job: string | null
+  target?: string | null
   time: string
   result: SensorLogResult
   code: string | null
@@ -1090,6 +1091,7 @@ export interface SensorTimelineBucket {
 /** One network of a sensor over the window. */
 export interface SensorTimelineStream {
   sensor: string
+  target?: string | null
   /** Opaque key of the row among the sensor's others; sent back to hide it. */
   stream: string
   ssid: string | null
@@ -1130,6 +1132,7 @@ export interface SensorTimeline {
 export type SensorLogRange = '1h' | '24h' | '7d' | '14d'
 
 export interface SensorLogFilters {
+  job?: string
   probe?: string
   sensor?: string
   ssid?: string

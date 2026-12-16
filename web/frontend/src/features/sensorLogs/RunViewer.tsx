@@ -366,6 +366,7 @@ function methodOf(body: Record<string, unknown>): string {
 }
 
 function totalOf(body: Record<string, unknown>): number | null {
+  if (typeof body.duration_ms === 'number') return body.duration_ms
   const timings = body.timings
   if (typeof timings !== 'object' || timings === null) return null
   const total = (timings as Record<string, unknown>).total_ms

@@ -52,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=29
+HELPER_VERSION=30
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -83,6 +83,7 @@ RETURN_CHANNEL_CONFIG="${RETURN_CHANNEL_DIR}/channel.env"
 # The service that delivers the records. Like the overlay watcher it is
 # written by this script rather than shipped beside it (ADR 0006).
 RETURN_CHANNEL_SERVICE_PATH="/usr/local/sbin/prtg-nats-return-channel"
+SENSOR_LOG_CLIENT="/usr/local/lib/prtg-nats/sensor_log.py"
 RETURN_CHANNEL_UNIT="prtg-nats-return-channel"
 RETURN_CHANNEL_SOCKET="/run/prtg-nats-return-channel.sock"
 RETURN_CHANNEL_BUFFER_DIR="/var/lib/prtg-nats-return-channel"
@@ -1347,6 +1348,7 @@ install_return_channel_service() {
   command -v python3 >/dev/null 2>&1 ||
     die "python3 is required for the return channel"
   write_return_channel_service
+  write_sensor_log_client
   write_return_channel_units
   systemctl enable "${RETURN_CHANNEL_UNIT}.socket" \
     "${RETURN_CHANNEL_UNIT}.service" >/dev/null 2>&1 ||
@@ -1368,12 +1370,134 @@ remove_return_channel_service() {
     "${SENSOR_UNIT_DIR}/${RETURN_CHANNEL_UNIT}.service" \
     "${SENSOR_UNIT_DIR}/${RETURN_CHANNEL_UNIT}.socket" \
     "${RETURN_CHANNEL_SERVICE_PATH}" \
+    "${SENSOR_LOG_CLIENT}" \
     "${RETURN_CHANNEL_SOCKET}"
   rm -rf -- "${RETURN_CHANNEL_BUFFER_DIR}"
   systemctl daemon-reload >/dev/null 2>&1 || true
 }
 
+# Installed alongside the service, outside both the MPP-writable script
+# directory and the private directory that holds the client certificate.
+write_sensor_log_client() {
+  install -d -o root -g root -m 0755 "${SENSOR_LOG_CLIENT%/*}"
+  cat > "${SENSOR_LOG_CLIENT}.new" <<'SENSORLOGEOF'
+"""One finished measurement, handed off locally. Standard library only."""
+
+import base64
+import datetime
+import hashlib
+import json
+import math
+import re
+import socket
+import time
+import urllib.parse
+import uuid
+
+SOCKET_PATH = "/run/prtg-nats-return-channel.sock"
+TIMEOUT = 0.25
+# Drop the entire text when it looks like a credential assignment, even if
+# the value is not one of ours (e.g. a session in a tool's error message).
+SENSITIVE = re.compile(
+    r"(?i)(?:password|passwd|passphrase|psk|secret|token|authorization|cookie|"
+    r"session|uidaruba|api[_-]?key|bearer)\b[\s\"':=]+|://|@|[?#]|PRIVATE KEY")
+
+
+def build_record(run):
+    secrets = set()
+    for value in run.get("secrets", []):
+        if value:
+            raw = value.encode()
+            secrets.update((value, raw.hex(), raw.hex().upper(),
+                            base64.b64encode(raw).decode(),
+                            urllib.parse.quote(value, safe=""),
+                            urllib.parse.quote_plus(value)))
+
+    def clean(text):
+        text = str(text)
+        # Reject oversized input whole: truncating first could retain a
+        # prefix of a password that would no longer match the patterns.
+        if len(text) > 8192:
+            return "[removed]"
+        decoded = urllib.parse.unquote_plus(text)
+        if (SENSITIVE.search(decoded) or SENSITIVE.search(text)
+                or any(s in text or s in decoded for s in secrets)):
+            return "[removed]"
+        return " ".join(text.split())
+
+    def safe(value):
+        if isinstance(value, str):
+            return clean(value)[:256]
+        if isinstance(value, dict):
+            return {k: safe(v) for k, v in value.items() if v is not None}
+        if isinstance(value, (tuple, list)):
+            return [safe(v) for v in value]
+        return value
+
+    # Hash only the cleaned, allow-listed configuration, never the arguments
+    # or the selected server of an automatic speed test.
+    config = json.dumps(safe(run["config"]), sort_keys=True, separators=(",", ":"))
+    job = hashlib.sha256(config.encode()).hexdigest()[:16]
+    result = run.get("result", "error")
+    code = run.get("code", "internal-error")
+    if not isinstance(code, str) or not re.fullmatch(r"[a-z0-9_-]{1,128}", code):
+        code = "internal-error"
+    summary = clean(run.get("summary") or code)[:1000]
+    body = {
+        "schema_version": 1,
+        "target": clean(run["target"])[:256],
+        "duration_ms": round((time.monotonic() - run["started"]) * 1000),
+        "channels": [],
+        "diagnostics": [clean(line)[:384] for line in run["diagnostics"][:12]],
+        **safe(run["details"]),
+    }
+    if not body["diagnostics"] or result == "error":
+        body["diagnostics"].append(summary[:384])
+    if result == "error":
+        body["failure_stage"] = run["stage"]
+    for name, value, unit, target in run["channels"]:
+        if isinstance(value, (int, float)) and math.isfinite(value):
+            item = {"name": name, "value": float(value), "unit": unit}
+            if target:
+                item["target"] = clean(target)[:128]
+            body["channels"].append(item)
+    return {"id": str(uuid.uuid4()), "sensor": run["sensor"], "job": job,
+            "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "result": result, "code": code, "summary": summary, "body": body}
+
+
+def report(run):
+    record = build_record(run)
+    body = record["body"]
+    while True:
+        line = json.dumps(record, ensure_ascii=False, allow_nan=False,
+                          separators=(",", ":")).encode() + b"\n"
+        if len(line) <= 64000:
+            break
+        body["truncated"] = True
+        if body["diagnostics"]:
+            body["diagnostics"].pop()
+        elif body["channels"]:
+            body["channels"].pop()
+        else:
+            return
+    # No retry on an ambiguous acknowledgement. Only the service retries,
+    # always with this UUID, after the record is durable.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(TIMEOUT)
+        connection.connect(SOCKET_PATH)
+        connection.sendall(line)
+        connection.recv(4096)
+SENSORLOGEOF
+  chmod 0644 "${SENSOR_LOG_CLIENT}.new"
+  mv -f "${SENSOR_LOG_CLIENT}.new" "${SENSOR_LOG_CLIENT}"
+}
+
 write_return_channel_units() {
+  local service_user service_group service_uid
+  service_user="$(sensor_service_user)" || return 1
+  service_group="$(id -gn "${service_user}")" || return 1
+  service_uid="$(id -u "${service_user}")" || return 1
   install -d -o root -g root -m 0755 "${SENSOR_UNIT_DIR}"
   cat > "${SENSOR_UNIT_DIR}/${RETURN_CHANNEL_UNIT}.socket.new" <<EOF
 # Written by prtg-nats. Do not edit.
@@ -1383,8 +1507,8 @@ Description=Where sensors hand records to the PRTG NATS return channel
 [Socket]
 ListenStream=${RETURN_CHANNEL_SOCKET}
 SocketUser=root
-SocketGroup=root
-SocketMode=0600
+SocketGroup=${service_group}
+SocketMode=0660
 Accept=no
 
 [Install]
@@ -1403,6 +1527,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=${RETURN_CHANNEL_SERVICE_PATH}
+Environment=MPP_UID=${service_uid}
 User=root
 Group=root
 Restart=always
@@ -1777,7 +1902,7 @@ class Buffer:
 
     def append(self, record):
         """Store a normalised record behind everything already waiting."""
-        line = json.dumps(record, separators=(",", ":"),
+        line = json.dumps(record, separators=(",", ":"), allow_nan=False,
                           ensure_ascii=False).encode("utf-8") + b"\n"
         if len(line) > MAXIMUM_RECORD_BYTES:
             raise ValueError("the record is larger than %d bytes"
@@ -1874,11 +1999,14 @@ class Buffer:
                 self.ready.wait(timeout)
 
 
-def handle_line(buffer, line):
+def handle_line(buffer, line, privileged=True):
     """One line from a sensor in, one line of answer out."""
     try:
-        record = json.loads(line)
-        identity = buffer.append(normalise(record))
+        record = normalise(json.loads(line))
+        if not privileged and record["sensor"] not in (
+                "link-quality", "internet-speed", "iperf-throughput", "aruba-uplink"):
+            raise ValueError("sensor not allowed for this user")
+        identity = buffer.append(record)
     except ValueError as error:
         return json.dumps({"ok": False, "error": str(error)}).encode() + b"\n"
     except OSError as error:
@@ -2148,6 +2276,17 @@ def serve_connection(connection, buffer, slots):
     try:
         connection.settimeout(10)
         with connection, connection.makefile("rb") as stream:
+            # A shared primary group must not give other accounts a way to
+            # submit measurements. Only the WLAN daemon may speak for WLAN.
+            privileged = True
+            if "MPP_UID" in os.environ:
+                import struct
+                creds = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                              struct.calcsize("iII"))
+                uid = struct.unpack("iII", creds)[1]
+                if uid not in (0, int(os.environ["MPP_UID"])):
+                    return
+                privileged = uid == 0
             while True:
                 line = stream.readline(MAXIMUM_RECORD_BYTES + 1)
                 if not line:
@@ -2159,7 +2298,7 @@ def serve_connection(connection, buffer, slots):
                                  % MAXIMUM_RECORD_BYTES}).encode() + b"\n")
                     return
                 if line.strip():
-                    connection.sendall(handle_line(buffer, line))
+                    connection.sendall(handle_line(buffer, line, privileged))
     except OSError:
         pass
     finally:

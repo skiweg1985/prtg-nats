@@ -57,6 +57,7 @@ async def list_sensor_logs(
     _: ReadGuard,
     probe: Annotated[str | None, Query()] = None,
     sensor: Annotated[str | None, Query()] = None,
+    job: Annotated[str | None, Query(max_length=64)] = None,
     ssid: Annotated[str | None, Query()] = None,
     variant: Annotated[str | None, Query()] = None,
     result: Annotated[RecordResult | None, Query()] = None,
@@ -78,6 +79,7 @@ async def list_sensor_logs(
         until=end,
         probe=probe or None,
         sensor=sensor or None,
+        job=job or None,
         ssid=ssid or None,
         variant=variant or None,
         result=result,
@@ -116,6 +118,8 @@ async def sensor_log_streams(
     return [
         SensorLogStreamOut(
             sensor=stream.sensor,
+            target=stream.target,
+            job=stream.job,
             ssid=stream.ssid,
             total=stream.total,
             results=stream.results,
@@ -183,6 +187,7 @@ async def sensor_log_timeline(
         streams=[
             SensorLogTimelineStreamOut(
                 sensor=stream.sensor,
+                target=stream.target,
                 stream=stream.key,
                 ssid=stream.ssid,
                 variant=stream.variant,

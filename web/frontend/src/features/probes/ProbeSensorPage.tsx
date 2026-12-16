@@ -236,6 +236,7 @@ function RunsCard({ probeId, probe, sensor }: { probeId: string; probe: string; 
         sensorLogHref({
           probe,
           sensor: stream.sensor,
+          job: !stream.ssid && stream.target ? stream.last_job ?? undefined : undefined,
           ssid: stream.ssid ?? undefined,
           variant: stream.variant ?? undefined,
           since,
@@ -367,12 +368,15 @@ function HideRowDialog({
 }
 
 /** The timeline row a run or a stream belongs to: its network and variant. */
-function rowOf(item: { ssid: string | null; variant?: string | null }): string {
+function rowOf(item: SensorTimelineStream | SensorLogSummary): string {
+  if (item.target && !item.ssid) return ('job' in item ? item.job : item.last_job) ?? ''
   return `${item.ssid ?? ''}|${item.variant ?? ''}`
 }
 
 interface FailureGroup {
   ssid: string | null
+  target?: string | null
+  job?: string
   code: string | null
   summary: string
   count: number
@@ -384,11 +388,14 @@ interface FailureGroup {
 export function foldFailures(runs: SensorLogSummary[]): FailureGroup[] {
   const groups = new Map<string, FailureGroup>()
   for (const run of runs) {
-    const key = `${run.ssid ?? ''}|${run.code ?? ''}`
+    const job = !run.ssid && run.target ? run.job ?? undefined : undefined
+    const key = `${run.ssid ?? job ?? ''}|${run.code ?? ''}`
     const group = groups.get(key)
     if (!group) {
       groups.set(key, {
         ssid: run.ssid,
+        job,
+        target: run.target,
         code: run.code,
         summary: run.summary,
         count: 1,
@@ -446,12 +453,13 @@ function FailureList({
       {open && (
         <ul className="mt-2 space-y-1">
           {groups.map((group) => (
-            <li key={`${group.ssid ?? ''}|${group.code ?? ''}`}>
+            <li key={`${group.ssid ?? group.job ?? ''}|${group.code ?? ''}`}>
               <Link
                 to={sensorLogHref({
                   probe,
                   sensor,
                   ssid: group.ssid ?? undefined,
+                  job: group.job,
                   result: 'error',
                   q: group.code ?? undefined,
                   since: group.first,
@@ -463,7 +471,7 @@ function FailureList({
                   {t('probeSensor.failureCount', { count: group.count })}
                 </span>
                 <span className="text-ink">{group.summary || group.code}</span>
-                {group.ssid && <Mono className="text-ink-3">{group.ssid}</Mono>}
+                {(group.ssid || group.target) && <Mono className="text-ink-3">{group.ssid ?? group.target}</Mono>}
                 <span className="text-ink-3 ml-auto tabular-nums">
                   {group.count === 1
                     ? formatDateTime(group.last)

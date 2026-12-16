@@ -49,7 +49,7 @@ def run(
 
 def row(ssid: str, variant: str | None = None) -> str:
     """The key the timeline hands out for a row, opaque to the interface."""
-    return stream_name(("wlan-auth", ssid, variant))
+    return stream_name(("wlan-auth", ssid, variant, None))
 
 
 def rid(number: int) -> str:

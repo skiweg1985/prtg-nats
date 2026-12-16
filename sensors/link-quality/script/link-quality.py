@@ -28,9 +28,11 @@ Structured after the bundled examples under
 # std-lib
 import argparse
 import json
+import runpy
 import shlex
 import socket
 import sys
+import time
 from typing import Any, NoReturn
 
 HELPER_SOCKET = "/run/prtg-sensor-link-quality.sock"
@@ -705,6 +707,54 @@ def self_check(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+LOG_CLIENT = "/usr/local/lib/prtg-nats/sensor_log.py"
+
+
+def report_targets(run, targets, answer):
+    # PRTG keeps channels alive with substitute zeros. Log only observations
+    # from the helper, before merge_results supplies any missing targets.
+    results = {item["name"]: item for item in answer.get("targets") or []}
+    observed = []
+    for target in targets:
+        name = target["name"]
+        item = results.get(name, {})
+        code = item.get("code", "no-result")
+        run["details"]["targets"].append(dict(target, code=code))
+        run["diagnostics"].append("%s: %s (%s/%s)" % (
+            name, code, item.get("received", "-"), item.get("sent", "-")))
+        if not item:
+            continue
+        observed.append(dict(item, mode=target["mode"], scope=target["scope"]))
+        for key, metric, unit in (("reachable", "reachable", "bool"),
+                                  ("sent", "sent", "packets"),
+                                  ("received", "received", "packets"),
+                                  ("loss_percent", "loss", "%"),
+                                  ("rtt_avg_ms", "latency", "ms"),
+                                  ("rtt_min_ms", "min_latency", "ms"),
+                                  ("rtt_max_ms", "max_latency", "ms"),
+                                  ("jitter_ms", "jitter", "ms")):
+            if key != "loss_percent" or item.get("sent"):
+                run["channels"].append((metric, item.get(key), unit, name))
+    if not observed:
+        return
+    summary = aggregate(observed)
+    run["channels"].append(("targets_reachable", summary["reachable_count"], "count", None))
+    for scope in ("external", "internal", "all"):
+        key = scope + "_reachable"
+        run["channels"].append((key, summary.get(key), "bool", None))
+    if any(item.get("sent") for item in observed):
+        run["channels"].append(("loss", summary["loss_percent"], "%", None))
+        run["channels"].append(("worst_loss", summary["worst_loss_percent"], "%", None))
+    timed = [item for item in observed if item.get("reachable")]
+    timed = [item for item in timed if item["mode"] == "icmp"] or timed
+    if any(item.get("rtt_avg_ms") is not None for item in timed):
+        run["channels"].extend([("latency", summary["latency_ms"], "ms", None),
+                                ("worst_latency", summary["worst_latency_ms"], "ms", None),
+                                ("quality", summary["quality_index"], "R", None)])
+    if any(item.get("jitter_ms") is not None for item in timed):
+        run["channels"].append(("jitter", summary["jitter_ms"], "ms", None))
+
+
 def work(args: dict[str, Any]):
     if args["self_check"]:
         return self_check(args)
@@ -725,7 +775,29 @@ def work(args: dict[str, Any]):
         "payload_bytes": args["payload_bytes"],
         "source": args["source"],
     }
-    answer = call_helper(job, budget_seconds(args))
+    run = {"sensor": "link-quality", "started": time.monotonic(),
+           "config": job, "target": ", ".join(t["name"] for t in targets),
+           "details": {"targets": []}, "channels": [], "diagnostics": [],
+           "code": "helper-unavailable", "stage": "helper"}
+    answer = {}
+    try:
+        answer = call_helper(job, budget_seconds(args))
+    finally:
+        try:
+            if answer.get("result") == "ok":
+                items = answer.get("targets") or []
+                count = sum(bool(t.get("reachable")) for t in items)
+                run.update(result="ok", code="ok", summary="%d of %d targets reachable"
+                           % (count, len(targets)))
+            elif answer:
+                code = answer.get("code")
+                run.update(code=code if code in FAILURE_CODES else "internal-error",
+                           summary=answer.get("message"), stage="measure")
+            report_targets(run, job["targets"], answer)
+            runpy.run_path(LOG_CLIENT)["report"](run)
+        except Exception:
+            # Logging must never replace a PRTG result, including SystemExit.
+            pass
 
     if answer.get("result") != "ok":
         return failure_result(targets, answer.get("code", "internal-error"),

@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import clsx from 'clsx'
 import { EyeOff } from 'lucide-react'
@@ -51,11 +51,11 @@ function lookOf(bucket: SensorTimelineBucket, timeline: SensorTimeline): SliceLo
  * their success rates in one bar.
  */
 export function streamKey(stream: SensorTimelineStream): string {
-  return `${stream.sensor}|${stream.ssid ?? ''}|${stream.variant ?? ''}`
+  return `${stream.sensor}|${stream.stream}`
 }
 
 export function streamLabel(stream: SensorTimelineStream): string {
-  const network = stream.ssid ?? stream.sensor
+  const network = stream.ssid ?? stream.target ?? stream.sensor
   return stream.variant ? `${network} · ${stream.variant}` : network
 }
 
@@ -130,6 +130,7 @@ function TimelineRow({
   // arrow keys move along it.
   const [active, setActive] = useState<number | null>(null)
   const count = stream.buckets.length
+  const job = !stream.ssid && stream.target ? stream.last_job ?? undefined : undefined
 
   function hrefOf(index: number): string | null {
     const bucket = stream.buckets[index]
@@ -138,6 +139,7 @@ function TimelineRow({
     return sensorLogHref({
       probe: timeline.probe,
       sensor: stream.sensor,
+      job,
       ssid: stream.ssid ?? undefined,
       variant: stream.variant ?? undefined,
       since: new Date(start).toISOString(),
@@ -168,9 +170,20 @@ function TimelineRow({
     <div className={clsx('space-y-1', stream.ended && 'opacity-60')}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
         <span className="flex min-w-0 items-baseline gap-2">
-          <span className="text-ink truncate font-mono text-xs font-medium" title={label}>
-            {label}
-          </span>
+          {job ? (
+            <Link
+              className="text-accent truncate font-mono text-xs hover:underline"
+              title={t('sensorLogs.filters.job', { job })}
+              to={sensorLogHref({ probe: timeline.probe, sensor: stream.sensor, job,
+                since: timeline.start, until: timeline.until })}
+            >
+              {label}
+            </Link>
+          ) : (
+            <span className="text-ink truncate font-mono text-xs font-medium" title={label}>
+              {label}
+            </span>
+          )}
           {/* A configuration PRTG no longer asks for: kept for its history,
               out of the way of the ones that run. */}
           {stream.ended && (

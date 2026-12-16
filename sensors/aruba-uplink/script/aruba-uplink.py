@@ -52,6 +52,7 @@ import http.client
 import json
 import os
 import re
+import runpy
 import shlex
 import signal
 import socket
@@ -1158,12 +1159,17 @@ def raise_timeout(_signum, _frame) -> NoReturn:
 
 def measure(args: dict[str, Any]):
     """One pass over the gateway. Always leaves without a session behind."""
+    run = args.get("_run", {"secrets": []})
     gateway = Gateway(args["host"], args["timeout_ms"] / 1000.0)
     try:
         gateway.connect()
+        run["stage"] = "login"
         gateway.login(args["user"], args["password"])
-
-        uplinks = parse_uplinks(gateway.show(COMMAND_UPLINK))
+        run["secrets"].append(getattr(gateway, "token", None))
+        run["stage"] = "uplinks"
+        table = gateway.show(COMMAND_UPLINK)
+        uplinks = parse_uplinks(table)
+        run["rows"] = table["Uplink Management Table"]
         for role in ("primary", "backup"):
             kind = args[role]
             if kind != KIND_NONE and kind not in uplinks:
@@ -1173,17 +1179,57 @@ def measure(args: dict[str, Any]):
 
         # One answer, two readings: the rates say which uplink carries the
         # traffic right now, the counters below them how much it has carried.
+        run["stage"] = "traffic"
         stats = data_lines(gateway.show(COMMAND_STATS))
         rates = parse_uplink_stats(stats)
         totals = parse_uplink_totals(stats)
         cellular = {}
         if KIND_CELLULAR in (args["primary"], args["backup"]):
+            run["stage"] = "cellular"
             cellular = cellular_values(gateway.show(COMMAND_CELLULAR))
+            run["cellular"] = cellular
+        run["stage"] = "quality"
         quality = parse_link_quality(data_lines(gateway.show(COMMAND_DEBUG)))
+        run["quality"] = quality
     finally:
         gateway.close()
 
     return uplinks, rates, totals, cellular, quality
+
+
+LOG_CLIENT = "/usr/local/lib/prtg-nats/sensor_log.py"
+
+
+def report_gateway(run):
+    channels = run["channels"]
+    # Keep individual lines even when PRTG combines several of one kind.
+    for index, row in enumerate(run.get("rows", [])[:64]):
+        if not isinstance(row, dict):
+            continue
+        kind = DEVICE_KINDS.get(str(row.get("Uplink Type", "")).lower())
+        if not kind:
+            continue
+        label = "%s %d" % (kind, index + 1)
+        state = str(row.get("State", "")).lower()
+        reach = str(row.get("Reachability", "")).lower()
+        if state and reach:
+            up = state == "connected" and reach == "reachable"
+            channels.append(("up", up, "bool", label))
+            run["diagnostics"].append("%s: %s, %s" % (label, state, reach))
+        usage = str(row.get("B/w utiln", ""))
+        if re.search(r"\d", usage):
+            channels.append(("utilisation", parse_percent(usage), "%", label))
+    for kind, values in run.get("quality", {}).items():
+        for key, name, unit in (("latency_ms", "latency", "ms"),
+                                ("jitter_ms", "jitter", "ms"),
+                                ("loss_percent", "loss", "%"),
+                                ("quality", "quality", "R")):
+            channels.append((name, values.get(key), unit, kind))
+    cellular = run.get("cellular", {})
+    channels.extend([("rsrp", cellular.get("rsrp"), "dBm", KIND_CELLULAR),
+                     ("sinr", cellular.get("sinr"), "dB", KIND_CELLULAR),
+                     ("device_usage", cellular.get("data_usage"), "MB", KIND_CELLULAR)])
+    runpy.run_path(LOG_CLIENT)["report"](run)
 
 
 def work(args: dict[str, Any]):
@@ -1195,14 +1241,31 @@ def work(args: dict[str, Any]):
     except ConfigError as problem:
         fail(str(problem))
 
+    run = {"sensor": "aruba-uplink", "started": time.monotonic(),
+           "config": [args["host"], args["primary"], args["backup"]],
+           "target": args["host"], "stage": "connect", "secrets": [args["password"]],
+           "details": {"gateway": args["host"], "primary": args["primary"],
+                       "backup": args["backup"]}, "channels": [], "diagnostics": []}
+    try:
+        return measure_and_present(dict(args, _run=run), run)
+    finally:
+        try:
+            report_gateway(run)
+        except Exception:
+            pass  # Even a failed handoff must leave the PRTG answer alone.
+
+
+def measure_and_present(args, run):
     started = time.time()
     previous = signal.signal(signal.SIGALRM, raise_timeout)
     signal.alarm(int(args["timeout_ms"] / 1000.0) + BUDGET_EXTRA_SECONDS)
     try:
         uplinks, rates, totals, cellular, quality = measure(args)
     except Failed as problem:
+        run.update(code=problem.code, summary=problem.message)
         return failure_result(args, problem.code, problem.message)
     except Timeout:
+        run.update(code="gateway-unreachable", summary="Gateway timed out")
         return failure_result(
             args, "gateway-unreachable",
             "The gateway did not finish answering within the budget.")
@@ -1215,6 +1278,7 @@ def work(args: dict[str, Any]):
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
 
+    run["stage"] = "summary"
     stored = read_state(CACHE_PATH) or {}
     traffic, readings = interval_traffic(stored.get("traffic"), totals,
                                          args["primary"], args["backup"])
@@ -1232,8 +1296,18 @@ def work(args: dict[str, Any]):
         code = "no-quality-data"
         message = ("the gateway reported no path measurement, so the quality "
                    "channels stay at 0")
-    return present(args, summary, cellular, quality, changes, duration_ms,
-                   code, message)
+    result = present(args, summary, cellular, quality, changes, duration_ms,
+                     code, message)
+    run.update(result="ok", code=code, summary=describe(
+        args, summary, cellular, quality, code, "no path measurement"))
+    run["channels"].extend([("connected", summary["connected"], "count", None),
+                            ("on_primary", summary["on_primary"], "bool", None),
+                            ("changes_24h", changes, "count", None)])
+    if args["backup"] != KIND_NONE and (traffic is not None or rates):
+        run["channels"].append(("backup_share", summary["backup_share"], "%", None))
+    if usage is not None and KIND_CELLULAR in totals:
+        run["channels"].append(("usage", summary["data_usage_mb"], "MB", KIND_CELLULAR))
+    return result
 
 
 def fail(message: str) -> NoReturn:

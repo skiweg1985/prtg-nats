@@ -10,6 +10,7 @@ the header and the inventory.
 from __future__ import annotations
 
 import json
+import runpy
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,7 +23,7 @@ from app.api.probe.deps import get_probe_identity
 from app.core.config import Settings
 from app.services.events import get_broadcaster, sensor_log_topic
 from app.workers.sensor_log_cleanup import SensorLogCleanup
-from tests.conftest import SETUP_CODE, write_probe_inventory
+from tests.conftest import REPO_ROOT, SETUP_CODE, write_probe_inventory
 
 PASSWORD = "correct-horse-battery"
 PROBE = "mpp-berlin-01"
@@ -93,6 +94,81 @@ async def test_a_submitted_record_is_readable_through_list_and_detail(
     assert detail.json()["body"]["supplicant_lines"] == [
         "CTRL-EVENT-EAP-FAILURE EAP authentication failed"
     ]
+
+
+async def test_offline_sensor_runs_replay_once_through_readback(
+    client: AsyncClient, project_dir: Path, tmp_path: Path
+) -> None:
+    checks = runpy.run_path(str(REPO_ROOT / "tests/sensor-checks.py"))
+    service = checks["load_return_channel"](str(tmp_path))
+    # Unix socket paths have a 104-byte limit on macOS.
+    with checks["return_channel_stub"]() as (path, stored):
+        checks["exercise_sensor_logs"](str(tmp_path), path)
+        records = stored()
+        assert len(records) == 10
+        directory = str(Path(path).parent / "buffer")
+        buffer = service.Buffer(directory)
+
+        def offline(*_: object) -> None:
+            raise OSError("offline")
+
+        with pytest.raises(OSError, match="offline"):
+            service.deliver_once(buffer, offline)
+        write_probe_inventory(project_dir, PROBE)
+        await sign_in(client)
+        for lost in (True, False):
+            # A restart before delivery and again after the first ACK is lost.
+            buffer = service.Buffer(directory)
+            assert buffer.batch() == records
+            response = await client.post(
+                "/probe/v1/records",
+                headers={"X-Probe-Identity": f"CN={PROBE}"},
+                json={"records": buffer.batch(), "buffer": buffer.stats()},
+            )
+            assert response.status_code == 200, response.text
+            ack = response.json()
+            assert len(ack["stored" if lost else "duplicates"]) == 10
+            if not lost:
+                service.acknowledge(buffer, response.status_code, ack)
+        assert not buffer.pending()
+    listed = await client.get("/api/v1/sensor-logs", params={"probe": PROBE})
+    assert listed.json()["total"] == 10
+    for item in records:
+        detail = (await client.get(f"/api/v1/sensor-logs/{item['id']}")).json()
+        assert detail["probe"] == PROBE
+        assert detail["body"] == item["body"]
+        assert datetime.fromisoformat(detail["time"]) == datetime.fromisoformat(
+            item["time"]
+        )
+        assert detail["job"] == item["job"]
+
+
+async def test_jobs_separate_targets_in_lists_timeline_and_navigation(
+    client: AsyncClient, as_probe: None
+) -> None:
+    runs = [
+        record(
+            f"00000000-0000-4000-8000-00000000000{index}",
+            sensor="internet-speed",
+            job=job,
+            time=f"2025-03-08T09:1{index}:00Z",
+            body={"target": job, "server_id": str(index)},
+        )
+        for index, job in enumerate(["auto", "pinned", "auto"])
+    ]
+    await client.post("/probe/v1/records", json={"records": runs})
+    await sign_in(client)
+    params = {**DAY, "probe": PROBE, "sensor": "internet-speed"}
+    url = "/api/v1/sensor-logs"
+    page = (await client.get(url, params={**params, "job": "auto"})).json()
+    assert [item["target"] for item in page["items"]] == ["auto", "auto"]
+    timeline = (await client.get(url + "/timeline", params=params)).json()
+    assert {s["target"]: s["error"] for s in timeline["streams"]} == {
+        "auto": 2,
+        "pinned": 1,
+    }
+    near = (await client.get(f"{url}/{runs[2]['id']}/neighbours")).json()
+    assert near["previous"]["id"] == runs[0]["id"]
 
 
 @pytest.mark.parametrize(

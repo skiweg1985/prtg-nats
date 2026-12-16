@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shlex
 import signal
 import subprocess
@@ -514,7 +515,7 @@ def profile_path(args: dict[str, Any]) -> str:
     return "%s/%s.env" % (PROFILE_DIR, args["profile"])
 
 
-def merge_profile(args: dict[str, Any]) -> dict[str, Any]:
+def merge_profile(args: dict[str, Any], secrets=None) -> dict[str, Any]:
     """Let the profile say which endpoint this is, if the parameters do not.
 
     Direct parameters win, the same rule that already applies to the password:
@@ -528,6 +529,9 @@ def merge_profile(args: dict[str, Any]) -> dict[str, Any]:
     and the profile could never contribute a port at all.
     """
     profile = read_profile(profile_path(args)) or {}
+    if secrets is not None:
+        # Also needed when setup fails before credentials_for is reached.
+        secrets.append(profile.get(PROFILE_PASSWORD))
     if not args.get("server"):
         args["server"] = profile.get(PROFILE_HOST) or None
     if not args.get("username"):
@@ -697,6 +701,8 @@ def credentials_for(args: dict[str, Any]):
     # The given password takes precedence: whoever enters it means it,
     # and a profile that happens to sit nearby must not override it.
     secret = args["password"] or profile.get(PROFILE_PASSWORD)
+    if "_run" in args:
+        args["_run"]["secrets"].extend([secret, profile.get(PROFILE_PASSWORD)])
     if not secret:
         raise Failed("credentials-unreadable",
                      CREDENTIALS_MISSING_MESSAGE % profile_path(args))
@@ -789,6 +795,11 @@ def run_direction(args: dict[str, Any], direction: str, rate_bit_s: int,
                      "The endpoint accepted the connection but did not "
                      "complete the test." % direction) from None
 
+    run = args.get("_run")
+    if run is not None:
+        run["diagnostics"].append("%s: iperf3 exit %d" % (direction, finished.returncode))
+        if finished.stderr:
+            run["diagnostics"].append(finished.stderr.decode("utf-8", "replace"))
     try:
         document = json.loads(finished.stdout.decode("utf-8", "replace"))
     except ValueError:
@@ -801,7 +812,28 @@ def run_direction(args: dict[str, Any], direction: str, rate_bit_s: int,
         raise Failed(classify(message),
                      "The endpoint refused the %s measurement: %s"
                      % (direction, message))
-    return summarise(document, args["udp"], rate_bit_s)
+    outcome = summarise(document, args["udp"], rate_bit_s)
+    if run is not None:
+        # Inspect the original fields: summarise supplies PRTG defaults for
+        # older servers that do not return all the optional statistics.
+        end = document.get("end") or {}
+        received = end.get("sum_received") or {}
+        sent = end.get("sum_sent") or {}
+        udp = (end.get("sum") or {}) if args["udp"] else {}
+        rate = received.get("bits_per_second")
+        if rate is None:
+            rate = udp.get("bits_per_second")
+        if isinstance(rate, (int, float)):
+            run["channels"].append(("throughput", rate / 1000, "kbit/s", direction))
+            run["diagnostics"].append("%s: bits_per_second=%s" % (direction, rate))
+        for key, value, unit in (("jitter", udp.get("jitter_ms"), "ms"),
+                                 ("loss", udp.get("lost_percent"), "%"),
+                                 ("packets", udp.get("packets"), "packets"),
+                                 ("retransmits", sent.get("retransmits"), "count"),
+                                 ("latency", outcome.get("rtt_ms"), "ms"),
+                                 ("grade", outcome.get("grade"), "state")):
+            run["channels"].append((key, value, unit, direction))
+    return outcome
 
 
 def summarise(document: dict[str, Any], udp: bool,
@@ -862,6 +894,8 @@ def measure(args: dict[str, Any]) -> dict[str, Any]:
     if not os.path.exists(IPERF):
         raise Failed("tool-missing", TOOL_MISSING_MESSAGE)
 
+    run = args.get("_run", {})
+    run["stage"] = "credentials"
     credentials = credentials_for(args)
     budget = time_budget(args)
     started = time.monotonic()
@@ -878,6 +912,7 @@ def measure(args: dict[str, Any]) -> dict[str, Any]:
         measurement["hold_seconds"] = args["seconds"]
         directions = sorted(directions_of(args).items())
         for index, (direction, rate_bit_s) in enumerate(directions):
+            run["stage"] = direction
             left = int(budget - (time.monotonic() - started))
             if left <= 0:
                 raise Failed("timeout",
@@ -1352,6 +1387,9 @@ def self_check(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+LOG_CLIENT = "/usr/local/lib/prtg-nats/sensor_log.py"
+
+
 def work(args: dict[str, Any]):
     # Checked before the profile fills anything in: afterwards the name given
     # as --server can no longer be told apart from a real address.
@@ -1364,7 +1402,8 @@ def work(args: dict[str, Any]):
 
     # Before anything reads the endpoint, and before the self-test: a variant
     # that names its endpoint has to be as good as parameters that do.
-    args = merge_profile(args)
+    secrets = [args["password"]]
+    args = merge_profile(args, secrets)
 
     if args["self_check"]:
         return self_check(args)
@@ -1399,18 +1438,41 @@ def work(args: dict[str, Any]):
             cached = read_cache(path, minimum_age)
             if cached is not None:
                 return present(cached, cached["age_seconds"], args)
+        endpoint = "%s:%d" % (args["server"], args["port"])
+        protocol = "udp" if args["udp"] else "tcp"
+        directions = directions_of(args)
+        run = {"sensor": "iperf-throughput", "started": time.monotonic(),
+               "config": [endpoint, protocol, directions, args["seconds"]],
+               "target": "%s %s %s" % (endpoint, protocol.upper(), "/".join(directions)),
+               "stage": "setup", "secrets": secrets,
+               "details": {"endpoint": endpoint, "protocol": protocol,
+                           "directions": list(directions), "hold_seconds": args["seconds"]},
+               "channels": [("target_rate", rate / 1000, "kbit/s", direction)
+                            for direction, rate in directions.items() if rate is not None],
+               "diagnostics": []}
         try:
-            measurement = measure(args)
+            measurement = measure(dict(args, _run=run))
+            result = present(measurement, 0, args)
+            run.update(code="ok", result="ok", summary=result["message"])
+            run["channels"].append(("target_grade", measurement.get("target_grade"),
+                                    "state", None))
         except Failed as failure:
+            run.update(code=failure.code, summary=failure.message)
             # A busy endpoint says nothing about the line. The last
             # result is then more honest than a false alarm.
             if failure.code == "busy":
                 stale = read_cache(path, None)
                 if stale is not None:
+                    run["details"]["fallback_age_seconds"] = stale["age_seconds"]
                     return present(stale, stale["age_seconds"], args)
             return failure_result(failure.code, failure.message, args)
+        finally:
+            try:
+                runpy.run_path(LOG_CLIENT)["report"](run)
+            except Exception:
+                pass  # The handoff cannot change what PRTG reads.
         write_cache(path, measurement)
-        return present(measurement, 0, args)
+        return result
     finally:
         release_lock(lock)
 
