@@ -63,6 +63,7 @@ class SensorLogSummaryOut(ApiModel):
     probe: str
     sensor: str
     job: str | None = None
+    target: str | None = None
     time: datetime
     result: RecordResult
     code: str | None = None
@@ -97,6 +98,8 @@ class SensorLogSegmentOut(ApiModel):
 
 class SensorLogStreamOut(ApiModel):
     sensor: str
+    job: str | None = None
+    target: str | None = None
     ssid: str | None = None
     total: int
     results: dict[str, int]
@@ -114,6 +117,7 @@ class SensorLogBucketOut(ApiModel):
 
 class SensorLogTimelineStreamOut(ApiModel):
     sensor: str
+    target: str | None = None
     # Opaque: what tells this row apart from the sensor's others. Sent back
     # as is to hide the row.
     stream: str

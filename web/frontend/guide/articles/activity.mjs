@@ -126,8 +126,8 @@ export const activity = {
         'Every run of a sensor with its output: filter, open and pass it on as a link.',
       ),
       lead: L(
-        'Das Sensor-Log zeigt jeden Lauf eines Sensors so, wie die Probe ihn gemeldet hat, mit der vollständigen Ausgabe. Hier liest du nach, warum ein Sensor in PRTG rot geworden ist.',
-        'The sensor log shows every run of a sensor as the probe reported it, with its full output. This is where you read why a sensor turned red in PRTG.',
+        'Im Sensor-Log vergleichst du die Messwerte eines Laufs mit früheren Ergebnissen. Bei einem Fehler siehst du, in welcher Phase die Messung abbrach und welche Werte bis dahin vorlagen.',
+        'In the sensor log you can compare a run’s readings with earlier results. If a measurement failed, you can see which stage failed and what the sensor had already measured.',
       ),
       role: 'viewer',
       keywords: L(
@@ -152,8 +152,8 @@ export const activity = {
         {
           title: L('Das Ergebnis eines Laufs', 'The result of a run'),
           text: L(
-            '<p>Jeder Lauf ist {ui:sensorLogs.result.ok}, {ui:sensorLogs.result.error} oder eine {ui:sensorLogs.result.gap}. Die {ui:sensorLogs.columns.summary} nennt die Meldung, die auch PRTG bekommen hat, und den Fehlercode des Sensors. Eine Lücke markiert Läufe, die die Probe verwerfen musste, weil sie die Plattform zu lange nicht erreicht hat.</p>',
-            '<p>Every run is {ui:sensorLogs.result.ok}, {ui:sensorLogs.result.error} or a {ui:sensorLogs.result.gap}. The {ui:sensorLogs.columns.summary} gives the message PRTG received as well and the sensor’s error code. A gap marks runs the probe had to drop because it could not reach the platform for too long.</p>',
+            '<p>{ui:sensorLogs.result.ok} heißt, dass die Messung gelang. Auch 100 % Paketverlust sind ein Messergebnis. Bei {ui:sensorLogs.result.error} ist der Versuch gescheitert. War der iperf-Messpunkt belegt und hat PRTG einen älteren Wert erhalten, steht dessen Alter beim Fehlversuch. Eine {ui:sensorLogs.result.gap} zeigt an, dass die Probe Einträge verwerfen musste.</p>',
+            '<p>{ui:sensorLogs.result.ok} means the measurement completed. Even 100% packet loss is a reading. {ui:sensorLogs.result.error} means the attempt failed. If the iperf endpoint was busy and PRTG received an older result, the failed run shows its age. A {ui:sensorLogs.result.gap} marks records the probe had to discard.</p>',
           ),
         },
         {
@@ -171,8 +171,8 @@ export const activity = {
       ],
       notes: [
         L(
-          'Ins Sensor-Log schreiben Sensoren, die das vorsehen; von den mitgelieferten ist das <code>wlan-auth</code>. Die Probe hält ihre Läufe zurück, solange sie die Plattform nicht erreicht, und liefert sie danach nach.',
-          'Sensors that support it write to the sensor log; of those that ship with the platform, that is <code>wlan-auth</code>. A probe holds its runs back while it cannot reach the platform and delivers them afterwards.',
+          'Alle fünf Sensoren melden jeden Messversuch einmal. Klicke auf das Ziel eines Laufs, um die anderen Läufe desselben Messauftrags auf dieser Probe zu sehen. Bei automatischer Serverwahl gehören auch Messungen über verschiedene Testserver zusammen. Ist die Plattform nicht erreichbar, puffert die Probe die Einträge und liefert sie später nach.',
+          'All five sensors report each attempt once. Click the target on a run’s page to see other runs of the same measurement job on this probe. With automatic server selection, this includes runs against different test servers. While the platform is unreachable, the probe buffers records for later delivery.',
         ),
         L(
           'Das Sensor-Log reicht 14 Tage zurück und zeigt 100 Läufe je Seite; mit {ui:sensorLogs.previous} und {ui:sensorLogs.next} blätterst du. Filter und Seite stehen in der Adresse der Seite, so dass du auch eine gefilterte Ansicht als Link weitergeben kannst.',

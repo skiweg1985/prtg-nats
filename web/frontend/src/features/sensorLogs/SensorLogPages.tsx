@@ -29,6 +29,7 @@ import { formatDateTime, formatNumber, formatSpanEnd } from '@/utils/format'
 import { pageNumber, useDebouncedUrlParam, useUrlState, type ParamPatch } from '@/utils/urlState'
 
 import { RecordBody, ResultBadge, RunTable, networkOf, useCodeLabel } from './RunList'
+import { sensorLogHref } from './links'
 
 const RANGES: SensorLogRange[] = ['1h', '24h', '7d', '14d']
 const RESULTS: SensorLogResult[] = ['ok', 'error', 'gap']
@@ -51,6 +52,7 @@ function filtersFrom(params: URLSearchParams): SensorLogFilters {
     range,
     probe: params.get('probe') || undefined,
     sensor: params.get('sensor') || undefined,
+    job: params.get('job') || undefined,
     ssid: params.get('ssid') || undefined,
     variant: params.get('variant') || undefined,
     result,
@@ -116,6 +118,7 @@ export function SensorLogPage() {
   const filtered = Boolean(
     filters.probe ||
       filters.sensor ||
+      filters.job ||
       filters.ssid ||
       filters.variant ||
       filters.result ||
@@ -221,6 +224,12 @@ export function SensorLogPage() {
           />
           {/* Only reachable from a timeline row of one variant, so it is
               shown to be taken off rather than offered as a field. */}
+          {filters.job && (
+            <FilterChip pressed onClick={() => setFilter('job', '')}>
+              {t('sensorLogs.filters.job', { job: filters.job })}
+              <X aria-hidden className="ml-1 size-3" />
+            </FilterChip>
+          )}
           {filters.variant && (
             <FilterChip pressed onClick={() => setFilter('variant', '')}>
               {t('sensorLogs.filters.variant', { variant: filters.variant })}
@@ -413,7 +422,11 @@ export function SensorLogRecordPage() {
             )}
           </DetailRow>
           <DetailRow label={t('sensorLogs.columns.network')}>
-            <Mono>{network ?? '—'}</Mono>
+            {data.job && network ? (
+              <Link className="text-accent hover:underline" to={sensorLogHref({
+                probe: data.probe, sensor: data.sensor, job: data.job, range: '14d',
+              })}>{network}</Link>
+            ) : <Mono>{network ?? '—'}</Mono>}
           </DetailRow>
           <DetailRow label={t('sensorLogs.columns.time')}>
             {formatDateTime(data.time)}

@@ -32,6 +32,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest.mock import Mock, patch
 
 # The checks load the sensors as modules. Without this line a __pycache__
 # directory would be left next to every sensor.
@@ -4615,12 +4616,164 @@ def check_return_channel_units():
         check("the service unit sets %s" % setting, setting in unit, True)
     socket_unit = source.split(
         "${RETURN_CHANNEL_UNIT}.socket.new\" <<EOF", 1)[1].split("\nEOF\n")[0]
-    check("only root may hand records over",
-          ("SocketUser=root" in socket_unit, "SocketMode=0600" in socket_unit),
-          (True, True))
+    check("the MPP group can connect, with the account checked by the service",
+          ("SocketUser=root" in socket_unit, "SocketMode=0660" in socket_unit,
+           "SocketGroup=${service_group}" in socket_unit,
+           "Environment=MPP_UID=${service_uid}" in unit), (True,) * 4)
     check("unenrolling takes the service along",
           "remove_return_channel_service\n  rm -rf -- \"${RETURN_CHANNEL_DIR}\""
           in source, True)
+
+
+def exercise_sensor_logs(directory, path):
+    """Use the actual script, client and socket. Only the instruments are fake."""
+    with open(HELPER_PATH, encoding="utf-8") as handle:
+        client = handle.read().split("<<'SENSORLOGEOF'\n")[1].split("\nSENSORLOGEOF")[0]
+    client_path = os.path.join(directory, "sensor_log.py")
+    with open(client_path, "w", encoding="utf-8") as handle:
+        handle.write(client.replace('"/run/prtg-nats-return-channel.sock"', repr(path)))
+
+    def script(name):
+        module = load_module(name, os.path.join(SENSOR_DIR, name, "script", name + ".py"))
+        module.LOG_CLIENT = client_path
+        module.CACHE_PATH = os.path.join(directory, name + ".json")
+        module.THROUGHPUT_LOCK_PATH = os.path.join(directory, "lock")
+        return module
+
+    link = script("link-quality")
+    link.call_helper = Mock(side_effect=[
+        {"result": "ok", "targets": LINK_RESULTS},
+        {"result": "failed", "code": "busy", "message": "helper busy"}])
+    args = link_quality_arguments(target=["Good=192.0.2.1", "Dead=192.0.2.2"])
+    link.work(args)
+    link.work(args)
+
+    speed = script("internet-speed")
+    speed.load_speedtest = Mock(return_value=object())
+    tester = Mock()
+    tester.results.dict.return_value = {
+        "server": {"name": "Example", "id": 123, "url": "https://user:log-secret@host"},
+        "download": 7000000, "upload": 1000000, "ping": 14}
+    speed.select_server = Mock(return_value=tester)
+    speed.measure_jitter = Mock(return_value=None)
+    speed.work(internet_speed_arguments())
+    speed.work(internet_speed_arguments())  # cache hit, not a run
+    tester.upload.side_effect = OSError("log-secret")
+    speed.work(internet_speed_arguments(measure_every_minutes=0))
+
+    iperf = script("iperf-throughput")
+    iperf.IPERF = __file__
+    iperf.DIRECTION_PAUSE_SECONDS = 0
+    iperf.read_profile = Mock(return_value={iperf.PROFILE_PASSWORD: "log-secret"})
+    args = iperf_arguments(username="probe", public_key=__file__,
+                           server="log-secret.example", measure_every_minutes=0)
+    ok = subprocess.CompletedProcess([], 0, json.dumps(IPERF_TCP_REPORT).encode(),
+                                     b"IPERF3_PASSWORD=log-secret")
+    busy = subprocess.CompletedProcess([], 1, b'{"error":"busy log-secret"}', b"")
+    with patch.object(iperf.subprocess, "run", side_effect=[ok, ok, ok, busy]):
+        first = iperf.work(args)
+        fallback = iperf.work(args)
+        assert first["channels"][0] == fallback["channels"][0]
+
+    aruba = script("aruba-uplink")
+    gateway = Mock(token="log-secret")
+    aruba.Gateway = Mock(return_value=gateway)
+    table = aruba_table(aruba_row("Wired"), aruba_row("Cellular", False))
+    gateway.show.side_effect = [table, ARUBA_STATS, ARUBA_CELLULAR, ARUBA_DEBUG,
+                                table, ARUBA_STATS, ARUBA_CELLULAR,
+                                aruba.Failed("bad-answer", "UIDARUBA=log-secret")]
+    aruba.work(aruba_arguments())
+    aruba.work(aruba_arguments())
+
+    wlan = wlan_auth_helper()
+    wlan.RETURN_CHANNEL_SOCKET = path
+    for code in ("ok", "auth-failed-psk"):
+        wlan.report_run({"ssid": "Example", "psk": "log-secret"}, {
+            "result": "ok" if code == "ok" else "failed", "code": code,
+            "message": code, "timings": {"assoc_ms": 40}}, wlan.RunLog())
+
+
+def check_sensor_runs():
+    print("\n== measurements over the return channel ==")
+    with tempfile.TemporaryDirectory() as directory, return_channel_stub() as (path, stored):
+        exercise_sensor_logs(directory, path)
+        records = stored()
+        check("one record per actual attempt", len(records), 10)
+        check("credentials never reach disk", "log-secret" in json.dumps(records), False)
+        check("no device identifiers in diagnostics", "IMEI" in json.dumps(records), False)
+        client = load_module("sensor_log", os.path.join(directory, "sensor_log.py"))
+        secret = "example-value+word"
+        run = {"sensor": "iperf-throughput", "started": time.monotonic(),
+               "config": ["test.example"], "target": "test.example",
+               "result": "ok", "code": "ok", "channels": [],
+               "diagnostics": ["UIDARUBA=other-value", "example-value%2Bword",
+                               "https://user:other-value@example.test", "💻" * 5000],
+               "secrets": [secret], "details": {"endpoint": "user:other-value@host"}}
+        client.report(run)
+        buffered = stored()[-1]
+        check("encoded secrets and credential-bearing URLs are absent",
+              "value" in json.dumps(buffered), False)
+        check_true("oversized UTF-8 output fits the wire limit",
+                   len(json.dumps(buffered).encode()) < 65536)
+        check("changing credentials leaves the job key alone",
+              client.build_record(dict(run, secrets=["replacement"]))["job"],
+              buffered["job"])
+        channel = load_return_channel(directory)
+        buffer = channel.Buffer(os.path.join(directory, "isolated"))
+        for sensor in ("wlan-auth", "return-channel"):
+            line = json.dumps(channel_record(sensor=sensor)).encode()
+            reply = json.loads(channel.handle_line(buffer, line, privileged=False))
+            check("MPP cannot impersonate " + sensor, reply["ok"], False)
+        check("a rejected record is not buffered", buffer.pending(), False)
+        for sensor in sensor_names():
+            runs = [r for r in records if r["sensor"] == sensor]
+            check(sensor + ": one success and one failure",
+                  [r["result"] for r in runs], ["ok", "error"])
+            if len(runs) != 2:
+                continue
+            success, failure = runs
+            check(sensor + ": same job", success["job"], failure["job"])
+            check_true(sensor + ": failure code and stage",
+                       failure["code"] and failure["body"]["failure_stage"])
+            for record in runs:
+                body = record["body"]
+                check_true(sensor + ": versioned record and diagnostics",
+                           body["schema_version"] == 1 and body["diagnostics"]
+                           and body["duration_ms"] >= 0 and record["time"].endswith("Z"))
+            def readings(run):
+                return {(c["name"], c.get("target")): (c["value"], c["unit"])
+                        for c in run["body"]["channels"]}
+            values = readings(success)
+            partial = readings(failure)
+            if sensor == "link-quality":
+                check("a dead target has loss", values["loss", "Dead"], (100, "%"))
+                check("and no latency", ("latency", "Dead") in values, False)
+                check("the other target has jitter", values["jitter", "Good"], (1.5, "ms"))
+            elif sensor == "internet-speed":
+                check("server identity", success["body"]["server_id"], "123")
+                check("partial download", partial["download", None], (7000, "kbit/s"))
+                check("no placeholder upload", ("upload", None) in partial, False)
+            elif sensor == "iperf-throughput":
+                check("first direction survives", partial["throughput", "download"], (29990, "kbit/s"))
+                check("failed direction stays absent", ("throughput", "upload") in partial, False)
+                check_true("PRTG fallback has age", failure["body"]["fallback_age_seconds"] >= 0)
+            elif sensor == "aruba-uplink":
+                check("gateway jitter", values["jitter", "wired"], (0.35, "ms"))
+                check("LTE survives a later failure", partial["rsrp", "cellular"], (-99, "dBm"))
+                check("failed quality stays absent", ("jitter", "wired") in partial, False)
+
+        link = load_module("link", os.path.join(SENSOR_DIR, "link-quality", "script", "link-quality.py"))
+        link.LOG_CLIENT = os.path.join(directory, "sensor_log.py")
+        link.call_helper = lambda *_: {"result": "ok", "targets": LINK_RESULTS}
+        args = link_quality_arguments(target=["Good=192.0.2.1"])
+        os.unlink(path)
+        without_service = link.work(args)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stalled:
+            stalled.bind(path)
+            stalled.listen(1)
+            started = time.monotonic()
+            check("stalled service leaves PRTG intact", link.work(args), without_service)
+            check_true("bounded handoff", time.monotonic() - started < 2)
 
 
 if __name__ == "__main__":
@@ -4643,6 +4796,7 @@ if __name__ == "__main__":
     check_return_channel_delivery()
     check_return_channel_renewal()
     check_return_channel_units()
+    check_sensor_runs()
     if FAILURES:
         print("\n%d sensor check(s) failed." % FAILURES,
               file=sys.stderr)

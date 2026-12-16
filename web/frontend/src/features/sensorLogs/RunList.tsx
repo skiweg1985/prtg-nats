@@ -129,8 +129,8 @@ export function RunTable({
                   >
                     <ProbeSensorLink username={run.probe} sensor={run.sensor} />
                   </td>
-                  <td className="px-3 py-3 text-sm whitespace-nowrap">
-                    <Mono>{run.ssid ?? '—'}</Mono>
+                  <td className="max-w-64 px-3 py-3 text-sm break-words">
+                    <Mono>{networkOf(run) ?? '—'}</Mono>
                   </td>
                   <td className="px-3 py-3">
                     <ResultText result={run.result} />
@@ -200,7 +200,7 @@ function RunCards({ runs, showProbe }: { runs: SensorLogSummary[]; showProbe: bo
           </Link>
           <div className="text-ink-2 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-2 text-xs">
             {showProbe && <ProbeLink username={run.probe} />}
-            {run.ssid && <Mono>{run.ssid}</Mono>}
+            {networkOf(run) && <Mono className="break-all">{networkOf(run)}</Mono>}
             {showProbe && <ProbeSensorLink username={run.probe} sensor={run.sensor} />}
           </div>
         </li>
@@ -347,11 +347,19 @@ export interface Field {
   worded: (value: unknown) => boolean
 }
 
+const COMMON_FIELDS: Record<string, FieldInfo> = {
+  duration_ms: { label: 'sensorLogs.duration', unit: 'ms' },
+  diagnostics: { label: 'sensorLogs.diagnostics' },
+  failure_stage: { label: 'sensorLogs.failureStage' },
+  fallback_age_seconds: { label: 'sensorLogs.fallbackAge' },
+  target: { label: 'sensorLogs.columns.network' },
+}
+
 export function useFields(sensor: string | undefined): (key: string) => Field {
   const { t } = useTranslation()
   const fields = (sensor && FIELDS[sensor]) || {}
   return (key) => {
-    const info = fields[key] as FieldInfo | undefined
+    const info = fields[key] ?? COMMON_FIELDS[key]
     return {
       label: info ? t(info.label) : null,
       value: (value) => {
@@ -430,20 +438,44 @@ export function RecordBody({
   const label = useLabel(sensor)
   // An empty transcript or an empty group is a heading over nothing - a run
   // that stopped before DHCP has no DHCP output to show.
-  const entries = Object.entries(body).filter(([, value]) => !isEmptyBlock(value))
+  const channels = body.schema_version === 1 && Array.isArray(body.channels)
+    ? body.channels.filter(isGroup)
+    : null
+  const entries = Object.entries(body).filter(([key, value]) =>
+    !isEmptyBlock(value) && !(channels && ['channels', 'schema_version'].includes(key)),
+  )
   const scalars = entries.filter(([, value]) => isScalar(value))
   const groups = entries.filter(
     (entry): entry is [string, Record<string, unknown>] => isGroup(entry[1]),
   )
   const raw = entries.filter(([, value]) => !isScalar(value) && !isGroup(value))
 
-  if (entries.length === 0) {
+  if (entries.length === 0 && !channels?.length) {
     return <p className="text-ink-3 text-sm">{t('sensorLogs.noBody')}</p>
   }
 
   return (
     <div className="space-y-4">
       {scalars.length > 0 && <Values entries={scalars} field={field} />}
+      {channels && channels.length > 0 && (
+        <section className="space-y-1">
+          <h3 className="text-sm font-semibold">{t('sensorLogs.channels')}</h3>
+          <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs">
+            {channels.map(({ name, value, unit, target }, index) => (
+              <Fragment key={index}>
+                <dt className="text-ink-2 break-words">
+                  {typeof target === 'string' && `${target} · `}{show(name)}
+                </dt>
+                <dd className="text-ink text-right font-mono tabular-nums">
+                  {unit === 'bool' && typeof value === 'number'
+                    ? t(value ? 'sensorLogs.yes' : 'sensorLogs.no')
+                    : `${show(value)} ${show(unit)}`}
+                </dd>
+              </Fragment>
+            ))}
+          </dl>
+        </section>
+      )}
       {groups.map(([key, value]) => (
         <section key={key} className="space-y-1">
           <h3 className="text-sm font-semibold">{label(key)}</h3>
@@ -515,8 +547,9 @@ function Values({
  * Older records carry the SSID only in the body, and a header that says
  * "network —" above a body that names it reads like a fault.
  */
-export function networkOf(run: { ssid?: string | null; body?: Record<string, unknown> }) {
+export function networkOf(run: { ssid?: string | null; target?: string | null; body?: Record<string, unknown> }) {
   if (run.ssid) return run.ssid
-  const fromBody = run.body?.ssid
+  if (run.target) return run.target
+  const fromBody = run.body?.ssid ?? run.body?.target
   return typeof fromBody === 'string' && fromBody ? fromBody : null
 }

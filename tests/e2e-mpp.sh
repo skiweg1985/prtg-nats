@@ -761,6 +761,26 @@ check_contains "the record is stored under runtime/sensor-logs" \
 check "the password did not reach the platform" \
   "$(printf '%s' "${stored}" | grep -c 'e2e-not-a-secret-7f3a' || true)" "0"
 
+# No measurement helper is deployed yet. Its failed invocation must reach
+# the same authenticated channel from the unprivileged MPP account.
+docker cp "${PROJECT_DIR}/sensors/link-quality/script/link-quality.py" \
+  "${PROBE_CONTAINER}:/tmp/link-quality.py" >/dev/null
+service_user="$(docker exec "${PROBE_CONTAINER}" \
+  systemctl show prtg.mpprobe.service -p User --value)"
+check "the sensor runs without root" \
+  "$(docker exec -u "${service_user}" "${PROBE_CONTAINER}" id -u | grep -vc '^0$')" "1"
+printf '%s\n' '--target 192.0.2.1' | docker exec -i -u "${service_user}" \
+  "${PROBE_CONTAINER}" python3 /tmp/link-quality.py >/dev/null
+for _ in $(seq 1 30); do
+  link_run="$(platform_curl \
+    "https://${ADMIN_CONTAINER}/api/v1/sensor-logs?probe=${NATS_USER}&sensor=link-quality" |
+    json_field items.0.id)"
+  [[ -n "${link_run}" ]] && break
+  sleep 1
+done
+check "the MPP user's failed run reached the hub" \
+  "$(record_via_api "${link_run}" | json_field body.failure_stage)" "helper"
+
 # Broken on the probe the way an operator or a reinstall might leave it: the
 # service and its socket stopped, the certificate gone. The repair job decides
 # from what the probe reports, issues a new certificate and restarts both.

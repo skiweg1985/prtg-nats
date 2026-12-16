@@ -65,6 +65,7 @@ class SensorLogFilter:
     until: datetime
     probe: str | None = None
     sensor: str | None = None
+    job: str | None = None
     ssid: str | None = None
     # The configuration of a network the sensor names with --profile. Only
     # records of that variant; None leaves the variant out of the filter.
@@ -105,6 +106,8 @@ class SensorLogStream:
     segments: list[SensorLogSegment]
     # Older segments past the ones returned; reachable in the full log.
     more_segments: int
+    job: str | None = None
+    target: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +155,7 @@ class TimelineStream:
     # The helper's label of the configuration behind the newest run, so a
     # page can tell whether that configuration is still on the probe.
     last_job: str | None = None
+    target: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +227,7 @@ def summary_of(entry: dict[str, Any]) -> dict[str, Any]:
     summary = {key: value for key, value in entry.items() if key != "body"}
     summary["ssid"] = _body_text(entry, "ssid")
     summary["variant"] = variant_of(entry)
+    summary["target"] = _body_text(entry, "target")
     return summary
 
 
@@ -241,8 +246,13 @@ def _body_text(entry: dict[str, Any], key: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-# What a timeline row is: one sensor, one network, one variant.
-StreamKey = tuple[str, str | None, str | None]
+StreamKey = tuple[str, str | None, str | None, str | None]
+
+
+def stream_job(item: dict[str, Any]) -> str | None:
+    # Keep historical WLAN rows and their hidden keys across helper upgrades.
+    # An automatic speed test, in contrast, follows its job across servers.
+    return item.get("job") if item.get("target") and not item.get("ssid") else None
 
 
 def stream_key(item: dict[str, Any]) -> StreamKey:
@@ -251,7 +261,12 @@ def stream_key(item: dict[str, Any]) -> StreamKey:
     Runs without a variant stay in the network's plain row, which is where
     every run went before the variant was recorded.
     """
-    return (str(item.get("sensor")), item.get("ssid"), item.get("variant"))
+    return (
+        str(item.get("sensor")),
+        item.get("ssid"),
+        item.get("variant"),
+        stream_job(item),
+    )
 
 
 def stream_name(key: StreamKey) -> str:
@@ -261,7 +276,8 @@ def stream_name(key: StreamKey) -> str:
     hidden row is stored under it. Spelled as JSON so a network or variant
     name holding any character still makes exactly one key.
     """
-    return json.dumps([key[1], key[2]], ensure_ascii=False, separators=(",", ":"))
+    parts = key[1:] if key[3] else key[1:3]
+    return json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
 
 
 def _run_order(item: Mapping[str, Any]) -> tuple[datetime, str]:
@@ -339,6 +355,8 @@ class SensorLogStore:
                     continue
                 if filters.result and entry.get("result") != filters.result:
                     continue
+                if filters.job and entry.get("job") != filters.job:
+                    continue
                 body = entry.get("body")
                 if filters.ssid and not (
                     isinstance(body, dict) and body.get("ssid") == filters.ssid
@@ -365,13 +383,13 @@ class SensorLogStore:
         page does not have to download a day of runs to show a dozen lines.
         """
         page = self.query(filters, limit=sys.maxsize)
-        grouped: dict[tuple[str, str | None], list[dict[str, Any]]] = {}
+        grouped: dict[tuple[str, str | None, str | None], list[dict[str, Any]]] = {}
         for item in page.items:
-            key = (str(item.get("sensor")), item.get("ssid"))
+            key = (str(item.get("sensor")), item.get("ssid"), stream_job(item))
             grouped.setdefault(key, []).append(item)
 
         out: list[SensorLogStream] = []
-        for (sensor, ssid), items in grouped.items():
+        for (sensor, ssid, job), items in grouped.items():
             folded: list[SensorLogSegment] = []
             results: dict[str, int] = {}
             for item in items:
@@ -398,6 +416,8 @@ class SensorLogStore:
                 SensorLogStream(
                     sensor=sensor,
                     ssid=ssid,
+                    job=job,
+                    target=items[0].get("target"),
                     total=len(items),
                     results=results,
                     segments=folded[:segments],
@@ -439,8 +459,9 @@ class SensorLogStore:
             grouped.setdefault(stream_key(item), []).append(item)
 
         out: list[TimelineStream] = []
-        usual: dict[StreamKey, float] = {}
-        for (sensor, ssid, variant), newest_first in grouped.items():
+        usual: dict[tuple[str, str], float] = {}
+        for key, newest_first in grouped.items():
+            sensor, ssid, variant, _ = key
             runs = list(reversed(newest_first))
             oks = [0] * count
             errors = [0] * count
@@ -535,7 +556,8 @@ class SensorLogStore:
             out.append(
                 TimelineStream(
                     sensor=sensor,
-                    key=stream_name((sensor, ssid, variant)),
+                    key=stream_name(key),
+                    target=newest_first[0].get("target"),
                     ssid=ssid,
                     ok=ok,
                     error=error,
@@ -550,7 +572,7 @@ class SensorLogStore:
                     last_job=job if isinstance(job, str) and job else None,
                 )
             )
-            usual[(sensor, ssid, variant)] = gaps[len(gaps) // 2] if gaps else 0.0
+            usual[(sensor, stream_name(key))] = gaps[len(gaps) // 2] if gaps else 0.0
 
         # Ended is judged against the sensor's other networks, not the
         # clock: a probe that went offline stops every network at once, and
@@ -564,7 +586,7 @@ class SensorLogStore:
         judged = []
         for stream in out:
             gap = max(
-                usual[(stream.sensor, stream.ssid, stream.variant)],
+                usual[(stream.sensor, stream.key)],
                 ENDED_MINIMUM_GAP,
             )
             ended = bool(
@@ -574,7 +596,12 @@ class SensorLogStore:
             )
             judged.append(replace(stream, ended=ended))
         judged.sort(
-            key=lambda stream: (stream.sensor, stream.ssid or "", stream.variant or "")
+            key=lambda stream: (
+                stream.sensor,
+                stream.ssid or stream.target or "",
+                stream.variant or "",
+                stream.key,
+            )
         )
         return first, judged
 

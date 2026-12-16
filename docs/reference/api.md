@@ -1,7 +1,7 @@
 ---
 title: REST API
 role: developer
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # REST API
@@ -1088,6 +1088,7 @@ timeline row needs `sensor.configure`.
 | --- | --- |
 | `probe` | the probe's NATS account |
 | `sensor` | the sensor name, e.g. `wlan-auth` |
+| `job` | exact measurement job label from the list, up to 64 characters; combine with `probe` and `sensor` |
 | `ssid` | the network the run was about, from the body |
 | `variant` | the variant the run was measured with - `profile` in the body |
 | `result` | `ok`, `error` or `gap` |
@@ -1117,7 +1118,14 @@ of the record, and the `ssid` and the `variant` (`profile`) from its body;
 
 `result` is `gap` for a record the probe wrote when its buffer was full and it
 had to drop older records; its body names the time range and how many were
-lost. The detail adds `body`, whose content depends on the sensor.
+lost. The list, live events and detail include the readable `target` when
+the sensor recorded one. The detail adds `body`, including the versioned
+[measurements and diagnostics](../guides/deploy-sensors.md#measurement-body-version-1).
+For example, take `job` from a failed run, list the same probe, sensor and
+job with `result=ok`, then request each run by ID to compare channel values.
+The four non-WLAN sensors have a timeline row per measurement job. Stepping
+between runs stays in that row. WLAN rows still follow SSID and variant,
+including records written before the common body format.
 
 `GET /sensor-logs/streams?probe=` folds one probe's runs into segments. A sensor that
 runs every minute writes over a thousand records a day; listed one by one they

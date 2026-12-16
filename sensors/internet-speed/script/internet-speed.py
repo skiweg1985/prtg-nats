@@ -30,6 +30,7 @@ import argparse
 import fcntl
 import json
 import os
+import runpy
 import shlex
 import signal
 import socket
@@ -813,7 +814,11 @@ def run_measurement(speedtest, args: dict[str, Any],
     def remaining():
         return budget - (time.monotonic() - started)
 
+    run = args.get("_run", {})
+    run["stage"] = "server-selection"
     tester = select_server(speedtest, args, socket_timeout)
+    run["tester"] = tester
+    run["stage"] = "download"
 
     if remaining() <= 0:
         raise Failed("timeout", "The time budget ran out before the download.")
@@ -823,6 +828,7 @@ def run_measurement(speedtest, args: dict[str, Any],
         raise Failed("download-failed",
                      "The download measurement did not finish.") from None
 
+    run["stage"] = "upload"
     if remaining() <= 0:
         raise Failed("timeout", "The time budget ran out before the upload.")
     try:
@@ -834,7 +840,9 @@ def run_measurement(speedtest, args: dict[str, Any],
         raise Failed("upload-failed",
                      "The upload measurement did not finish.") from None
 
+    run["stage"] = "latency"
     results = tester.results.dict()
+    run["results"] = results
     server = results.get("server") or {}
 
     jitter_ms = None
@@ -1067,6 +1075,43 @@ def self_check(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+LOG_CLIENT = "/usr/local/lib/prtg-nats/sensor_log.py"
+
+
+def report_speed(run, measurement):
+    # speedtest-cli starts both rates at zero. Only a completed stage owns
+    # a reading; a failed upload can still leave a real download and ping.
+    results = run.get("results")
+    if results is None and "tester" in run:
+        try:
+            results = run["tester"].results.dict()
+        except Exception:
+            # A broken tool may not even have created its result object.
+            results = {}
+    server = (results or {}).get("server") or {}
+    label = measurement.get("server") or (describe_server(server) if server else None)
+    server_id = measurement.get("server_id", server.get("id"))
+    if server_id is not None and str(server_id).isdecimal():
+        run["details"]["server_id"] = str(server_id)
+    if label:
+        run["details"]["server"] = label
+        run["diagnostics"].append("Server: %s" % label)
+    for direction in ("download", "upload"):
+        rate = measurement.get(direction + "_kbit")
+        if results is not None:
+            raw = results.get(direction)
+            complete = run["stage"] == "latency" or (
+                direction == "download" and run["stage"] == "upload")
+            rate = raw / 1000 if complete and isinstance(raw, (int, float)) else None
+        run["channels"].append((direction, rate, "kbit/s", None))
+    ping = measurement.get("ping_ms", (results or {}).get("ping"))
+    if plausible_ping(ping):
+        run["channels"].append(("latency", ping, "ms", None))
+    run["channels"].extend([("jitter", measurement.get("jitter_ms"), "ms", None),
+                            ("same_server", measurement.get("same_server"), "bool", None)])
+    runpy.run_path(LOG_CLIENT)["report"](run)
+
+
 def work(args: dict[str, Any]):
     if args["self_check"]:
         return self_check(args)
@@ -1101,13 +1146,26 @@ def work(args: dict[str, Any]):
             if cached is not None:
                 return present(cached, cached["age_seconds"], args)
         previous = read_cache(path, None)
+        run = {"sensor": "internet-speed", "started": time.monotonic(),
+               "config": [args["server"], args["source"], args["mode"], args["no_secure"]],
+               "target": str(args["server"] or "auto"), "stage": "setup",
+               "details": {}, "channels": [], "diagnostics": []}
+        measurement = {}
         try:
-            measurement = measure(args)
+            measurement = measure(dict(args, _run=run))
+            measurement["same_server"] = same_server(previous, measurement)
+            result = present(measurement, 0, args)
+            run.update(code="ok", result="ok", summary=result["message"])
         except Failed as failure:
+            run.update(code=failure.code, summary=failure.message)
             return failure_result(failure.code, failure.message, args)
-        measurement["same_server"] = same_server(previous, measurement)
+        finally:
+            try:
+                report_speed(run, measurement)
+            except Exception:
+                pass  # A missing or stalled return channel costs only the log.
         write_cache(path, measurement)
-        return present(measurement, 0, args)
+        return result
     finally:
         release_lock(lock)
 

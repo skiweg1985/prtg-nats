@@ -162,7 +162,8 @@ FIELD_SEPARATOR = "\t"
 # arguments.
 # Version 29 lets mpp-migrate prepare a legacy overlay for the hub's core
 # address, and reports the kernel path for the successful adapter transport.
-CURRENT_HELPER_VERSION = 29
+# Version 30 installs the sensor log client and admits the MPP service user.
+CURRENT_HELPER_VERSION = 30
 CONFIG_RECOVERY_VERSION = 26
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
