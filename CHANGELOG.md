@@ -3,6 +3,19 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.8 - test version (2026-12-16)
+
+This test version on `dev` adds `site-check`. A single Script v2 sensor now
+compares local, corporate and internet connectivity with DNS, HTTPS and
+probe health across 23 channels. Create the `default` variant once and
+leave the PRTG parameters empty. The rollout dialog supplies the lookup
+file to install on the PRTG core. Select a 60-second scanning interval.
+
+Rollout upgrades the probe helper to version 31. Refresh the return channel
+on existing probes to receive the new sensor's logs. No database migration
+is required. To roll back, remove the new sensor and restore the previous
+tag.
+
 ## 0.2.0-dev.7 - test version (2026-12-16)
 
 This test version on `dev` brings all five sensors into the sensor log and
