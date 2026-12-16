@@ -5,8 +5,8 @@ let you compare a slow application with the network and the probe itself.
 
 ## Set up
 
-1. In the web platform open **Sensors**, select `site-check` and create the
-   `default` variant. Enter two different internal IP addresses with TCP
+1. In the web platform open **Sensors**, select `site-check` and open
+   **Settings** to configure `default`. Enter two internal IP addresses with TCP
    ports, an internal DNS name and a small HTTPS page without a login. Check
    the public references and save. You can leave the probe selection empty.
 2. Deploy to one or more probes. The rollout sends `default` even on the
@@ -59,7 +59,9 @@ DNS and 8 for HTTPS. Warning limits apply at or above the configured value.
 | DNS (ms) | n/a | 500 | 500 |
 | HTTPS (ms) | n/a | 2000 | 2000 |
 
-Use the profile to change these for the fleet. To override just one PRTG
+Reopen **Settings** to change the targets or limits. Saving sends the
+profile to the selected probes. The next scan reads the updated file.
+To override just one PRTG
 object, pass `--warn INTERNAL_TCP=400 --warn INTERNET_HTTPS=2500`. Use the
 profile field name without `WARN_`. Zero disables a performance limit.
 Availability checks still apply.

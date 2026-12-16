@@ -2299,7 +2299,9 @@
     }
   },
   "siteCheck": {
-    "profile": "Lege die Variante default einmal an. Beim Rollout erhält jede Probe diese Einstellungen.",
+    "settings": "Einstellungen",
+    "targets": "Messziele und Grenzwerte",
+    "profile": "Beim Rollout erhält jede Probe die Standardeinstellungen. Änderungen werden beim Speichern an die ausgewählten Probes gesendet.",
     "empty": "Parameterfeld in PRTG leer lassen",
     "configure": "Zuerst die Variante default einrichten",
     "download": "PRTG-Lookup herunterladen",

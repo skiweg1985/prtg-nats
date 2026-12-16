@@ -83,15 +83,27 @@ export function SensorVariants({
 
   if (!supported || !schema) return null
   if (error) return <ErrorDetails error={error} onRetry={() => void refetch()} />
+  const siteCheck = sensorName === 'site-check'
+  const hasDefault = data?.some((variant) => variant.name === 'default')
 
   return (
     <Card
-      title={t('sensors.variants.title')}
+      title={siteCheck ? t('siteCheck.settings') : t('sensors.variants.title')}
       action={
         <PermissionGate permission="sensor.configure">
-          <Button size="sm" icon={Plus} onClick={() => setCreating(true)}>
-            {t('sensors.variants.add')}
+          <Button
+            size="sm"
+            disabled={siteCheck && isLoading}
+            icon={siteCheck && hasDefault ? Pencil : Plus}
+            onClick={() => siteCheck && hasDefault ? setEditing('default') : setCreating(true)}
+          >
+            {siteCheck ? t('siteCheck.settings') : t('sensors.variants.add')}
           </Button>
+          {siteCheck && hasDefault && (
+            <Button size="sm" variant="ghost" icon={Plus} onClick={() => setCreating(true)}>
+              {t('sensors.variants.add')}
+            </Button>
+          )}
         </PermissionGate>
       }
     >
@@ -222,6 +234,7 @@ export function SensorVariants({
           sensorName={sensorName}
           schema={schema}
           existing={editing}
+          initialDefault={siteCheck && !hasDefault}
           onClose={() => {
             setCreating(false)
             setEditing(null)
@@ -236,24 +249,28 @@ function VariantDialog({
   sensorName,
   schema,
   existing,
+  initialDefault,
   onClose,
 }: {
   sensorName: string
   schema: ParameterSchema
   existing: string | null
+  initialDefault: boolean
   onClose: () => void
 }) {
   const { t } = useTranslation()
   const { nameOfProbe } = useProbeNames()
   const navigate = useNavigate()
-  const { data: probes } = useProbes()
-  const { data: stored, isLoading } = useSensorProfile(
+  const { data: probes, isLoading: loadingProbes, error: probeError } = useProbes()
+  const { data: stored, isLoading, error: profileError } = useSensorProfile(
     sensorName,
     existing ?? undefined,
   )
   const write = useWriteSensorProfile(sensorName)
 
-  const [name, setName] = useState(existing ?? (sensorName === 'site-check' ? 'default' : ''))
+  const [name, setName] = useState(existing ?? (initialDefault ? 'default' : ''))
+  const standard = sensorName === 'site-check' && (initialDefault || existing === 'default')
+  const loadError = profileError ?? (standard ? probeError : null)
   const [values, setValues] = useState<Record<string, string>>(() =>
     existing || sensorName !== 'site-check' ? {} : Object.fromEntries(
       schema.settings.filter((field) => field.default != null).map((field) => [field.name, String(field.default)]),
@@ -269,15 +286,13 @@ function VariantDialog({
     if (Object.keys(values).length === 0 && Object.keys(stored.values).length > 0) {
       setValues(stored.values)
     }
-    if (selected === null) {
-      const ids = (probes ?? [])
-        .filter((probe) => stored.probes.includes(probe.nats_username))
-        .map((probe) => probe.id)
-      setSelected(new Set(ids))
-    }
   }
 
-  const chosen = selected ?? new Set<string>()
+  const chosen = selected ?? new Set(
+    (probes ?? [])
+      .filter((probe) => stored?.probes.includes(probe.nats_username))
+      .map((probe) => probe.id),
+  )
   const nameIsValid = NAME_PATTERN.test(name)
 
   /**
@@ -389,18 +404,20 @@ function VariantDialog({
   return (
     <Dialog
       title={
-        existing
+        standard ? t('siteCheck.settings') : existing
           ? t('sensors.variants.editTitle', { name: existing })
           : t('sensors.variants.addTitle')
       }
       onClose={onClose}
       size="lg"
     >
-      {existing && isLoading ? (
+      {loadError ? (
+        <ErrorDetails error={loadError} />
+      ) : (existing && isLoading) || (standard && loadingProbes) ? (
         <Skeleton className="h-48" />
       ) : (
         <div className="space-y-4">
-          <Field
+          {!standard && <Field
             label={t('sensors.variants.name')}
             hint={t('sensors.variants.nameHint')}
             error={
@@ -413,10 +430,10 @@ function VariantDialog({
               placeholder="standort-nord"
               onChange={(event) => setName(event.target.value)}
             />
-          </Field>
+          </Field>}
 
           {visibleSettings.length > 0 && (
-            <FieldGroup title={t('sensors.variants.settings')}>
+            <FieldGroup title={standard ? t('siteCheck.targets') : t('sensors.variants.settings')}>
               {visibleSettings.map((field) => (
                 <ProfileInput
                   key={field.name}

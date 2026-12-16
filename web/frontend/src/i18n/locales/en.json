@@ -2299,7 +2299,9 @@
     }
   },
   "siteCheck": {
-    "profile": "Create the default variant once. Each probe receives these settings during rollout.",
+    "settings": "Settings",
+    "targets": "Test targets and thresholds",
+    "profile": "Each probe receives the default settings during rollout. Saving sends changes to the selected probes.",
     "empty": "Leave the PRTG parameters blank",
     "configure": "Set up the default variant first",
     "download": "Download PRTG lookup",
