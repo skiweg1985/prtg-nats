@@ -51,6 +51,11 @@
       "default": 200
     },
     {
+      "name": "INTERNAL_SKIP_TLS_VERIFY",
+      "type": "boolean",
+      "description": "Skip certificate and hostname verification for the internal HTTPS target only. Use for temporary tests."
+    },
+    {
       "name": "INTERNET_PRIMARY",
       "type": "string",
       "description": "IP address and TCP port, e.g. 192.0.2.1:443.",
@@ -79,6 +84,11 @@
       "type": "integer",
       "description": "Expected status without following redirects.",
       "default": 200
+    },
+    {
+      "name": "INTERNET_SKIP_TLS_VERIFY",
+      "type": "boolean",
+      "description": "Skip certificate and hostname verification for the internet HTTPS target only. Use for temporary tests."
     },
     {
       "name": "NETWORK_TIMEOUT",

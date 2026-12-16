@@ -151,16 +151,34 @@ it('sends edited site settings to the assigned probe without changing PRTG param
     }),
   )
   wrap('site-check', {
-    ...SCHEMA, settings: [{ name: 'WARN_INTERNAL_TCP', type: 'integer', default: 300 }], credentials: [], files: [],
+    ...SCHEMA,
+    settings: [
+      { name: 'WARN_INTERNAL_TCP', type: 'integer', default: 300 },
+      { name: 'INTERNAL_SKIP_TLS_VERIFY', type: 'boolean' },
+      { name: 'INTERNET_SKIP_TLS_VERIFY', type: 'boolean' },
+    ],
+    credentials: [],
+    files: [],
   })
   await screen.findByText('default')
   await user.click(await screen.findByRole('button', { name: 'Settings' }))
   const limit = await screen.findByDisplayValue('300')
   await user.clear(limit)
   await user.type(limit, '420')
+  const internal = screen.getByRole('checkbox', { name: /ignore the internal target/i })
+  const internet = screen.getByRole('checkbox', { name: /ignore the internet target/i })
+  expect(internal).not.toBeChecked()
+  expect(internet).not.toBeChecked()
+  await user.click(internet)
+  expect(screen.getByText(/response from the wrong server/i)).toBeInTheDocument()
+  await user.click(internet)
+  expect(screen.queryByText(/response from the wrong server/i)).not.toBeInTheDocument()
+  await user.click(internal)
+  expect(internet).not.toBeChecked()
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(requests[0]?.body).toMatchObject({
-    values: { WARN_INTERNAL_TCP: '420' }, probes: ['p1'],
+    values: { WARN_INTERNAL_TCP: '420', INTERNAL_SKIP_TLS_VERIFY: 'true', INTERNET_SKIP_TLS_VERIFY: '' },
+    probes: ['p1'],
   }))
 })
 

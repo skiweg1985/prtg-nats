@@ -229,12 +229,24 @@ async def test_site_check_rollout_supplies_the_default_profile(
     }
     saved = await client.put(url, json={"values": values})
     assert saved.status_code == 202, saved.text
-    values["INTERNAL_URL"] = "http://service.example/"
-    rejected = await client.put(url, json={"values": values})
-    assert rejected.is_error
+    stored = (await client.get(url)).json()["values"]
+    assert stored["WARN_INTERNAL_TCP"] == "300"
+    assert "INTERNAL_SKIP_TLS_VERIFY" not in stored
+    assert "INTERNET_SKIP_TLS_VERIFY" not in stored
+    values["INTERNAL_SKIP_TLS_VERIFY"] = "true"
+    saved = await client.put(url, json={"values": values})
+    assert saved.status_code == 202, saved.text
+    for invalid in (
+        {"INTERNAL_URL": "http://service.example/"},
+        {"INTERNAL_SKIP_TLS_VERIFY": "typo"},
+        {"INTERNET_SKIP_TLS_VERIFY": "2"},
+    ):
+        rejected = await client.put(url, json={"values": values | invalid})
+        assert rejected.is_error
     stored = (await client.get(url)).json()["values"]
     assert stored["INTERNAL_URL"] == "https://service.example/"
-    assert stored["WARN_INTERNAL_TCP"] == "300"
+    assert stored["INTERNAL_SKIP_TLS_VERIFY"] == "true"
+    assert "INTERNET_SKIP_TLS_VERIFY" not in stored
     runner = build_runner(settings, transport)
     await drain(runner)
     created = await client.post(
@@ -245,7 +257,17 @@ async def test_site_check_rollout_supplies_the_default_profile(
     await drain(runner)
     commands = transport.commands()
     assert commands.index("sensor-commit") < commands.index("sensor-write-profile")
+    profile = transport.calls[commands.index("sensor-write-profile")][1].payload
+    assert profile and "INTERNAL_SKIP_TLS_VERIFY=true\n" in profile
+    assert "INTERNET_SKIP_TLS_VERIFY" not in profile
     assert (await client.get(url)).json()["probes"] == ["mpp-berlin-01"]
+
+    values["INTERNAL_SKIP_TLS_VERIFY"] = ""
+    saved = await client.put(url, json={"values": values, "probes": [probe_id]})
+    assert saved.status_code == 202, saved.text
+    await drain(runner)
+    assert transport.commands().count("sensor-write-profile") == 2
+    assert "INTERNAL_SKIP_TLS_VERIFY" not in (await client.get(url)).json()["values"]
 
 
 async def test_a_sensor_rollout_drives_the_helper_transaction(

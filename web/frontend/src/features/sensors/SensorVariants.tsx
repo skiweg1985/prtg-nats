@@ -17,6 +17,7 @@ import { ErrorDetails } from '@/components/ui/ErrorDetails'
 import {
   ActionMenu,
   Badge,
+  Banner,
   Button,
   Card,
   CheckboxField,
@@ -629,15 +630,25 @@ function ProfileInput({
   // A switch carries its own label, so it does not go through Field: a
   // checkbox under a heading of its own reads as a second, nameless control.
   if (field.type === 'boolean') {
-    return (
+    const checked = isSwitchedOn(value)
+    const checkbox = (
       <CheckboxField
         label={fieldLabel(t, field, sensorName)}
         technicalName={keyName(field)}
         hint={hintOf(t, field, sensorName)}
-        checked={isSwitchedOn(value)}
+        checked={checked}
         onChange={(checked) => onChange(checked ? 'true' : '')}
       />
     )
+    if (sensorName === 'site-check' && field.name.endsWith('_SKIP_TLS_VERIFY')) {
+      return (
+        <div className="space-y-2">
+          {checkbox}
+          {checked && <Banner tone="warn">{t('siteCheck.unverifiedTarget')}</Banner>}
+        </div>
+      )
+    }
+    return checkbox
   }
   return (
     <Field
