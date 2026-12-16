@@ -21,6 +21,42 @@
   ],
   "settings": [
     {
+      "name": "LAN_TCP_TARGET",
+      "type": "choice",
+      "description": "Connect to the default gateway, a directly connected DNS server or a specified IPv4 address.",
+      "choices": [
+        "gateway",
+        "dns",
+        "custom"
+      ],
+      "default": "gateway"
+    },
+    {
+      "name": "LAN_TCP_PORT",
+      "type": "integer",
+      "description": "TCP port from 1 to 65535. Defaults to 443 for the gateway and custom targets, 53 for local DNS.",
+      "default": 443
+    },
+    {
+      "name": "LAN_TCP_MISSING",
+      "type": "choice",
+      "description": "Skip or warn if no target is found. Failed connections always warn.",
+      "choices": [
+        "skip",
+        "warn"
+      ],
+      "default": "skip"
+    },
+    {
+      "name": "LAN_TCP_IP",
+      "type": "string",
+      "description": "IPv4 address of the local service, without the port.",
+      "groups": [
+        "custom"
+      ],
+      "required": true
+    },
+    {
       "name": "INTERNAL_PRIMARY",
       "type": "string",
       "description": "IP address and TCP port, e.g. 192.0.2.1:443.",

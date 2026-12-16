@@ -26,7 +26,7 @@ let you compare a slow application with the network and the probe itself.
 
 | Channels | Measurements |
 | --- | --- |
-| 10-13 | LAN status, gateway ping, loss, local DNS TCP connection |
+| 10-13 | LAN status, gateway ping, loss, LAN TCP connection |
 | 14-17 | Corporate status, primary ping, loss and TCP connection |
 | 18-21 | Internet status, primary ping, loss and TCP connection |
 | 22-24 | DNS status and two system resolver times |
@@ -35,9 +35,8 @@ let you compare a slow application with the network and the probe itself.
 
 The probe sends five pings per target. The two remote areas each use a
 second IP for confirmation. Both targets affect status, but only the primary
-feeds the graphs. The sensor checks TCP port 53 only for an IPv4 resolver
-directly on the default gateway's LAN. It skips loopback stubs. A numerical
-value of `-1` means no sample. Exclude it from averages.
+feeds the graphs. A numerical value of `-1` means no sample. Exclude it from
+averages.
 
 Both TCP connections in one remote area failing turns that area red even
 when ping replies. Both DNS names failing turns DNS red. Partial failures,
@@ -48,15 +47,35 @@ of 80 C or more warn. The sensor logs individual readings and errors through
 the return channel. It needs `getent` and `curl`; rollout installs missing
 curl and supplies an independent instance of the link-quality ICMP helper.
 
+## Choose the LAN TCP target
+
+Deploy sensor version 3 to the probes after updating the platform. This
+version connects to the probe's IPv4 default gateway on TCP port 443 even
+for existing profiles. It measures the TCP connection time without a TLS
+handshake or HTTP request. LAN ping always checks the gateway.
+
+Under **Settings**, open **Targets** and find **Local network**. If the
+gateway does not accept TCP connections on port 443, choose another port
+or enter the IPv4 address of a known local service. To keep the previous
+test, select **Local DNS server** and port 53. This mode only considers
+directly connected IPv4 resolvers on the gateway interface and ignores
+loopback addresses.
+
+If the probe cannot find an automatic target, **Skip** keeps the ping
+result and logs the reason. Choose **Warn** to flag the missing target
+in PRTG. A refused connection or timeout always warns. The log shows the
+address and port when a connection was attempted. Channel 13 reports
+`-1` for both skipped and failed attempts.
+
 ## Diagnose HTTPS failures
 
 The PRTG message and sensor log identify the affected target. For a
 certificate error, check the probe clock, the hostname in the URL and the
 certificate chain served to the probe. For an unexpected HTTP response,
-compare the reported status with the expected one. The sensor log also
-explains when the probe skipped LAN TCP because it found no local resolver.
+compare the reported status with the expected one.
 
-To test a service before the probe trusts its CA, deploy sensor version 2.
+To test a service before the probe trusts its CA, use sensor version 2
+or later.
 Open **Settings** for the variant. Under **Targets**, select **Ignore the
 internal target's certificate** or **Ignore the internet target's
 certificate** and save to the selected probes. No change to PRTG parameters

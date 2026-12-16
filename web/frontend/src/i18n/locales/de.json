@@ -2299,6 +2299,7 @@
     }
   },
   "siteCheck": {
+    "localNetwork": "Lokales Netzwerk",
     "settings": "Einstellungen",
     "targets": "Messziele",
     "unverifiedTarget": "Nur für vorübergehende Tests. Auch eine Antwort vom falschen Server kann als Erfolg zählen.",
@@ -2358,6 +2359,31 @@
       "warn": {
         "label": "Warngrenze",
         "hint": "Beispiel: INTERNAL_TCP=250. Mit 0 schaltest du die Grenze aus. Mehrfach verwendbar."
+      },
+      "lan_tcp_target": {
+        "label": "TCP-Ziel",
+        "hint": "Der Ping prüft immer das Standardgateway. Für TCP kannst du ein anderes Ziel wählen.",
+        "choices": {
+          "gateway": "Standardgateway",
+          "dns": "Lokaler DNS-Server",
+          "custom": "Eigene IPv4-Adresse"
+        }
+      },
+      "lan_tcp_port": {
+        "label": "TCP-Port",
+        "hint": "Gib einen Port von 1 bis 65535 ein. Die Vorgabe ist 443, für den lokalen DNS-Server 53. Die Probe misst nur den TCP-Verbindungsaufbau."
+      },
+      "lan_tcp_missing": {
+        "label": "Bei fehlendem Ziel",
+        "hint": "Gilt, wenn die Probe kein Ziel ermitteln kann. Lehnt das Ziel die Verbindung ab oder läuft die Zeit ab, warnt die Probe immer.",
+        "choices": {
+          "skip": "Überspringen",
+          "warn": "Warnen"
+        }
+      },
+      "lan_tcp_ip": {
+        "label": "IPv4-Adresse",
+        "hint": "Gib die IPv4-Adresse des lokalen Dienstes ohne Port ein."
       },
       "internal_primary": {
         "label": "Firmennetz: Hauptziel",

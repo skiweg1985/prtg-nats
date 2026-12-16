@@ -4625,6 +4625,69 @@ def check_return_channel_units():
           in source, True)
 
 
+def check_site_lan(site, args, routes):
+    profile = site.PROFILES / "default.env"
+    original = profile.read_text()
+    legacy = "".join(line for line in original.splitlines(True) if not line.startswith("LAN_TCP_"))
+
+    def config(extra=""):
+        profile.write_text(legacy + extra)
+        return site.configuration(args)
+
+    def lan(cfg):
+        data = site.measure(cfg)
+        channels, notes = site.present(cfg, data)
+        values = {c["id"]: c["value"] for c in channels}
+        return values[10], values[13], notes
+
+    cfg = config()
+    check("old profiles select the gateway even with a local DNS server",
+          site.detect_targets(routes, "nameserver 192.0.2.53", cfg),
+          ("192.0.2.1", ("192.0.2.1", 443)))
+    with patch.object(site, "tcp", return_value=7) as tcp:
+        check("old profiles measure LAN TCP", lan(cfg)[:2], (site.OK, 7))
+        tcp.assert_any_call(("192.0.2.1", 443), cfg["NETWORK_TIMEOUT"])
+    with patch.object(site, "optional_text", return_value=""):
+        check("no default route skips LAN", lan(cfg)[:2], (site.SKIP, -1))
+        state, value, notes = lan(config("LAN_TCP_MISSING=warn\n"))
+        check("missing gateway warns when requested", (state, value), (site.WARN, -1))
+        check_true("missing gateway explained", any("No IPv4 default gateway" in s for s in notes))
+
+    dns = config("LAN_TCP_TARGET=dns\n")
+    check("only direct LAN DNS accepts the TCP test",
+          site.detect_targets(routes, "nameserver 127.0.0.53\nnameserver 192.0.2.53", dns),
+          ("192.0.2.1", ("192.0.2.53", 53)))
+    check("remote DNS is skipped without affecting ping", lan(dns)[:2], (site.OK, -1))
+    state, value, notes = lan(dict(dns, LAN_TCP_MISSING="warn"))
+    check("warn for missing local DNS", (state, value), (site.WARN, -1))
+    check_true("missing local DNS explained", any("No IPv4 DNS" in s for s in notes))
+
+    custom = config("LAN_TCP_TARGET=custom\nLAN_TCP_IP=192.0.2.33\nLAN_TCP_PORT=8443\n")
+    check("custom address leaves gateway ping alone",
+          site.detect_targets(routes, "", custom), ("192.0.2.1", ("192.0.2.33", 8443)))
+    check("custom target works without default route",
+          site.detect_targets("", "", custom), (None, ("192.0.2.33", 8443)))
+
+    def refused(endpoint, timeout):
+        if endpoint == ("192.0.2.33", 8443):
+            raise ConnectionRefusedError
+        return 12
+    with patch.object(site, "tcp", side_effect=refused):
+        state, value, notes = lan(custom)
+        check("refused LAN TCP always warns", (state, value), (site.WARN, -1))
+        check_true("refusal identifies the target", "LAN TCP: Connection refused (192.0.2.33:8443)" in notes)
+    for invalid in ("LAN_TCP_TARGET=typo", "LAN_TCP_TARGET=custom",
+                    "LAN_TCP_TARGET=custom\nLAN_TCP_IP=127.0.0.1",
+                    "LAN_TCP_PORT=65536", "LAN_TCP_PORT=0", "LAN_TCP_MISSING=typo"):
+        try:
+            config(invalid)
+        except ValueError as error:
+            check_true("reject invalid LAN settings", "LAN_TCP" in str(error))
+        else:
+            check_true("reject invalid LAN settings", False)
+    profile.write_text(original)
+
+
 def check_site_https(site, args):
     profile = site.PROFILES / "default.env"
     original = profile.read_text()
@@ -4728,9 +4791,6 @@ def exercise_sensor_logs(directory, path):
     routes = ("Iface Destination Gateway Flags Ref Use Metric Mask\n"
               "eth0 00000000 010200C0 0003 0 0 1 00000000\n"
               "eth0 000200C0 00000000 0001 0 0 1 00FFFFFF\n")
-    check("only direct LAN DNS accepts the TCP test",
-          site.detect_targets(routes, "nameserver 127.0.0.53\nnameserver 192.0.2.53"),
-          ("192.0.2.1", ("192.0.2.53", 53)))
     site.optional_text = lambda path: routes if path.endswith("route") else "nameserver 198.51.100.1"
     site.health = lambda: {"load": 0.4, "temp": 45, "ram": 700}
     site.helper = lambda job, timeout: {
@@ -4740,12 +4800,13 @@ def exercise_sensor_logs(directory, path):
     site.dns = lambda name, timeout: 15
     check_site_https(site, args)
     site.https = lambda url, timeout, skip_verify: {"status": "200", "ms": 125}
+    check_site_lan(site, args, routes)
     def readings():
         result = site.work(args)
         return {c["id"]: c["value"] for c in result["channels"]}
     first = readings()
     check("site-check keeps all 23 channels", sorted(first), list(range(10, 33)))
-    check("no invented LAN TCP latency", first[13], -1)
+    check("default LAN TCP measures the gateway", (first[10], first[13]), (site.OK, 10))
     def partial(endpoint, timeout):
         if endpoint[0].startswith("192.0.2."):
             raise TimeoutError
@@ -4864,8 +4925,10 @@ def check_sensor_runs():
                 check("and no latency", ("latency", "Dead") in values, False)
                 check("the other target has jitter", values["jitter", "Good"], (1.5, "ms"))
             elif sensor == "site-check":
-                check_true("missing LAN TCP reading explained in the log",
-                           any("LAN TCP skipped" in line for line in success["body"]["diagnostics"]))
+                check("the log names the actual LAN TCP endpoint",
+                      success["body"]["checks"]["LAN TCP target"], "192.0.2.1:443")
+                check_true("LAN TCP timeouts identify the target",
+                           "LAN TCP: Timed out (192.0.2.1:443)" in failure["summary"])
                 check_true("HTTPS error visible in summary and sensor log",
                            "Internal HTTPS: TLS issuer" in failure["summary"]
                            and any("TLS issuer" in line for line in failure["body"]["checks"]["errors"]))

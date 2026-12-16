@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Globe, Network, TriangleAlert, X } from 'lucide-react'
+import { Globe, Network, Router, TriangleAlert, X } from 'lucide-react'
 
 import type { ProfileField } from '@/api/types'
 import { ErrorDetails } from '@/components/ui/ErrorDetails'
@@ -11,10 +11,11 @@ import {
   Field,
   IconButton,
   Input,
+  Select,
   Tabs,
   Textarea,
 } from '@/components/ui/primitives'
-import { fieldDescription, fieldLabel, isSwitchedOn } from './parameterFields'
+import { choiceLabel, fieldDescription, fieldLabel, isSwitchedOn } from './parameterFields'
 
 const tabs = ['targets', 'limits', 'probes'] as const
 const scopes = ['LAN', 'INTERNAL', 'INTERNET'] as const
@@ -105,6 +106,7 @@ export function SiteCheckSettings(props: Props) {
             {tab === 'targets' && (
               <>
                 {props.nameField}
+                <LanTargets {...props} />
                 <Targets {...props} scope="INTERNAL" />
                 <Targets {...props} scope="INTERNET" />
               </>
@@ -131,6 +133,80 @@ export function SiteCheckSettings(props: Props) {
         </footer>
       </section>
     </Dialog>
+  )
+}
+
+function LanTargets({ fields, values, onChange }: Settings) {
+  const { t } = useTranslation()
+  const target = fields.find((field) => field.name === 'LAN_TCP_TARGET')
+  const port = fields.find((field) => field.name === 'LAN_TCP_PORT')
+  const missing = fields.find((field) => field.name === 'LAN_TCP_MISSING')
+  const ip = fields.find((field) => field.name === 'LAN_TCP_IP')
+  if (!target || !port || !missing) return null
+
+  const mode = values[target.name] || String(target.default)
+  const defaultPort = (choice: string) => choice === 'dns' ? '53' : String(port.default)
+  const portValue = values[port.name] ?? defaultPort(mode)
+
+  function choice(field: ProfileField) {
+    return (
+      <Field label={fieldLabel(t, field, 'site-check')} hint={fieldDescription(t, field, 'site-check')}>
+        <Select
+          name={field.name}
+          className="h-9 w-full min-w-0"
+          value={values[field.name] || String(field.default)}
+          onChange={(event) => {
+            const next = event.target.value
+            if (field === target && (!portValue || portValue === defaultPort(mode))) {
+              onChange('LAN_TCP_PORT', defaultPort(next))
+            }
+            onChange(field.name, next)
+          }}
+        >
+          {field.choices?.map((value) => (
+            <option key={value} value={value}>{choiceLabel(t, field, value, 'site-check')}</option>
+          ))}
+        </Select>
+      </Field>
+    )
+  }
+
+  return (
+    <section className="border-rule border-b pb-4">
+      <h3 className="text-ink mb-3 flex items-center gap-2 text-sm">
+        <Router size={16} strokeWidth={1.75} className="text-ink-3" aria-hidden />
+        {t('siteCheck.localNetwork')}
+      </h3>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_minmax(0,1fr)] sm:gap-x-4">
+        {choice(target)}
+        <Field label={fieldLabel(t, port, 'site-check')} hint={fieldDescription(t, port, 'site-check')}>
+          <Input
+            name={port.name}
+            type="number"
+            min={1}
+            max={65535}
+            inputMode="numeric"
+            className="h-9 w-full min-w-0 font-mono"
+            value={portValue}
+            placeholder={defaultPort(mode)}
+            onChange={(event) => onChange(port.name, event.target.value)}
+          />
+        </Field>
+        {ip ? (
+          <Field label={fieldLabel(t, ip, 'site-check')} hint={fieldDescription(t, ip, 'site-check')}>
+            <Input
+              name={ip.name}
+              required={ip.required}
+              className="h-9 w-full min-w-0 font-mono"
+              value={values[ip.name] ?? ''}
+              placeholder="192.0.2.10"
+              spellCheck={false}
+              onChange={(event) => onChange(ip.name, event.target.value)}
+            />
+          </Field>
+        ) : choice(missing)}
+      </div>
+    </section>
   )
 }
 

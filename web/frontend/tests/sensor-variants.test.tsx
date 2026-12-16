@@ -159,11 +159,27 @@ it('guides the user to missing site targets and keeps edits across tabs', async 
   const targets = await screen.findByRole('tab', { name: 'Targets' })
   expect(targets).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-  const fields = screen.getAllByRole('textbox')
-  expect(fields).toHaveLength(8)
-  const targetCount =
-    fields.length + screen.getAllByRole('spinbutton').length + screen.getAllByRole('checkbox').length
-  await user.type(fields[0], '192.0.2.1:443')
+  const target = screen.getByRole('combobox', { name: 'TCP target' })
+  const port = screen.getByRole('spinbutton', { name: 'TCP port' })
+  expect(target).toHaveValue('gateway')
+  expect(port).toHaveValue(443)
+  const missing = screen.getByRole('combobox', { name: 'If target is missing' })
+  expect(missing).toHaveValue('skip')
+  expect(screen.queryByRole('textbox', { name: 'IPv4 address' })).not.toBeInTheDocument()
+  await user.selectOptions(target, 'dns')
+  expect(port).toHaveValue(53)
+  await user.selectOptions(target, 'custom')
+  expect(port).toHaveValue(443)
+  const ip = screen.getByRole('textbox', { name: 'IPv4 address' })
+  expect(ip).toBeRequired()
+  expect(missing).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '5 required fields missing' })).toBeEnabled()
+  await user.type(ip, '192.0.2.33')
+  const targetCount = ['textbox', 'spinbutton', 'combobox', 'checkbox'].reduce(
+    (count, role) => count + screen.getAllByRole(role).length,
+    1, // The missing-target selector only applies to automatic targets.
+  )
+  await user.type(screen.getByRole('textbox', { name: /internal network primary target/i }), '192.0.2.1:443')
   await user.click(screen.getByRole('tab', { name: 'Limits' }))
   expect(targetCount + screen.getAllByRole('spinbutton').length).toBe(SITE_SCHEMA.settings.length)
   await user.keyboard('{End}')
@@ -210,7 +226,18 @@ it('sends edited site settings to the assigned probe without changing PRTG param
   wrap('site-check', SITE_SCHEMA)
   await screen.findByText('default')
   await user.click(await screen.findByRole('button', { name: 'Settings' }))
-  await user.click(await screen.findByRole('tab', { name: 'Limits' }))
+  const target = await screen.findByRole('combobox', { name: 'TCP target' })
+  expect(target).toHaveValue('gateway')
+  const port = screen.getByRole('spinbutton', { name: 'TCP port' })
+  expect(port).toHaveValue(443)
+  await user.clear(port)
+  await user.type(port, '8443')
+  await user.selectOptions(screen.getByRole('combobox', { name: 'If target is missing' }), 'warn')
+  await user.selectOptions(target, 'custom')
+  expect(port).toHaveValue(8443)
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await user.type(screen.getByRole('textbox', { name: 'IPv4 address' }), '192.0.2.33')
+  await user.click(screen.getByRole('tab', { name: 'Limits' }))
   const limit = screen.getByRole('spinbutton', { name: /internal tcp/i })
   expect(limit).toHaveValue(300)
   await user.clear(limit)
@@ -238,7 +265,15 @@ it('sends edited site settings to the assigned probe without changing PRTG param
   expect(screen.getByText('1 probe selected')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(requests[0]?.body).toMatchObject({
-    values: { WARN_INTERNAL_TCP: '420', INTERNAL_SKIP_TLS_VERIFY: 'true', INTERNET_SKIP_TLS_VERIFY: '' },
+    values: {
+      LAN_TCP_TARGET: 'custom',
+      LAN_TCP_PORT: '8443',
+      LAN_TCP_IP: '192.0.2.33',
+      LAN_TCP_MISSING: 'warn',
+      WARN_INTERNAL_TCP: '420',
+      INTERNAL_SKIP_TLS_VERIFY: 'true',
+      INTERNET_SKIP_TLS_VERIFY: '',
+    },
     probes: ['p1'],
   }))
 })

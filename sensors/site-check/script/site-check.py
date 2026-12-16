@@ -94,6 +94,22 @@ def configuration(args):
         cfg[key] = int(cfg.get(key, default))
         if not 1 <= cfg[key] <= (10 if key == "NETWORK_TIMEOUT" else 30):
             raise ValueError("Invalid timeout: " + key)
+    mode = cfg.setdefault("LAN_TCP_TARGET", "gateway")
+    if mode not in {"gateway", "dns", "custom"}:
+        raise ValueError("Invalid LAN_TCP_TARGET.")
+    if cfg.setdefault("LAN_TCP_MISSING", "skip") not in {"skip", "warn"}:
+        raise ValueError("Invalid LAN_TCP_MISSING.")
+    port = cfg.get("LAN_TCP_PORT", "53" if mode == "dns" else "443")
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+        raise ValueError("LAN_TCP_PORT must be between 1 and 65535.")
+    cfg["LAN_TCP_PORT"] = int(port)
+    if mode == "custom":
+        try:
+            ip = ipaddress.IPv4Address(cfg.get("LAN_TCP_IP", ""))
+        except ValueError:
+            raise ValueError("LAN_TCP_IP must be an IPv4 address.") from None
+        if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+            raise ValueError("Invalid LAN_TCP_IP.")
     for scope in SCOPES[1:]:
         prefix = scope.upper() + "_"
         for suffix in ("PRIMARY", "SECONDARY"):
@@ -122,7 +138,7 @@ def configuration(args):
     return cfg
 
 
-def detect_targets(routes, resolvers):
+def detect_targets(routes, resolvers, cfg):
     # /proc/net/route is available even when systemd denies AF_NETLINK.
     def address(text):
         return int.from_bytes(bytes.fromhex(text), sys.byteorder)
@@ -130,10 +146,16 @@ def detect_targets(routes, resolvers):
     rows = [line.split() for line in routes.splitlines()[1:]]
     rows = [r for r in rows if len(r) >= 8 and int(r[3], 16) & 1]
     defaults = [r for r in rows if address(r[7]) == 0 and address(r[2])]
-    if not defaults:
+    route = min(defaults, key=lambda r: int(r[6]), default=None)
+    gateway = str(ipaddress.IPv4Address(address(route[2]))) if route else None
+    port = cfg["LAN_TCP_PORT"]
+    if cfg["LAN_TCP_TARGET"] == "custom":
+        return gateway, (cfg["LAN_TCP_IP"], port)
+    if not route:
         return None, None
-    route = min(defaults, key=lambda r: int(r[6]))
-    gateway = str(ipaddress.IPv4Address(address(route[2])))
+    if cfg["LAN_TCP_TARGET"] == "gateway":
+        return gateway, (gateway, port)
+
     for text in re.findall(r"^\s*nameserver\s+(\S+)", resolvers, re.M):
         try:
             ip = ipaddress.IPv4Address(text)
@@ -144,7 +166,7 @@ def detect_targets(routes, resolvers):
         matches = [r for r in rows if int(ip) & address(r[7]) == address(r[1])]
         best = min(matches, key=lambda r: (-address(r[7]), int(r[6])))
         if best[0] == route[0] and not address(best[2]) and address(best[7]):
-            return gateway, (text, 53)
+            return gateway, (text, port)
     return gateway, None
 
 
@@ -305,7 +327,9 @@ def health():
 
 def measure(cfg):
     gateway, local = detect_targets(
-        optional_text("/proc/net/route"), optional_text("/etc/resolv.conf")
+        optional_text("/proc/net/route"),
+        optional_text("/etc/resolv.conf") if cfg["LAN_TCP_TARGET"] == "dns" else "",
+        cfg,
     )
     endpoints = {"LAN": local} if local else {}
     hosts = {"LAN": gateway} if gateway else {}
@@ -327,6 +351,13 @@ def measure(cfg):
         targets=targets,
     )
     data = {"errors": []}
+    if local:
+        data["LAN TCP target"] = f"{local[0]}:{local[1]}"
+    else:
+        data["LAN TCP skipped"] = (
+            "No IPv4 DNS server found on the gateway's LAN"
+            if gateway else "No IPv4 default gateway found"
+        )
     with concurrent.futures.ThreadPoolExecutor(max_workers=11) as pool:
         tasks = {
             "ping": pool.submit(helper, job, timeout + 15),
@@ -350,7 +381,10 @@ def measure(cfg):
                 data[name] = task.result()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 data[name] = None
-                data["errors"].append(name + ": " + failure_reason(name, error))
+                reason = failure_reason(name, error)
+                if name == "LAN TCP":
+                    reason += f" ({data['LAN TCP target']})"
+                data["errors"].append(name + ": " + reason)
     return data
 
 
@@ -398,9 +432,13 @@ def present(cfg, data):
         names = [scope] if not i else [scope, scope + " backup"]
         primary = ping.get(scope, {})
         state = OK
-        if not i and not primary and "LAN TCP" not in data:
-            state = SKIP if data["ping"] is not None else WARN
-            notes.append("LAN: no local test available")
+        if scope == "LAN" and "LAN TCP skipped" in data:
+            if cfg["LAN_TCP_MISSING"] == "warn":
+                state = WARN
+                notes.append("LAN TCP skipped. " + data["LAN TCP skipped"])
+            elif not primary:
+                state = SKIP if data["ping"] is not None else WARN
+                notes.append("LAN: no local test available")
         for name in names:
             reply = ping.get(name, {})
             if not reply and i:
@@ -487,8 +525,8 @@ def work(args):
     data = measure(cfg)
     channels, notes = present(cfg, data)
     summary = "; ".join(notes)[:1800] or "All site checks passed."
-    if "LAN TCP" not in data:
-        notes.append("LAN TCP skipped. No IPv4 DNS server found on the gateway's LAN")
+    if "LAN TCP skipped" in data and cfg["LAN_TCP_MISSING"] == "skip":
+        notes.append("LAN TCP skipped. " + data["LAN TCP skipped"])
     failed = any(c["type"] == "lookup" and c["value"] == DOWN for c in channels)
     try:
         runpy.run_path(LOG_CLIENT)["report"](

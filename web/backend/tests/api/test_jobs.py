@@ -231,12 +231,24 @@ async def test_site_check_rollout_supplies_the_default_profile(
     assert saved.status_code == 202, saved.text
     stored = (await client.get(url)).json()["values"]
     assert stored["WARN_INTERNAL_TCP"] == "300"
+    assert stored["LAN_TCP_TARGET"] == "gateway"
+    assert stored["LAN_TCP_PORT"] == "443"
+    assert stored["LAN_TCP_MISSING"] == "skip"
+    assert "LAN_TCP_IP" not in stored
     assert "INTERNAL_SKIP_TLS_VERIFY" not in stored
     assert "INTERNET_SKIP_TLS_VERIFY" not in stored
     values["INTERNAL_SKIP_TLS_VERIFY"] = "true"
     saved = await client.put(url, json={"values": values})
     assert saved.status_code == 202, saved.text
     for invalid in (
+        {"LAN_TCP_TARGET": "unknown"},
+        {"LAN_TCP_TARGET": "custom"},
+        {"LAN_TCP_TARGET": "custom", "LAN_TCP_IP": "example.test"},
+        {"LAN_TCP_TARGET": "custom", "LAN_TCP_IP": "127.0.0.1"},
+        {"LAN_TCP_PORT": "0"},
+        {"LAN_TCP_PORT": "65536"},
+        {"LAN_TCP_PORT": "4.43"},
+        {"LAN_TCP_MISSING": "ignore"},
         {"INTERNAL_URL": "http://service.example/"},
         {"INTERNAL_SKIP_TLS_VERIFY": "typo"},
         {"INTERNET_SKIP_TLS_VERIFY": "2"},
@@ -259,15 +271,33 @@ async def test_site_check_rollout_supplies_the_default_profile(
     assert commands.index("sensor-commit") < commands.index("sensor-write-profile")
     profile = transport.calls[commands.index("sensor-write-profile")][1].payload
     assert profile and "INTERNAL_SKIP_TLS_VERIFY=true\n" in profile
+    assert "LAN_TCP_TARGET=gateway\n" in profile and "LAN_TCP_PORT=443\n" in profile
     assert "INTERNET_SKIP_TLS_VERIFY" not in profile
     assert (await client.get(url)).json()["probes"] == ["mpp-berlin-01"]
 
     values["INTERNAL_SKIP_TLS_VERIFY"] = ""
+    values.update(
+        LAN_TCP_TARGET="custom",
+        LAN_TCP_IP="192.0.2.33",
+        LAN_TCP_PORT="8443",
+        LAN_TCP_MISSING="warn",
+    )
     saved = await client.put(url, json={"values": values, "probes": [probe_id]})
     assert saved.status_code == 202, saved.text
     await drain(runner)
     assert transport.commands().count("sensor-write-profile") == 2
-    assert "INTERNAL_SKIP_TLS_VERIFY" not in (await client.get(url)).json()["values"]
+    stored = (await client.get(url)).json()["values"]
+    assert "INTERNAL_SKIP_TLS_VERIFY" not in stored
+    assert stored["LAN_TCP_IP"] == "192.0.2.33"
+    assert stored["LAN_TCP_PORT"] == "8443"
+    assert stored["LAN_TCP_MISSING"] == "warn"
+    values["LAN_TCP_TARGET"] = "dns"
+    del values["LAN_TCP_PORT"]
+    saved = await client.put(url, json={"values": values})
+    assert saved.status_code == 202, saved.text
+    stored = (await client.get(url)).json()["values"]
+    assert stored["LAN_TCP_PORT"] == "53"
+    assert "LAN_TCP_IP" not in stored
 
 
 async def test_a_sensor_rollout_drives_the_helper_transaction(
