@@ -3,10 +3,10 @@
 
 import argparse
 import concurrent.futures
+import errno
 import ipaddress
 import json
 import os
-from pathlib import Path
 import re
 import runpy
 import shlex
@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 PROFILES = Path("/etc/prtg-nats/sensors/site-check/profiles")
@@ -116,6 +117,8 @@ def configuration(args):
         cfg.setdefault(prefix + "STATUS", "200")
         if not re.fullmatch("[1-5][0-9]{2}", cfg[prefix + "STATUS"]):
             raise ValueError("Invalid HTTP status for " + scope)
+        if cfg.get(prefix + "SKIP_TLS_VERIFY", "false") not in {"true", "false"}:
+            raise ValueError("Expected true or false for " + prefix + "SKIP_TLS_VERIFY")
     return cfg
 
 
@@ -173,13 +176,15 @@ def dns(name, timeout):
     return (time.monotonic() - start) * 1000
 
 
-def https(url, timeout):
+def https(url, timeout, *, skip_verify=False):
     result = subprocess.run(
         [
             "curl",
             "-q",
             "--globoff",
             "--silent",
+            "--show-error",
+            *(["--insecure"] if skip_verify else []),
             "--proto",
             "=https",
             "--max-time",
@@ -195,6 +200,8 @@ def https(url, timeout):
         check=True,
         capture_output=True,
         text=True,
+        errors="replace",
+        env={**os.environ, "LC_ALL": "C"},
     )
     status, elapsed, tls = result.stdout.split()
     return {
@@ -202,6 +209,69 @@ def https(url, timeout):
         "ms": float(elapsed) * 1000,
         "connected_ms": float(tls) * 1000,
     }
+
+
+def https_failure(error):
+    # curl may echo URLs and server-supplied data. Only fixed messages may
+    # leave the probe, even for an unfamiliar TLS backend or error code.
+    if error.returncode in (51, 60):
+        detail = str(error.stderr or "").lower()
+        if "certificate has expired" in detail or "certificate expired" in detail:
+            return "TLS certificate has expired"
+        if "not yet valid" in detail:
+            return "TLS certificate is not yet valid. Check the probe clock"
+        mismatch = ("does not match", "no alternative certificate", "hostname mismatch")
+        if any(phrase in detail for phrase in mismatch):
+            return "TLS certificate does not match the hostname in the URL"
+        if "self-signed" in detail or "self signed" in detail:
+            return "Self-signed TLS certificate is not trusted by the probe"
+        if "issuer certificate" in detail or "unable to verify the first" in detail:
+            return (
+                "TLS issuer not found. Check the server's certificate chain "
+                "and the probe's trusted CAs"
+            )
+        return (
+            "TLS certificate verification failed. "
+            "Check the issuer, hostname and validity dates"
+        )
+    return {
+        3: "Invalid HTTPS URL",
+        5: "Could not resolve the proxy name",
+        6: "Could not resolve the HTTPS hostname",
+        7: "Could not connect to the HTTPS server",
+        28: "HTTPS request timed out",
+        35: "TLS handshake failed",
+        52: "Server closed the connection without an HTTP response",
+        56: "Connection lost while receiving the response",
+        77: "Could not read the probe's trusted CA certificates",
+    }.get(error.returncode, f"HTTPS request failed (curl error {error.returncode})")
+
+
+def failure_reason(name, error):
+    if isinstance(error, (TimeoutError, socket.timeout, subprocess.TimeoutExpired)):
+        return "Timed out"
+    if name == "ping":
+        return "Cannot run ping. Check the probe's ICMP helper"
+    if name == "Pi":
+        return "Could not read probe health"
+    if name.endswith(" DNS"):
+        if isinstance(error, FileNotFoundError):
+            return "The probe needs getent for DNS checks"
+        return "The probe could not resolve the configured name"
+    if name.endswith(" HTTPS"):
+        if isinstance(error, FileNotFoundError):
+            return "The probe needs curl for HTTPS checks"
+        if isinstance(error, subprocess.CalledProcessError):
+            return https_failure(error)
+        return "Could not obtain an HTTPS measurement"
+    if isinstance(error, ConnectionRefusedError):
+        return "Connection refused"
+    if isinstance(error, OSError) and error.errno in (
+        errno.ENETUNREACH,
+        errno.EHOSTUNREACH,
+    ):
+        return "Network or host unreachable"
+    return "TCP connection failed"
 
 
 def optional_text(path):
@@ -270,17 +340,17 @@ def measure(cfg):
                 dns, cfg[prefix + "NAME"], cfg["DNS_TIMEOUT"]
             )
             tasks[scope + " HTTPS"] = pool.submit(
-                https, cfg[prefix + "URL"], cfg["HTTPS_TIMEOUT"]
+                https,
+                cfg[prefix + "URL"],
+                cfg["HTTPS_TIMEOUT"],
+                skip_verify=cfg.get(prefix + "SKIP_TLS_VERIFY") == "true",
             )
         for name, task in tasks.items():
             try:
                 data[name] = task.result()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 data[name] = None
-                reason = type(error).__name__
-                if isinstance(error, subprocess.CalledProcessError):
-                    reason += " " + str(error.returncode)
-                data["errors"].append(name + ": " + reason)
+                data["errors"].append(name + ": " + failure_reason(name, error))
     return data
 
 
@@ -312,10 +382,13 @@ def present(cfg, data):
             )
         )
 
-    def slow(scope, metric, value):
+    def slow(scope, metric, value, target=None):
         limit = cfg["WARN_" + scope.upper() + "_" + metric]
         if limit and value is not None and value >= limit:
-            notes.append(f"{scope} {metric}: {value:.1f} >= {limit}")
+            unit = "%" if metric == "LOSS" else " ms"
+            notes.append(
+                f"{target or scope} {metric}: {value:.1f}{unit} (limit {limit}{unit})"
+            )
             return True
         return False
 
@@ -335,13 +408,13 @@ def present(cfg, data):
             if reply and not reply.get("reachable"):
                 notes.append(name + ": no ping reply")
                 state = WARN
-            if slow(scope, "LOSS", reply.get("loss_percent")) or slow(
-                scope, "PING", reply.get("rtt_avg_ms")
+            if slow(scope, "LOSS", reply.get("loss_percent"), name) or slow(
+                scope, "PING", reply.get("rtt_avg_ms"), name
             ):
                 state = WARN
             if name + " TCP" in data:
                 elapsed = data[name + " TCP"]
-                if elapsed is None or slow(scope, "TCP", elapsed):
+                if elapsed is None or slow(scope, "TCP", elapsed, name):
                     state = WARN
         if i and all(data[name + " TCP"] is None for name in names):
             state = DOWN
@@ -361,8 +434,11 @@ def present(cfg, data):
         web = data[scope + " HTTPS"]
         state = WARN if not web else OK
         if web:
-            if web["status"] != cfg[scope.upper() + "_STATUS"]:
-                notes.append(scope + " HTTP " + web["status"])
+            expected = cfg[scope.upper() + "_STATUS"]
+            if web["status"] != expected:
+                notes.append(
+                    f"{scope} HTTPS: HTTP {web['status']}, expected {expected}"
+                )
                 state = WARN
             if slow(scope, "HTTPS", web["ms"]):
                 state = WARN
@@ -376,6 +452,9 @@ def present(cfg, data):
     trouble = bool(pi.get("flags", 0) & 15) or not pi or (pi.get("temp") or 0) >= 80
     if trouble:
         notes.append("Probe: check temperature, throttling and power")
+    for scope in SCOPES[1:]:
+        if cfg.get(scope.upper() + "_SKIP_TLS_VERIFY") == "true":
+            notes.append(scope + " HTTPS: certificate verification disabled")
     status(29, "Probe", WARN if trouble else OK)
     number(30, "Temperature", pi.get("temp"), "C")
     number(31, "Load (1 minute)", pi.get("load"), "load")
@@ -408,6 +487,8 @@ def work(args):
     data = measure(cfg)
     channels, notes = present(cfg, data)
     summary = "; ".join(notes)[:1800] or "All site checks passed."
+    if "LAN TCP" not in data:
+        notes.append("LAN TCP skipped. No IPv4 DNS server found on the gateway's LAN")
     failed = any(c["type"] == "lookup" and c["value"] == DOWN for c in channels)
     try:
         runpy.run_path(LOG_CLIENT)["report"](

@@ -4625,6 +4625,74 @@ def check_return_channel_units():
           in source, True)
 
 
+def check_site_https(site, args):
+    profile = site.PROFILES / "default.env"
+    original = profile.read_text()
+
+    def untrusted(command, **kwargs):
+        if "--insecure" not in command:
+            raise subprocess.CalledProcessError(
+                60, command, stderr="SSL certificate problem: self-signed certificate log-secret")
+        return subprocess.CompletedProcess(command, 0, "200 0.125 0.050")
+
+    for exception in (None, "INTERNAL", "INTERNET"):
+        settings = f"{exception}_SKIP_TLS_VERIFY=true\n" if exception else ""
+        profile.write_text(original + settings)
+        cfg = site.configuration(args)
+        with patch.object(site.subprocess, "run", side_effect=untrusted) as curl:
+            data = site.measure(cfg)
+        channels, notes = site.present(cfg, data)
+        values = {c["id"]: c["value"] for c in channels}
+        check("one HTTPS request per target, no fallback on failure", curl.call_count, 2)
+        for call in curl.call_args_list:
+            command = call.args[0]
+            check("HTTPS only", command[command.index("--proto") + 1], "=https")
+            check_true("curl reports errors for classification", "--show-error" in command)
+            check("only the chosen URL skips verification", "--insecure" in command,
+                  bool(exception and command[-1] == cfg[exception + "_URL"]))
+        for scope, channel in [("Internal", 25), ("Internet", 27)]:
+            skip = exception == scope.upper()
+            check(scope + " HTTPS status and time", (values[channel], values[channel + 1]),
+                  (site.OK, 125) if skip else (site.WARN, -1))
+            reason = "certificate verification disabled" if skip else "Self-signed TLS certificate"
+            check_true(scope + " explains the certificate decision",
+                       any(note.startswith(scope + " HTTPS: " + reason) for note in notes))
+        check("no raw tool output in diagnostics", "log-secret" in str((notes, data)), False)
+        if exception == "INTERNAL":
+            data["Internal HTTPS"]["status"] = "503"
+            data["Internal backup TCP"] = 310
+            channels, notes = site.present(cfg, data)
+            check("certificate exception still checks HTTP status",
+                  next(c["value"] for c in channels if c["id"] == 25), site.WARN)
+            check_true("slow backup identifies target, units and limit",
+                       "Internal backup TCP: 310.0 ms (limit 300 ms)" in notes)
+
+    profile.write_text(original + "INTERNAL_SKIP_TLS_VERIFY=typo\n")
+    try:
+        site.configuration(args)
+    except ValueError as error:
+        check_true("reject invalid TLS switches", "INTERNAL_SKIP_TLS_VERIFY" in str(error))
+    else:
+        check_true("reject invalid TLS switches", False)
+    profile.write_text(original)
+
+    check("TCP refusal has a clear cause",
+          site.failure_reason("Internal TCP", ConnectionRefusedError()), "Connection refused")
+    check_true("failed DNS lookup has a clear cause", "resolve" in site.failure_reason(
+        "Internet DNS", subprocess.CalledProcessError(2, ["getent"])))
+    for code, detail, expected in [
+            (60, "certificate has expired", "expired"),
+            (60, "certificate is not yet valid", "not yet valid"),
+            (60, "no alternative certificate subject name matches target host name", "hostname"),
+            (60, "unable to get local issuer certificate", "issuer"),
+            (60, "unknown verification failure", "verification failed"),
+            (6, "", "resolve"), (7, "", "connect"), (28, "", "timed out"),
+            (35, "", "handshake"), (99, "", "curl error 99")]:
+        error = subprocess.CalledProcessError(code, ["curl"], stderr=detail + " log-secret")
+        reason = site.failure_reason("Internal HTTPS", error)
+        check_true("HTTPS explains " + expected, expected in reason and "log-secret" not in reason)
+
+
 def exercise_sensor_logs(directory, path):
     """Use the actual script, client and socket. Only the instruments are fake."""
     with open(HELPER_PATH, encoding="utf-8") as handle:
@@ -4670,7 +4738,8 @@ def exercise_sensor_logs(directory, path):
         for t in job["targets"]}
     site.tcp = lambda endpoint, timeout: 10
     site.dns = lambda name, timeout: 15
-    site.https = lambda url, timeout: {"status": "200", "ms": 125}
+    check_site_https(site, args)
+    site.https = lambda url, timeout, skip_verify: {"status": "200", "ms": 125}
     def readings():
         result = site.work(args)
         return {c["id"]: c["value"] for c in result["channels"]}
@@ -4683,7 +4752,12 @@ def exercise_sensor_logs(directory, path):
         return 12
     site.tcp = partial
     site.dns = Mock(side_effect=TimeoutError)
-    site.https = lambda url, timeout: {"status": "503", "ms": 125}
+    def web(url, timeout, skip_verify):
+        if url == profile["INTERNAL_URL"]:
+            raise subprocess.CalledProcessError(
+                60, ["curl", url], stderr="unable to get local issuer certificate log-secret")
+        return {"status": "503", "ms": 125}
+    site.https = web
     second = readings()
     check("TCP outage wins over ping; independent DNS and HTTPS ratings",
           [second[i] for i in (14, 18, 22, 25, 27)], [3, 1, 3, 2, 2])
@@ -4789,6 +4863,17 @@ def check_sensor_runs():
                 check("a dead target has loss", values["loss", "Dead"], (100, "%"))
                 check("and no latency", ("latency", "Dead") in values, False)
                 check("the other target has jitter", values["jitter", "Good"], (1.5, "ms"))
+            elif sensor == "site-check":
+                check_true("missing LAN TCP reading explained in the log",
+                           any("LAN TCP skipped" in line for line in success["body"]["diagnostics"]))
+                check_true("HTTPS error visible in summary and sensor log",
+                           "Internal HTTPS: TLS issuer" in failure["summary"]
+                           and any("TLS issuer" in line for line in failure["body"]["checks"]["errors"]))
+                check_true("HTTP status explains both values",
+                           "Internet HTTPS: HTTP 503, expected 200" in failure["summary"])
+                check_true("TCP and DNS timeouts are readable",
+                           "Internal TCP: Timed out" in failure["summary"]
+                           and "Internet DNS: Timed out" in failure["summary"])
             elif sensor == "internet-speed":
                 check("server identity", success["body"]["server_id"], "123")
                 check("partial download", partial["download", None], (7000, "kbit/s"))

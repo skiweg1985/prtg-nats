@@ -39,12 +39,30 @@ value of `-1` means no sample. Exclude it from averages.
 
 Both TCP connections in one remote area failing turns that area red even
 when ping replies. Both DNS names failing turns DNS red. Partial failures,
-slow responses, LAN and HTTPS problems warn. HTTPS checks trust, hostname
-and the expected status (200 by default) without following redirects.
+slow responses, LAN and HTTPS problems warn. By default HTTPS checks the
+certificate, hostname and expected status (200) without following redirects.
 Current firmware power or throttling flags, when readable, and temperatures
 of 80 C or more warn. The sensor logs individual readings and errors through
 the return channel. It needs `getent` and `curl`; rollout installs missing
 curl and supplies an independent instance of the link-quality ICMP helper.
+
+## Diagnose HTTPS failures
+
+The PRTG message and sensor log identify the affected target. For a
+certificate error, check the probe clock, the hostname in the URL and the
+certificate chain served to the probe. For an unexpected HTTP response,
+compare the reported status with the expected one. The sensor log also
+explains when the probe skipped LAN TCP because it found no local resolver.
+
+To test a service before the probe trusts its CA, deploy sensor version 2.
+Open **Settings** for the variant, select **Ignore the internal target's
+certificate** or **Ignore the internet target's certificate**, and save to
+the selected probes. No change to PRTG parameters or lookups is needed.
+
+Use the exception temporarily. The probe can accept a reply from the wrong
+server. It still checks HTTPS, the expected status and the response time.
+The PRTG message and sensor log name each target with verification disabled.
+Once the probe trusts the certificate, clear the checkbox and save again.
 
 ## Tune warning limits
 

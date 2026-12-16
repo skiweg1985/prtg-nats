@@ -419,6 +419,8 @@ def _validate_site_check(values: dict[str, str]) -> None:
                 valid = bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", value))
             elif key.endswith("_STATUS"):
                 valid = bool(re.fullmatch("[1-5][0-9]{2}", value))
+            elif key.endswith("_SKIP_TLS_VERIFY"):
+                valid = value in {"true", "false"}
             elif key.endswith("_TIMEOUT"):
                 valid = 1 <= int(value) <= (10 if key == "NETWORK_TIMEOUT" else 30)
             else:

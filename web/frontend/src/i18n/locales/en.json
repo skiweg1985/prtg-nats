@@ -2301,6 +2301,7 @@
   "siteCheck": {
     "settings": "Settings",
     "targets": "Test targets and thresholds",
+    "unverifiedTarget": "Use only for temporary tests. A response from the wrong server can count as a success.",
     "profile": "Each probe receives the default settings during rollout. Saving sends changes to the selected probes.",
     "empty": "Leave the PRTG parameters blank",
     "configure": "Set up the default variant first",
@@ -2342,6 +2343,10 @@
         "label": "Internal HTTP status",
         "hint": "Expected status without following redirects."
       },
+      "internal_skip_tls_verify": {
+        "label": "Ignore the internal target's certificate",
+        "hint": "The probe skips certificate chain and hostname verification only for the internal HTTPS target."
+      },
       "internet_primary": {
         "label": "Internet Primary",
         "hint": "IP address and TCP port, e.g. 192.0.2.1:443."
@@ -2361,6 +2366,10 @@
       "internet_status": {
         "label": "Internet HTTP status",
         "hint": "Expected status without following redirects."
+      },
+      "internet_skip_tls_verify": {
+        "label": "Ignore the internet target's certificate",
+        "hint": "The probe skips certificate chain and hostname verification only for the internet HTTPS target."
       },
       "network_timeout": {
         "label": "Ping and TCP timeout (s)",

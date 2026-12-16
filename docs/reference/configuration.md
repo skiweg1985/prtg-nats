@@ -1,7 +1,7 @@
 ---
 title: Configuration reference
 role: operator
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Configuration reference
@@ -495,6 +495,23 @@ The default CA is the stack CA the probe already trusts for NATS; it issued
 the web certificate the channel port answers with. What sensors send to the
 service is described in
 [Deploy sensors](../guides/deploy-sensors.md#writing-to-the-sensor-log).
+
+### Site check HTTPS targets
+
+In **Sensors** open **site-check** and edit the variant under **Settings**.
+The [site check](../../sensors/site-check/README.md) verifies both servers by
+default. Version 2 of the sensor supports these optional variant settings.
+
+| Key | Applies to | Default |
+| --- | --- | --- |
+| `INTERNAL_SKIP_TLS_VERIFY` | Internal HTTPS target | `false` |
+| `INTERNET_SKIP_TLS_VERIFY` | Internet HTTPS target | `false` |
+
+A value of `true` skips certificate and hostname verification for that
+target on every probe using the variant. Use this only for temporary tests.
+The probe can accept a response from the wrong server. Clear the checkbox
+or send `false` to restore verification. Omitting the setting also enables
+verification. These switches leave NATS and the return channel unchanged.
 
 ## Changing a setting safely
 

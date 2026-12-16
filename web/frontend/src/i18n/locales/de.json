@@ -2301,6 +2301,7 @@
   "siteCheck": {
     "settings": "Einstellungen",
     "targets": "Messziele und Grenzwerte",
+    "unverifiedTarget": "Nur für vorübergehende Tests. Auch eine Antwort vom falschen Server kann als Erfolg zählen.",
     "profile": "Beim Rollout erhält jede Probe die Standardeinstellungen. Änderungen werden beim Speichern an die ausgewählten Probes gesendet.",
     "empty": "Parameterfeld in PRTG leer lassen",
     "configure": "Zuerst die Variante default einrichten",
@@ -2342,6 +2343,10 @@
         "label": "Firmennetz: HTTP-Status",
         "hint": "Erwarteter Status vor einer Weiterleitung."
       },
+      "internal_skip_tls_verify": {
+        "label": "Zertifikat des internen Ziels ignorieren",
+        "hint": "Die Probe überspringt die Prüfung von Zertifikatskette und Hostname nur für das interne HTTPS-Ziel."
+      },
       "internet_primary": {
         "label": "Internet: Hauptziel",
         "hint": "IP-Adresse mit TCP-Port, z. B. 192.0.2.1:443."
@@ -2361,6 +2366,10 @@
       "internet_status": {
         "label": "Internet: HTTP-Status",
         "hint": "Erwarteter Status vor einer Weiterleitung."
+      },
+      "internet_skip_tls_verify": {
+        "label": "Zertifikat des Internetziels ignorieren",
+        "hint": "Die Probe überspringt die Prüfung von Zertifikatskette und Hostname nur für das HTTPS-Ziel im Internet."
       },
       "network_timeout": {
         "label": "Ping und TCP: Zeitlimit (s)",
