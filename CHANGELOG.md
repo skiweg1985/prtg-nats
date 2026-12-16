@@ -3,6 +3,23 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.11 - test version (2026-12-16)
+
+This test version on `dev` changes the default LAN TCP check. After updating
+the platform, deploy `site-check` version 3 to the probes. Existing profiles
+then check the IPv4 default gateway on TCP port 443. LAN ping continues to
+use the gateway. All 23 PRTG channels and the lookup file stay unchanged.
+
+If the gateway does not accept connections on port 443, the LAN status
+warns. Under **Settings** → **Targets** → **Local network**, choose another
+port, enter a custom IPv4 address or select **Local DNS server** on port
+53 to keep the previous behavior. You can also choose whether to skip or
+warn when an automatic target is missing. The sensor log identifies the
+endpoint or explains why the check was skipped.
+
+No database migration is required. To roll back, restore the platform at
+`v0.2.0-dev.10` and redeploy `site-check` version 2.
+
 ## 0.2.0-dev.10 - test version (2026-12-16)
 
 This test version on `dev` splits the site check settings into **Targets**,
