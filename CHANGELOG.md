@@ -3,6 +3,25 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.7 - test version (2026-12-16)
+
+This test version on `dev` brings all five sensors into the sensor log and
+adds an interactive 3D view of the fleet to the Probes page.
+
+- Open a run and click its target to compare earlier attempts on the same
+  probe. The log shows readings with units, diagnostic excerpts and, when a
+  test fails, the failed stage and any readings already collected. A measured
+  outage such as 100% packet loss is still a completed test.
+- The probe buffers records while the hub is offline. Replaying a batch
+  after a lost acknowledgement does not duplicate runs. Older Wi-Fi records
+  remain readable.
+- The 3D view shows the connections reported by the probes. Use it to
+  explore the fleet alongside the existing list.
+
+Update the probe helper to version 30, refresh the return channel and
+redeploy the sensors to start collecting the new records. There is no
+database migration from `v0.2.0-dev.6`.
+
 ## 0.2.0-dev.6 - test version (2026-12-15)
 
 This test version on `dev` fixes the move to `prtgmpprobe` 4.x for probes
