@@ -13,6 +13,12 @@
       "repeatable": true
     },
     {
+      "name": "--lan-tcp",
+      "type": "string",
+      "description": "Override the LAN TCP target of the profile, e.g. 192.0.2.10:443. Needs an IPv4 address and a port.",
+      "placeholder": "192.0.2.10:443"
+    },
+    {
       "name": "--self-check",
       "type": "boolean",
       "group": "internal",
@@ -38,9 +44,18 @@
       "default": 443
     },
     {
+      "name": "LAN_TCP_SERVICE",
+      "type": "choice",
+      "description": "Whether a service has to accept the connection. Defaults to optional for the gateway and required for other targets.",
+      "choices": [
+        "optional",
+        "required"
+      ]
+    },
+    {
       "name": "LAN_TCP_MISSING",
       "type": "choice",
-      "description": "Skip or warn if no target is found. Failed connections always warn.",
+      "description": "Skip or warn if no target is found.",
       "choices": [
         "skip",
         "warn"

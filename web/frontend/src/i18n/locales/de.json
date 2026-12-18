@@ -2361,6 +2361,18 @@
         "label": "Warngrenze",
         "hint": "Beispiel: INTERNAL_TCP=250. Mit 0 schaltest du die Grenze aus. Mehrfach verwendbar."
       },
+      "lan_tcp": {
+        "label": "LAN-TCP-Ziel",
+        "hint": "Ersetzt für diesen Sensor das TCP-Ziel aus dem Profil. IPv4-Adresse mit Port, z. B. 192.0.2.10:443. Mit %host:443 nimmst du die Adresse des Geräts in PRTG."
+      },
+      "lan_tcp_service": {
+        "label": "TCP-Dienst",
+        "hint": "Optional: Auch eine abgelehnte Verbindung zählt als Antwort. Bleibt sie aus, genügt der Ping zum Gateway. Erforderlich: Ohne Verbindung warnt die Probe.",
+        "choices": {
+          "optional": "Optional",
+          "required": "Erforderlich"
+        }
+      },
       "lan_tcp_target": {
         "label": "TCP-Ziel",
         "hint": "Der Ping prüft immer das Standardgateway. Für TCP kannst du ein anderes Ziel wählen.",
@@ -2376,7 +2388,7 @@
       },
       "lan_tcp_missing": {
         "label": "Bei fehlendem Ziel",
-        "hint": "Gilt, wenn die Probe kein Ziel ermitteln kann. Lehnt das Ziel die Verbindung ab oder läuft die Zeit ab, warnt die Probe immer.",
+        "hint": "Gilt, wenn die Probe kein Ziel ermitteln kann.",
         "choices": {
           "skip": "Überspringen",
           "warn": "Warnen"

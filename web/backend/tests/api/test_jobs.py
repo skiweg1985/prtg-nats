@@ -234,6 +234,8 @@ async def test_site_check_rollout_supplies_the_default_profile(
     assert stored["LAN_TCP_TARGET"] == "gateway"
     assert stored["LAN_TCP_PORT"] == "443"
     assert stored["LAN_TCP_MISSING"] == "skip"
+    # Left out, the sensor picks what fits the target.
+    assert "LAN_TCP_SERVICE" not in stored
     assert "LAN_TCP_IP" not in stored
     assert "INTERNAL_SKIP_TLS_VERIFY" not in stored
     assert "INTERNET_SKIP_TLS_VERIFY" not in stored
@@ -249,6 +251,7 @@ async def test_site_check_rollout_supplies_the_default_profile(
         {"LAN_TCP_PORT": "65536"},
         {"LAN_TCP_PORT": "4.43"},
         {"LAN_TCP_MISSING": "ignore"},
+        {"LAN_TCP_SERVICE": "maybe"},
         {"INTERNAL_URL": "ftp://service.example/"},
         {"INTERNET_URL": "http://service.example/"},
         {"INTERNAL_SKIP_TLS_VERIFY": "typo"},

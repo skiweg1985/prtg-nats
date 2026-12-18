@@ -142,10 +142,12 @@ function LanTargets({ fields, values, onChange }: Settings) {
   const port = fields.find((field) => field.name === 'LAN_TCP_PORT')
   const missing = fields.find((field) => field.name === 'LAN_TCP_MISSING')
   const ip = fields.find((field) => field.name === 'LAN_TCP_IP')
+  const service = fields.find((field) => field.name === 'LAN_TCP_SERVICE')
   if (!target || !port || !missing) return null
 
   const mode = values[target.name] || String(target.default)
   const defaultPort = (choice: string) => choice === 'dns' ? '53' : String(port.default)
+  const defaultService = mode === 'gateway' ? 'optional' : 'required'
   const portValue = values[port.name] ?? defaultPort(mode)
 
   function choice(field: ProfileField) {
@@ -154,13 +156,14 @@ function LanTargets({ fields, values, onChange }: Settings) {
         <Select
           name={field.name}
           className="h-9 w-full min-w-0"
-          value={values[field.name] || String(field.default)}
+          value={values[field.name] || (field === service ? defaultService : String(field.default))}
           onChange={(event) => {
             const next = event.target.value
             if (field === target && (!portValue || portValue === defaultPort(mode))) {
               onChange('LAN_TCP_PORT', defaultPort(next))
             }
-            onChange(field.name, next)
+            // Unset follows the target, also when that changes later.
+            onChange(field.name, field === service && next === defaultService ? '' : next)
           }}
         >
           {field.choices?.map((value) => (
@@ -205,6 +208,7 @@ function LanTargets({ fields, values, onChange }: Settings) {
             />
           </Field>
         ) : choice(missing)}
+        {service && choice(service)}
       </div>
     </section>
   )

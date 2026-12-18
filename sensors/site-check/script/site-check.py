@@ -56,6 +56,13 @@ def setup():
         help="Override a warning limit, e.g. INTERNAL_TCP=250. Zero disables it.",
     )
     parser.add_argument(
+        "--lan-tcp",
+        dest="tcp_target",
+        metavar="IPV4:PORT",
+        help="Override the LAN TCP target of the profile, e.g. 192.0.2.10:443. "
+        "Needs an IPv4 address and a port.",
+    )
+    parser.add_argument(
         "--self-check", action="store_true", help="Verify local prerequisites."
     )
     return parser.parse_args(
@@ -94,11 +101,24 @@ def configuration(args):
         cfg[key] = int(cfg.get(key, default))
         if not 1 <= cfg[key] <= (10 if key == "NETWORK_TIMEOUT" else 30):
             raise ValueError("Invalid timeout: " + key)
+    if args.tcp_target is not None:
+        match = re.fullmatch(r"([0-9.]+):([0-9]{1,5})", args.tcp_target)
+        if not match:
+            raise ValueError("--lan-tcp needs an IPv4 address and a port.")
+        cfg["LAN_TCP_TARGET"] = "custom"
+        cfg["LAN_TCP_IP"], cfg["LAN_TCP_PORT"] = match.groups()
     mode = cfg.setdefault("LAN_TCP_TARGET", "gateway")
     if mode not in {"gateway", "dns", "custom"}:
         raise ValueError("Invalid LAN_TCP_TARGET.")
     if cfg.setdefault("LAN_TCP_MISSING", "skip") not in {"skip", "warn"}:
         raise ValueError("Invalid LAN_TCP_MISSING.")
+    # Few gateways offer a service, so there any sign of life is enough. Someone
+    # who names a target wants to know whether that service answers.
+    service = cfg.setdefault(
+        "LAN_TCP_SERVICE", "optional" if mode == "gateway" else "required"
+    )
+    if service not in {"optional", "required"}:
+        raise ValueError("Invalid LAN_TCP_SERVICE.")
     port = cfg.get("LAN_TCP_PORT", "53" if mode == "dns" else "443")
     if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
         raise ValueError("LAN_TCP_PORT must be between 1 and 65535.")
@@ -208,6 +228,15 @@ def tcp(endpoint, timeout):
     start = time.monotonic()
     with socket.create_connection(endpoint, timeout):
         return (time.monotonic() - start) * 1000
+
+
+def lenient_tcp(endpoint, timeout):
+    """Time a connection where a refusal is an answer as good as any."""
+    start = time.monotonic()
+    try:
+        return tcp(endpoint, timeout), False
+    except ConnectionRefusedError:
+        return (time.monotonic() - start) * 1000, True
 
 
 def dns(name, timeout):
@@ -364,6 +393,7 @@ def measure(cfg):
             endpoint = cfg[scope.upper() + "_" + key]
             endpoints[scope + suffix] = endpoint
             hosts[scope + suffix] = endpoint[0]
+    optional = cfg["LAN_TCP_SERVICE"] == "optional"
     timeout = cfg["NETWORK_TIMEOUT"]
     targets = [
         {"name": name, "host": host, "mode": "icmp", "port": 0}
@@ -390,7 +420,8 @@ def measure(cfg):
             "Pi": pool.submit(health),
         }
         for name, endpoint in endpoints.items():
-            tasks[name + " TCP"] = pool.submit(tcp, endpoint, timeout)
+            connect = lenient_tcp if optional and name == "LAN" else tcp
+            tasks[name + " TCP"] = pool.submit(connect, endpoint, timeout)
         for scope in SCOPES[1:]:
             prefix = scope.upper() + "_"
             tasks[scope + " DNS"] = pool.submit(
@@ -405,6 +436,13 @@ def measure(cfg):
         for name, task in tasks.items():
             try:
                 data[name] = task.result()
+                if optional and name == "LAN TCP":
+                    data[name], refused = data[name]
+                    if refused:
+                        data["LAN TCP note"] = (
+                            "Connection refused, counted as an answer "
+                            f"({data['LAN TCP target']})"
+                        )
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 data[name] = None
                 # The log keeps its "HTTPS" key and PRTG its channel name, so
@@ -416,6 +454,11 @@ def measure(cfg):
                 reason = failure_reason(label, error)
                 if name == "LAN TCP":
                     reason += f" ({data['LAN TCP target']})"
+                    # Ping is the first task, so its result is already in.
+                    lan = (data["ping"] or {}).get("LAN", {})
+                    if optional and lan.get("reachable"):
+                        data["LAN TCP note"] = reason + ". The gateway answers ping"
+                        continue
                 data["errors"].append(label + ": " + reason)
     return data
 
@@ -485,7 +528,10 @@ def present(cfg, data):
                 state = WARN
             if name + " TCP" in data:
                 elapsed = data[name + " TCP"]
-                if elapsed is None or slow(scope, "TCP", elapsed, name):
+                silent = elapsed is None and not (
+                    scope == "LAN" and "LAN TCP note" in data
+                )
+                if silent or slow(scope, "TCP", elapsed, name):
                     state = WARN
         if i and all(data[name + " TCP"] is None for name in names):
             state = DOWN
@@ -561,6 +607,8 @@ def work(args):
     summary = "; ".join(notes)[:1800] or "All site checks passed."
     if "LAN TCP skipped" in data and cfg["LAN_TCP_MISSING"] == "skip":
         notes.append("LAN TCP skipped. " + data["LAN TCP skipped"])
+    if "LAN TCP note" in data:
+        notes.append("LAN TCP: " + data["LAN TCP note"])
     failed = any(c["type"] == "lookup" and c["value"] == DOWN for c in channels)
     try:
         runpy.run_path(LOG_CLIENT)["report"](

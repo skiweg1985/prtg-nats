@@ -500,7 +500,8 @@ service is described in
 
 In **Sensors**, open **site-check**, then **Settings** and **Targets**.
 Under **Local network**, configure the TCP check independently of the
-gateway ping. Deploy sensor version 3 or later to apply these settings.
+gateway ping. Deploy sensor version 3 or later to apply these settings,
+version 5 or later for `LAN_TCP_SERVICE`.
 Existing profiles use the gateway on port 443 without a profile edit.
 
 | Key | Values | Default |
@@ -508,10 +509,13 @@ Existing profiles use the gateway on port 443 without a profile edit.
 | `LAN_TCP_TARGET` | `gateway`, `dns` (directly connected IPv4 resolver) or `custom` | `gateway` |
 | `LAN_TCP_PORT` | 1 to 65535 | 443, or 53 for `dns` |
 | `LAN_TCP_IP` | IPv4 address without a port, required for `custom` | None |
+| `LAN_TCP_SERVICE` | `optional` (a refusal counts as an answer, and a gateway ping reply is enough) or `required` | `optional` for `gateway`, otherwise `required` |
 | `LAN_TCP_MISSING` | `skip` or `warn` when no automatic target is available | `skip` |
 
-A failed connection always warns. The check measures only TCP connection
-time. The HTTPS settings below have no effect on LAN TCP.
+With `required`, a failed connection always warns. With `optional`, it warns
+only if the gateway does not answer ping either. The sensor parameter
+`--lan-tcp IPV4:PORT` replaces target, address and port for one PRTG sensor.
+The check measures only TCP connection time. The HTTPS settings below have no effect on LAN TCP.
 
 ### Site check HTTP and HTTPS targets
 

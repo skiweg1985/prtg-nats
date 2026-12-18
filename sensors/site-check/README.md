@@ -49,23 +49,50 @@ curl and supplies an independent instance of the link-quality ICMP helper.
 
 ## Choose the LAN TCP target
 
-Deploy sensor version 3 to the probes after updating the platform. This
-version connects to the probe's IPv4 default gateway on TCP port 443 even
+Deploy sensor version 5 to the probes after updating the platform. The
+sensor connects to the probe's IPv4 default gateway on TCP port 443 even
 for existing profiles. It measures the TCP connection time without a TLS
 handshake or HTTP request. LAN ping always checks the gateway.
 
-Under **Settings**, open **Targets** and find **Local network**. If the
-gateway does not accept TCP connections on port 443, choose another port
-or enter the IPv4 address of a known local service. To keep the previous
-test, select **Local DNS server** and port 53. This mode only considers
+Under **Settings**, open **Targets** and find **Local network** to choose
+another port or the IPv4 address of a known local service. To test the local
+DNS server, select **Local DNS server** and port 53. This mode only considers
 directly connected IPv4 resolvers on the gateway interface and ignores
 loopback addresses.
 
 If the probe cannot find an automatic target, **Skip** keeps the ping
 result and logs the reason. Choose **Warn** to flag the missing target
-in PRTG. A refused connection or timeout always warns. The log shows the
+in PRTG. The log shows the
 address and port when a connection was attempted. Channel 13 reports
 `-1` for both skipped and failed attempts.
+
+### Sites without a local service
+
+Many gateways offer no TCP service. **TCP service** decides what that means.
+For the gateway it is **Optional**, for other targets **Required**.
+
+| Reply to the TCP connection | Optional | Required |
+| --- | --- | --- |
+| Accepted | OK, time in ms | OK, time in ms |
+| Refused | OK, time in ms | Warning, `-1` |
+| None, gateway answers ping | OK, `-1` | Warning, `-1` |
+| None, gateway does not answer ping | Warning, `-1` | Warning, `-1` |
+
+A refusal is a reply over TCP, so its time is a real measurement. The sensor
+log names refusals and missing replies even when the status stays OK. One
+profile therefore fits all sites.
+
+### Override the target for one sensor
+
+Pass `--lan-tcp 192.0.2.10:443` in PRTG to check a known local service while
+everything else still comes from the profile. The sensor page builds the
+line under **Parameters**. The value needs an IPv4 address and a port. The
+service is required unless the profile sets **TCP service** to optional.
+
+If the sensor sits on a local device in PRTG, such as the site's switch,
+`--lan-tcp %host:443` inserts the address of that device, and the same line
+works at every site. The device must be entered in PRTG with its IPv4
+address. A DNS name is rejected.
 
 ## Check an internal page over HTTP
 
