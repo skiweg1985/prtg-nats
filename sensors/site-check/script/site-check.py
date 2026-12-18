@@ -126,8 +126,16 @@ def configuration(args):
         if cfg[prefix + "PRIMARY"][0] == cfg[prefix + "SECONDARY"][0]:
             raise ValueError("Choose independent targets for " + scope)
         url = urlsplit(cfg[prefix + "URL"])
-        if url.scheme != "https" or not url.hostname or url.username is not None:
-            raise ValueError("Expected an HTTPS URL without credentials.")
+        schemes = {"http", "https"} if scope == "Internal" else {"https"}
+        if (
+            url.scheme not in schemes
+            or not url.hostname
+            or url.username is not None
+        ):
+            raise ValueError(
+                f"Expected an {'HTTP or ' * (scope == 'Internal')}HTTPS URL "
+                f"without credentials for {scope}."
+            )
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", cfg[prefix + "NAME"]):
             raise ValueError("Invalid DNS name for " + scope)
         cfg.setdefault(prefix + "STATUS", "200")
@@ -136,6 +144,19 @@ def configuration(args):
         if cfg.get(prefix + "SKIP_TLS_VERIFY", "false") not in {"true", "false"}:
             raise ValueError("Expected true or false for " + prefix + "SKIP_TLS_VERIFY")
     return cfg
+
+
+def web_protocol(cfg, scope):
+    scheme = urlsplit(cfg[scope.upper() + "_URL"]).scheme
+    return "HTTP" if scheme == "http" else "HTTPS"
+
+
+def skips_verification(cfg, scope):
+    # Plain HTTP has no certificate, so a leftover switch means nothing there.
+    return (
+        web_protocol(cfg, scope) == "HTTPS"
+        and cfg.get(scope.upper() + "_SKIP_TLS_VERIFY") == "true"
+    )
 
 
 def detect_targets(routes, resolvers, cfg):
@@ -199,6 +220,7 @@ def dns(name, timeout):
 
 
 def https(url, timeout, *, skip_verify=False):
+    plain = urlsplit(url).scheme == "http"
     result = subprocess.run(
         [
             "curl",
@@ -208,13 +230,14 @@ def https(url, timeout, *, skip_verify=False):
             "--show-error",
             *(["--insecure"] if skip_verify else []),
             "--proto",
-            "=https",
+            "=http" if plain else "=https",
             "--max-time",
             str(timeout),
             "--output",
             os.devnull,
             "--write-out",
-            "%{http_code} %{time_starttransfer} %{time_appconnect}",
+            "%{http_code} %{time_starttransfer} "
+            + ("%{time_connect}" if plain else "%{time_appconnect}"),
             "--url",
             url,
         ],
@@ -225,15 +248,15 @@ def https(url, timeout, *, skip_verify=False):
         errors="replace",
         env={**os.environ, "LC_ALL": "C"},
     )
-    status, elapsed, tls = result.stdout.split()
+    status, elapsed, connected = result.stdout.split()
     return {
         "status": status,
         "ms": float(elapsed) * 1000,
-        "connected_ms": float(tls) * 1000,
+        "connected_ms": float(connected) * 1000,
     }
 
 
-def https_failure(error):
+def https_failure(error, protocol="HTTPS"):
     # curl may echo URLs and server-supplied data. Only fixed messages may
     # leave the probe, even for an unfamiliar TLS backend or error code.
     if error.returncode in (51, 60):
@@ -257,16 +280,18 @@ def https_failure(error):
             "Check the issuer, hostname and validity dates"
         )
     return {
-        3: "Invalid HTTPS URL",
+        3: f"Invalid {protocol} URL",
         5: "Could not resolve the proxy name",
-        6: "Could not resolve the HTTPS hostname",
-        7: "Could not connect to the HTTPS server",
-        28: "HTTPS request timed out",
+        6: f"Could not resolve the {protocol} hostname",
+        7: f"Could not connect to the {protocol} server",
+        28: f"{protocol} request timed out",
         35: "TLS handshake failed",
         52: "Server closed the connection without an HTTP response",
         56: "Connection lost while receiving the response",
         77: "Could not read the probe's trusted CA certificates",
-    }.get(error.returncode, f"HTTPS request failed (curl error {error.returncode})")
+    }.get(
+        error.returncode, f"{protocol} request failed (curl error {error.returncode})"
+    )
 
 
 def failure_reason(name, error):
@@ -280,12 +305,13 @@ def failure_reason(name, error):
         if isinstance(error, FileNotFoundError):
             return "The probe needs getent for DNS checks"
         return "The probe could not resolve the configured name"
-    if name.endswith(" HTTPS"):
+    if name.endswith((" HTTPS", " HTTP")):
+        protocol = name.rpartition(" ")[2]
         if isinstance(error, FileNotFoundError):
-            return "The probe needs curl for HTTPS checks"
+            return f"The probe needs curl for {protocol} checks"
         if isinstance(error, subprocess.CalledProcessError):
-            return https_failure(error)
-        return "Could not obtain an HTTPS measurement"
+            return https_failure(error, protocol)
+        return f"Could not obtain an {protocol} measurement"
     if isinstance(error, ConnectionRefusedError):
         return "Connection refused"
     if isinstance(error, OSError) and error.errno in (
@@ -374,17 +400,23 @@ def measure(cfg):
                 https,
                 cfg[prefix + "URL"],
                 cfg["HTTPS_TIMEOUT"],
-                skip_verify=cfg.get(prefix + "SKIP_TLS_VERIFY") == "true",
+                skip_verify=skips_verification(cfg, scope),
             )
         for name, task in tasks.items():
             try:
                 data[name] = task.result()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 data[name] = None
-                reason = failure_reason(name, error)
+                # The log keeps its "HTTPS" key and PRTG its channel name, so
+                # only the message names the protocol that was really used.
+                label = name
+                if name.endswith(" HTTPS"):
+                    scope = name.partition(" ")[0]
+                    label = f"{scope} {web_protocol(cfg, scope)}"
+                reason = failure_reason(label, error)
                 if name == "LAN TCP":
                     reason += f" ({data['LAN TCP target']})"
-                data["errors"].append(name + ": " + reason)
+                data["errors"].append(label + ": " + reason)
     return data
 
 
@@ -420,8 +452,9 @@ def present(cfg, data):
         limit = cfg["WARN_" + scope.upper() + "_" + metric]
         if limit and value is not None and value >= limit:
             unit = "%" if metric == "LOSS" else " ms"
+            label = web_protocol(cfg, scope) if metric == "HTTPS" else metric
             notes.append(
-                f"{target or scope} {metric}: {value:.1f}{unit} (limit {limit}{unit})"
+                f"{target or scope} {label}: {value:.1f}{unit} (limit {limit}{unit})"
             )
             return True
         return False
@@ -475,7 +508,8 @@ def present(cfg, data):
             expected = cfg[scope.upper() + "_STATUS"]
             if web["status"] != expected:
                 notes.append(
-                    f"{scope} HTTPS: HTTP {web['status']}, expected {expected}"
+                    f"{scope} {web_protocol(cfg, scope)}: "
+                    f"HTTP {web['status']}, expected {expected}"
                 )
                 state = WARN
             if slow(scope, "HTTPS", web["ms"]):
@@ -491,7 +525,7 @@ def present(cfg, data):
     if trouble:
         notes.append("Probe: check temperature, throttling and power")
     for scope in SCOPES[1:]:
-        if cfg.get(scope.upper() + "_SKIP_TLS_VERIFY") == "true":
+        if skips_verification(cfg, scope):
             notes.append(scope + " HTTPS: certificate verification disabled")
     status(29, "Probe", WARN if trouble else OK)
     number(30, "Temperature", pi.get("temp"), "C")

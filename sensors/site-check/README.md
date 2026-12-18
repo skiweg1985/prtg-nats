@@ -7,8 +7,8 @@ let you compare a slow application with the network and the probe itself.
 
 1. In the web platform open **Sensors**, select `site-check` and open
    **Settings** to configure `default`. Under **Targets**, enter two internal
-   IP addresses with TCP ports, an internal DNS name and a small HTTPS page
-   without a login. Check the public targets. Review timeouts and warning
+   IP addresses with TCP ports, an internal DNS name and a small HTTP or
+   HTTPS page without a login. Check the public targets. Review timeouts and warning
    thresholds under **Limits**. To save only on the server, leave the
    selection under **Probes** empty. Click **Save** from any tab.
 2. Deploy to one or more probes. The rollout sends `default` even on the
@@ -66,6 +66,21 @@ result and logs the reason. Choose **Warn** to flag the missing target
 in PRTG. A refused connection or timeout always warns. The log shows the
 address and port when a connection was attempted. Channel 13 reports
 `-1` for both skipped and failed attempts.
+
+## Check an internal page over HTTP
+
+With sensor version 4 or later, the internal URL can start with `http://`.
+Deploy this version to the probes before you save such a URL. Older versions
+reject it and report a configuration error. The internet URL always needs
+`https://`.
+
+Channels 25 and 26 keep their HTTPS names so that existing PRTG objects and
+their history stay intact. `HTTPS_TIMEOUT` and `WARN_INTERNAL_HTTPS` also
+apply to HTTP. Messages and the sensor log say **Internal HTTP**.
+
+HTTP has no certificate, so the settings hide the certificate exception and
+saving removes it. The check does not follow redirects: if the server
+redirects to HTTPS, enter the `https://` URL instead.
 
 ## Diagnose HTTPS failures
 

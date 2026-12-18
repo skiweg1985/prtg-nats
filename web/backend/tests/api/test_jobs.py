@@ -249,7 +249,8 @@ async def test_site_check_rollout_supplies_the_default_profile(
         {"LAN_TCP_PORT": "65536"},
         {"LAN_TCP_PORT": "4.43"},
         {"LAN_TCP_MISSING": "ignore"},
-        {"INTERNAL_URL": "http://service.example/"},
+        {"INTERNAL_URL": "ftp://service.example/"},
+        {"INTERNET_URL": "http://service.example/"},
         {"INTERNAL_SKIP_TLS_VERIFY": "typo"},
         {"INTERNET_SKIP_TLS_VERIFY": "2"},
     ):
@@ -259,6 +260,14 @@ async def test_site_check_rollout_supplies_the_default_profile(
     assert stored["INTERNAL_URL"] == "https://service.example/"
     assert stored["INTERNAL_SKIP_TLS_VERIFY"] == "true"
     assert "INTERNET_SKIP_TLS_VERIFY" not in stored
+    plain = values | {"INTERNAL_URL": "http://service.example/"}
+    saved = await client.put(url, json={"values": plain})
+    assert saved.status_code == 202, saved.text
+    stored = (await client.get(url)).json()["values"]
+    assert stored["INTERNAL_URL"] == "http://service.example/"
+    assert "INTERNAL_SKIP_TLS_VERIFY" not in stored
+    saved = await client.put(url, json={"values": values})
+    assert saved.status_code == 202, saved.text
     runner = build_runner(settings, transport)
     await drain(runner)
     created = await client.post(

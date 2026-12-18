@@ -216,6 +216,7 @@ function Targets({ scope, fields, values, onChange }: Settings & { scope: 'INTER
   const get = (suffix: string) => fields.find((field) => field.name === `${scope}_${suffix}`)
   const tls = get('SKIP_TLS_VERIFY')
   const skip = tls && isSwitchedOn(values[tls.name])
+  const plainHttp = /^\s*http:\/\//i.test(values[`${scope}_URL`] ?? '')
 
   function help(field: ProfileField) {
     return (
@@ -229,15 +230,18 @@ function Targets({ scope, fields, values, onChange }: Settings & { scope: 'INTER
   function target(suffix: keyof typeof examples) {
     const field = get(suffix)
     if (!field) return null
+    const label = suffix === 'URL' && scope === 'INTERNAL'
+      ? t('siteCheck.internalUrl')
+      : t(`siteCheck.target.${suffix}`)
     const input = {
       name: field.name,
       required: field.required,
       value: values[field.name] ?? '',
       placeholder: String(field.default ?? examples[suffix]),
-      'aria-label': `${t(`siteCheck.scope.${scope}`)} ${t(`siteCheck.target.${suffix}`)}`,
+      'aria-label': `${t(`siteCheck.scope.${scope}`)} ${label}`,
     }
     return (
-      <Field label={t(`siteCheck.target.${suffix}`)} hint={help(field)}>
+      <Field label={label} hint={help(field)}>
         {field.type === 'string' ? (
           <Textarea
             {...input}
@@ -278,7 +282,7 @@ function Targets({ scope, fields, values, onChange }: Settings & { scope: 'INTER
         {target('URL')}
         {target('STATUS')}
       </div>
-      {tls && (
+      {tls && !plainHttp && (
         <div className="mt-3 space-y-2 [&_input]:size-4 [&_input]:shrink-0">
           <CheckboxField
             label={fieldLabel(t, tls, 'site-check')}
