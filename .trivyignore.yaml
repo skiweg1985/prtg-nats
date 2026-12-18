@@ -1,4 +1,16 @@
 # Advisories accepted for a time, each with the reason it does not apply here
 # and the date it has to be looked at again. An entry past its date stops
 # ignoring and the scan fails, which is the reminder.
-vulnerabilities: []
+vulnerabilities:
+  - id: CVE-2026-124747
+    purls:
+      - pkg:apk/alpine/busybox@1.38.0-r9
+      - pkg:apk/alpine/busybox-binsh@1.38.0-r9
+      - pkg:apk/alpine/ssl_client@1.38.0-r9
+    statement: >-
+      busybox wget resuming an FTP download, in the Alpine base of the NATS
+      image. The container runs wget only as its health check, over HTTP
+      against its own loopback address, and never uses FTP or resumes.
+      No NATS 2.15.4 image carries the fix yet. Remove once the pinned one
+      ships busybox 1.38.0-r12 or newer.
+    expired_at: 2027-02-14
