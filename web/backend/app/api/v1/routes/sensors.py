@@ -342,6 +342,10 @@ async def write_profile(
             values.setdefault("LAN_TCP_PORT", "53")
         if values.get("LAN_TCP_TARGET") != "custom":
             values.pop("LAN_TCP_IP", None)
+        # Without a certificate the exception is void. Dropping it keeps it from
+        # coming back unnoticed when the target moves to HTTPS.
+        if values.get("INTERNAL_URL", "").lower().startswith("http://"):
+            values.pop("INTERNAL_SKIP_TLS_VERIFY", None)
         for setting in schema.settings:
             if setting.default is not None:
                 values.setdefault(setting.name, str(setting.default))
@@ -430,7 +434,8 @@ def _validate_site_check(values: dict[str, str]) -> None:
             elif key.endswith("_URL"):
                 url = urlsplit(value)
                 valid = (
-                    url.scheme == "https"
+                    url.scheme
+                    in ({"http", "https"} if key == "INTERNAL_URL" else {"https"})
                     and bool(url.hostname)
                     and url.username is None
                     and url.port != 0

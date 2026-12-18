@@ -77,7 +77,7 @@
     {
       "name": "INTERNAL_URL",
       "type": "string",
-      "description": "Small HTTPS page without authentication.",
+      "description": "Small page without authentication. Accepts http:// and https://.",
       "required": true
     },
     {

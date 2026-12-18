@@ -1,7 +1,7 @@
 ---
 title: Configuration reference
 role: operator
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # Configuration reference
@@ -513,12 +513,17 @@ Existing profiles use the gateway on port 443 without a profile edit.
 A failed connection always warns. The check measures only TCP connection
 time. The HTTPS settings below have no effect on LAN TCP.
 
-### Site check HTTPS targets
+### Site check HTTP and HTTPS targets
 
 In **Sensors**, open **site-check** and edit the variant under **Settings**.
 On the **Targets** tab, each HTTPS target has its own certificate setting.
 The [site check](../../sensors/site-check/README.md) verifies both servers by
 default. Version 2 of the sensor supports these optional variant settings.
+
+`INTERNAL_URL` accepts `http://` and `https://` from sensor version 4.
+Deploy that version before saving an HTTP URL. `INTERNET_URL` requires
+`https://`. Saving an internal HTTP URL removes `INTERNAL_SKIP_TLS_VERIFY`,
+because there is no certificate to check.
 
 | Key | Applies to | Default |
 | --- | --- | --- |

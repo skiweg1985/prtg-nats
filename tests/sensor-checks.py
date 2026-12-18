@@ -4730,6 +4730,39 @@ def check_site_https(site, args):
             check_true("slow backup identifies target, units and limit",
                        "Internal backup TCP: 310.0 ms (limit 300 ms)" in notes)
 
+    # A leftover certificate exception must neither reach curl nor be reported.
+    plain = "INTERNAL_URL=http://site.example/\nINTERNAL_SKIP_TLS_VERIFY=true\n"
+    profile.write_text(original + plain)
+    cfg = site.configuration(args)
+    answer = subprocess.CompletedProcess([], 0, "200 2.500 0.050")
+    with patch.object(site.subprocess, "run", return_value=answer) as curl:
+        channels, notes = site.present(cfg, site.measure(cfg))
+    commands = {call.args[0][-1]: call.args[0] for call in curl.call_args_list
+                if call.args[0][0] == "curl"}
+    command = commands[cfg["INTERNAL_URL"]]
+    check("an internal HTTP URL allows HTTP only",
+          command[command.index("--proto") + 1], "=http")
+    check("plain HTTP has no certificate to skip", "--insecure" in command, False)
+    check_true("plain HTTP times the TCP connection", any("time_connect" in a for a in command))
+    command = commands[cfg["INTERNET_URL"]]
+    check("the internet target stays on HTTPS", command[command.index("--proto") + 1], "=https")
+    check("HTTP fills the same channel", next(c["value"] for c in channels if c["id"] == 26), 2500)
+    check_true("a slow reply names HTTP", "Internal HTTP: 2500.0 ms (limit 2000 ms)" in notes)
+    check("no certificate note for HTTP", any("certificate" in note for note in notes), False)
+    refused = subprocess.CalledProcessError(7, ["curl"], stderr="")
+    with patch.object(site.subprocess, "run", side_effect=refused):
+        data = site.measure(cfg)
+    check_true("a failed HTTP request names HTTP",
+               "Internal HTTP: Could not connect to the HTTP server" in data["errors"])
+    for url in ("INTERNET_URL=http://site.example/", "INTERNAL_URL=ftp://site.example/"):
+        profile.write_text(original + url + "\n")
+        try:
+            site.configuration(args)
+        except ValueError as error:
+            check_true("reject " + url, "HTTPS URL" in str(error))
+        else:
+            check_true("reject " + url, False)
+
     profile.write_text(original + "INTERNAL_SKIP_TLS_VERIFY=typo\n")
     try:
         site.configuration(args)

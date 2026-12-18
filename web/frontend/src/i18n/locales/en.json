@@ -2318,6 +2318,7 @@
       "INTERNET": "Internet",
       "LAN": "LAN"
     },
+    "internalUrl": "HTTP or HTTPS URL",
     "target": {
       "PRIMARY": "Primary target",
       "SECONDARY": "Backup target",
@@ -2329,7 +2330,7 @@
     "time": {
       "NETWORK_TIMEOUT": "Ping & TCP",
       "DNS_TIMEOUT": "DNS",
-      "HTTPS_TIMEOUT": "HTTPS"
+      "HTTPS_TIMEOUT": "HTTP(S)"
     },
     "warnings": "Warning thresholds",
     "warningHint": "A warning starts at the specified value. Set a limit to 0 to disable it.",
@@ -2338,7 +2339,7 @@
       "TCP": "TCP (ms)",
       "LOSS": "Packet loss (%)",
       "DNS": "DNS (ms)",
-      "HTTPS": "HTTPS (ms)"
+      "HTTPS": "HTTP(S) (ms)"
     },
     "recipients_one": "{{count}} probe selected",
     "recipients_other": "{{count}} probes selected",
@@ -2399,7 +2400,7 @@
       },
       "internal_url": {
         "label": "Internal URL",
-        "hint": "Small HTTPS page without authentication."
+        "hint": "Small page without authentication, with http:// or https://."
       },
       "internal_status": {
         "label": "Internal HTTP status",
@@ -2442,7 +2443,7 @@
         "hint": "Seconds per test."
       },
       "https_timeout": {
-        "label": "HTTPS timeout (s)",
+        "label": "HTTP(S) timeout (s)",
         "hint": "Seconds per test."
       },
       "warn_lan_ping": {
@@ -2490,7 +2491,7 @@
         "hint": "Warn at this value. Zero disables the limit."
       },
       "warn_internal_https": {
-        "label": "Internal HTTPS (ms)",
+        "label": "Internal HTTP(S) (ms)",
         "hint": "Warn at this value. Zero disables the limit."
       },
       "warn_internet_https": {
