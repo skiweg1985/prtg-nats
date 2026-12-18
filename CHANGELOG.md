@@ -3,6 +3,45 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.13 - test version (2026-12-18)
+
+This test version on `dev` lets one site check profile fit sites whose
+gateway offers no TCP service. After updating the platform, deploy
+`site-check` version 5 to the probes.
+
+**The LAN check no longer warns just because a service is missing.** A
+refused connection to the default gateway now counts as an answer and shows
+its time. If the gateway stays silent on TCP but answers ping, the status
+stays OK, **LAN TCP** shows `-1` and the sensor log gives the reason.
+Existing profiles that use the gateway change to this rating without an
+edit. To keep the previous warning, set **TCP service** to **Required**
+under **Settings** → **Targets** → **Local network**. The local DNS server
+and custom addresses still require a working service by default.
+
+**One PRTG sensor can use its own LAN target.** The new parameter
+`--lan-tcp 192.0.2.10:443` replaces the target from the profile. The
+parameter form on the sensor page builds the line. On a local device in
+PRTG, `--lan-tcp %host:443` is meant to insert the device's address, which
+has to be an IPv4 address. This has not been tried in PRTG yet.
+
+**The internal page can use plain HTTP.** The internal URL now accepts
+`http://` as well as `https://`. Deploy the sensor before you save such a
+URL, because versions before 4 reject it. For an HTTP URL the certificate
+exception is hidden and removed on saving. The internet URL still requires
+HTTPS.
+
+All 23 PRTG channels and the lookup file stay unchanged.
+
+The update also brings security fixes for `vite`, which is used to build the
+interface, and for `busybox` in the reverse proxy image. The NATS image still
+contains the affected `busybox` (CVE-2026-124747), because no fixed image
+exists yet. The flaw is in FTP downloads, which that container never makes.
+
+No database migration is required. To roll back, change an internal
+`http://` URL back to `https://` and remove `--lan-tcp` from the PRTG
+sensors. Then restore the platform at `v0.2.0-dev.12` and redeploy
+`site-check` version 3.
+
 ## 0.2.0-dev.12 - test version (2026-12-16)
 
 This test version on `dev` fixes enrollment on hosts without an MPP package.
