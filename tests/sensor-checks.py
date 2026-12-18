@@ -4674,17 +4674,60 @@ def check_site_lan(site, args, routes):
         return 12
     with patch.object(site, "tcp", side_effect=refused):
         state, value, notes = lan(custom)
-        check("refused LAN TCP always warns", (state, value), (site.WARN, -1))
+        check("a refused named service warns", (state, value), (site.WARN, -1))
         check_true("refusal identifies the target", "LAN TCP: Connection refused (192.0.2.33:8443)" in notes)
     for invalid in ("LAN_TCP_TARGET=typo", "LAN_TCP_TARGET=custom",
                     "LAN_TCP_TARGET=custom\nLAN_TCP_IP=127.0.0.1",
-                    "LAN_TCP_PORT=65536", "LAN_TCP_PORT=0", "LAN_TCP_MISSING=typo"):
+                    "LAN_TCP_PORT=65536", "LAN_TCP_PORT=0", "LAN_TCP_MISSING=typo",
+                    "LAN_TCP_SERVICE=typo"):
         try:
             config(invalid)
         except ValueError as error:
             check_true("reject invalid LAN settings", "LAN_TCP" in str(error))
         else:
             check_true("reject invalid LAN settings", False)
+
+    def failing(error):
+        def connect(endpoint, timeout):
+            if endpoint[0] in ("192.0.2.1", "192.0.2.33"):
+                raise error
+            return 12
+        return patch.object(site, "tcp", side_effect=connect)
+
+    gateway, strict = config(), config("LAN_TCP_SERVICE=required\n")
+    with failing(ConnectionRefusedError()):
+        state, value, notes = lan(gateway)
+        check_true("a refusing gateway is timed", state == site.OK and 0 <= value < 100)
+        check("and not reported in PRTG", any("LAN" in s for s in notes), False)
+        check("required service warns on refusal", lan(strict)[:2], (site.WARN, -1))
+        check("optional named service accepts refusal",
+              lan(dict(custom, LAN_TCP_SERVICE="optional"))[0], site.OK)
+    silent_ping = lambda job, timeout: {
+        t["name"]: {"reachable": t["name"] != "LAN", "loss_percent": 100 * (t["name"] == "LAN")}
+        for t in job["targets"]}
+    with failing(TimeoutError()):
+        check("ping covers a silent gateway port", lan(gateway)[:2], (site.OK, -1))
+        check("required service warns on timeout", lan(strict)[:2], (site.WARN, -1))
+        with patch.object(site, "helper", side_effect=silent_ping):
+            state, value, notes = lan(gateway)
+            check("no TCP and no ping warns", (state, value), (site.WARN, -1))
+            check_true("and names the endpoint", "LAN TCP: Timed out (192.0.2.1:443)" in notes)
+        with patch.object(site, "helper", side_effect=OSError):
+            check("a broken ping helper vouches for nothing", lan(gateway)[0], site.WARN)
+
+    def override(value):
+        return site.configuration(Mock(profile="default", warn=[], tcp_target=value))
+    cfg = override("192.0.2.44:8443")
+    check("the parameter replaces the profile target",
+          (site.detect_targets(routes, "", cfg)[1], cfg["LAN_TCP_SERVICE"]),
+          (("192.0.2.44", 8443), "required"))
+    for value in ("", "192.0.2.44", "switch.example:443", "127.0.0.1:443", "192.0.2.44:0", "%host:443"):
+        try:
+            override(value)
+        except ValueError:
+            check_true("reject --lan-tcp " + repr(value), True)
+        else:
+            check_true("reject --lan-tcp " + repr(value), False)
     profile.write_text(original)
 
 
@@ -4820,7 +4863,7 @@ def exercise_sensor_logs(directory, path):
                    INTERNAL_NAME="site.example", INTERNAL_URL="https://site.example/")
     (site.PROFILES / "default.env").write_text(
         "".join(f"{key}={value}\n" for key, value in profile.items()))
-    args = Mock(profile="default", warn=["INTERNAL_TCP=300"], self_check=False)
+    args = Mock(profile="default", warn=["INTERNAL_TCP=300"], tcp_target=None, self_check=False)
     routes = ("Iface Destination Gateway Flags Ref Use Metric Mask\n"
               "eth0 00000000 010200C0 0003 0 0 1 00000000\n"
               "eth0 000200C0 00000000 0001 0 0 1 00FFFFFF\n")
@@ -4960,8 +5003,10 @@ def check_sensor_runs():
             elif sensor == "site-check":
                 check("the log names the actual LAN TCP endpoint",
                       success["body"]["checks"]["LAN TCP target"], "192.0.2.1:443")
-                check_true("LAN TCP timeouts identify the target",
-                           "LAN TCP: Timed out (192.0.2.1:443)" in failure["summary"])
+                check_true("a silent gateway port is logged without a warning",
+                           "LAN TCP: " not in failure["summary"] and any(
+                               line.startswith("LAN TCP: Timed out (192.0.2.1:443)")
+                               for line in failure["body"]["diagnostics"]))
                 check_true("HTTPS error visible in summary and sensor log",
                            "Internal HTTPS: TLS issuer" in failure["summary"]
                            and any("TLS issuer" in line for line in failure["body"]["checks"]["errors"]))

@@ -2361,6 +2361,18 @@
         "label": "Warning limit",
         "hint": "Override a warning limit, e.g. INTERNAL_TCP=250. Zero disables it."
       },
+      "lan_tcp": {
+        "label": "LAN TCP target",
+        "hint": "Replaces the TCP target from the profile for this sensor. IPv4 address with port, e.g. 192.0.2.10:443. Use %host:443 for the address of the device in PRTG."
+      },
+      "lan_tcp_service": {
+        "label": "TCP service",
+        "hint": "Optional: a refused connection counts as an answer. Without any answer, a ping reply from the gateway is enough. Required: the probe warns if it cannot connect.",
+        "choices": {
+          "optional": "Optional",
+          "required": "Required"
+        }
+      },
       "lan_tcp_target": {
         "label": "TCP target",
         "hint": "Ping always checks the default gateway. You can choose a different target for TCP.",
@@ -2376,7 +2388,7 @@
       },
       "lan_tcp_missing": {
         "label": "If target is missing",
-        "hint": "Applies when the probe cannot find a target. Refused connections and timeouts always trigger a warning.",
+        "hint": "Applies when the probe cannot find a target.",
         "choices": {
           "skip": "Skip",
           "warn": "Warn"

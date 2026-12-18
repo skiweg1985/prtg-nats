@@ -403,6 +403,8 @@ def _validate_site_check(values: dict[str, str]) -> None:
         try:
             if key == "LAN_TCP_TARGET":
                 valid = value in {"gateway", "dns", "custom"}
+            elif key == "LAN_TCP_SERVICE":
+                valid = value in {"optional", "required"}
             elif key == "LAN_TCP_MISSING":
                 valid = value in {"skip", "warn"}
             elif key == "LAN_TCP_PORT":
