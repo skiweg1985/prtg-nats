@@ -31,6 +31,7 @@ function ca(sha256: string, subject: string, overrides: Partial<TrustedCa> = {})
     not_after: '2036-01-01T00:00:00Z',
     status: 'valid',
     probes: [],
+    for_new_probes: false,
     ...overrides,
   }
 }
@@ -81,6 +82,11 @@ const server = setupServer(
       },
       { status: 422 },
     )
+  }),
+  http.patch('/api/v1/trusted-cas/:sha256', async ({ request, params }) => {
+    sent.push({ path: `update ${String(params.sha256)}`, body: await request.json() })
+    stored = stored.map((entry) => ({ ...entry, for_new_probes: true }))
+    return new HttpResponse(null, { status: 204 })
   }),
   http.post('/api/v1/probes/actions/trusted-cas', async ({ request }) => {
     sent.push({ path: 'change', body: await request.json() })
@@ -174,6 +180,19 @@ describe('the trusted CAs of the installation', () => {
       await within(dialog).findByText('The file holds a private key and was not stored.'),
     ).toBeInTheDocument()
     expect(sent).toEqual([{ path: 'upload', body: { content_base64: btoa('content') } }])
+  })
+
+  it('marks a CA for the probes that are enrolled from now on', async () => {
+    const user = userEvent.setup()
+    wrap(<TrustedCasSection />)
+
+    await user.click(await screen.findByRole('button', { name: 'More actions' }))
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Assign to new probes automatically' }),
+    )
+
+    expect(await screen.findByText('Automatic')).toBeInTheDocument()
+    expect(sent).toEqual([{ path: `update ${ROOT}`, body: { for_new_probes: true } }])
   })
 
   it('offers nothing to change without the permissions', async () => {

@@ -1283,6 +1283,7 @@ for synchronous requests, the job error code for rotation). See
 | `POST /certificates/server/renew` | → job, restarts NATS |
 | `GET /trusted-cas` | outside CAs on record and the probes each is assigned to |
 | `POST /trusted-cas` | add the CAs of one file |
+| `PATCH /trusted-cas/{sha256}` | assign it to new probes, or stop doing so |
 | `DELETE /trusted-cas/{sha256}` | remove one that no probe is assigned |
 | `GET /iperf-endpoints` | measurement endpoints and who holds credentials |
 | `GET /iperf-endpoints/{name}` | one of them, same shape as a list entry |
@@ -1348,11 +1349,16 @@ between themselves.
 
 `GET /trusted-cas` needs `certificate.read`. Each entry has `sha256` (of the
 DER certificate), `subject`, `issuer`, `not_before`, `not_after`, `status`
-(`valid`, `expiring_soon` or `expired`) and `probes`, the NATS accounts of the
-probes it is assigned to.
+(`valid`, `expiring_soon` or `expired`), `probes`, the NATS accounts of the
+probes it is assigned to, and `for_new_probes`.
 
-`POST /trusted-cas` and `DELETE /trusted-cas/{sha256}` need
-`certificate.trust`. The upload takes `{"content_base64": "..."}`: PEM with
+`PATCH /trusted-cas/{sha256}` takes `{"for_new_probes": true}`. From then on
+every newly enrolled probe is assigned the CA, and the enrollment job installs
+it. If that fails, the enrollment still succeeds with a warning and the CA
+shows up as a deviation. Probes that are enrolled already, or enrolled again,
+keep their assignment.
+
+`POST`, `PATCH` and `DELETE` need `certificate.trust`. The upload takes `{"content_base64": "..."}`: PEM with
 one or more certificates, or a single DER certificate. It answers `201` with
 the fingerprints as `added` and `known`. The file is accepted or refused as a
 whole, and nothing of a refused file is stored:

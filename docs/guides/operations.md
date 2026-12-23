@@ -626,6 +626,10 @@ as untrusted there until the host knows the CA.
    needs the administrator role.
 2. Select the CAs, choose the probes and deploy.
 
+To have a CA on every probe you enroll from now on, choose **Assign to new
+probes automatically** in its menu. Probes that are enrolled already do not
+change.
+
 The job reports a result per probe. A probe that did not answer keeps the
 assignment: once it is back, its page shows the CA as missing, and deploying
 again or fixing the deviations installs it. Taking a CA off a probe works

@@ -342,3 +342,61 @@ async def test_only_known_and_unambiguous_cas_are_accepted(
     assert both.status_code == 422
     async with session_factory() as db:
         assert list(await db.scalars(select(Job))) == []
+
+
+async def test_a_ca_can_be_marked_for_new_probes(
+    client: AsyncClient,
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await sign_in(client)
+    certificate, _ = make_certificate("Example Root")
+    sha256 = sha256_of(certificate)
+    await upload(client, as_pem(certificate))
+
+    async def marked() -> bool:
+        [entry] = (await client.get("/api/v1/trusted-cas")).json()
+        return bool(entry["for_new_probes"])
+
+    assert await marked() is False
+    for enabled in (True, True, False, True):
+        response = await client.patch(
+            f"/api/v1/trusted-cas/{sha256}", json={"for_new_probes": enabled}
+        )
+        assert response.status_code == 204, response.text
+        assert await marked() is enabled
+
+    # One entry per change, not per request.
+    async with session_factory() as session:
+        events = (
+            await session.scalars(
+                select(AuditEvent).where(AuditEvent.action == "trusted_ca.update")
+            )
+        ).all()
+    assert len(events) == 3
+
+    # Uploading the same CA again later starts without the mark.
+    assert (await client.delete(f"/api/v1/trusted-cas/{sha256}")).status_code == 204
+    await upload(client, as_pem(certificate))
+    assert await marked() is False
+
+    unknown = await client.patch(
+        f"/api/v1/trusted-cas/{'0' * 64}", json={"for_new_probes": True}
+    )
+    assert unknown.status_code == 404
+
+
+async def test_an_expired_ca_cannot_become_the_default(
+    client: AsyncClient, settings: Settings
+) -> None:
+    await sign_in(client)
+    certificate, _ = make_certificate("Old Root", expires_in=timedelta(days=-1))
+    sha256 = sha256_of(certificate)
+    settings.trusted_ca_dir.mkdir(parents=True, exist_ok=True)
+    (settings.trusted_ca_dir / f"{sha256}.pem").write_bytes(as_pem(certificate))
+
+    response = await client.patch(
+        f"/api/v1/trusted-cas/{sha256}", json={"for_new_probes": True}
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "trusted_ca.expired"

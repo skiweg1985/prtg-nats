@@ -614,6 +614,8 @@ export interface TrustedCa {
   status: CertificateStatus
   /** The NATS accounts of the probes it is assigned to. */
   probes: string[]
+  /** Assigned to every probe enrolled from now on. */
+  for_new_probes: boolean
 }
 
 export interface Capabilities {

@@ -22,6 +22,12 @@ class TrustedCaOut(ApiModel):
     # The NATS accounts of the probes it is assigned to. Whether it arrived
     # there is on the probe's own page.
     probes: list[str] = Field(default_factory=list)
+    # Assigned to every probe enrolled from now on.
+    for_new_probes: bool = False
+
+
+class TrustedCaUpdateIn(ApiModel):
+    for_new_probes: bool
 
 
 class TrustedCaUploadIn(ApiModel):

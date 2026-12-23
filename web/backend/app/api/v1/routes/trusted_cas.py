@@ -22,10 +22,15 @@ from app.api.deps.common import (
 )
 from app.api.schemas.trusted_cas import (
     TrustedCaOut,
+    TrustedCaUpdateIn,
     TrustedCaUploadIn,
     TrustedCaUploadOut,
 )
-from app.core.errors import TrustedCaInUseError, TrustedCaInvalidFileError
+from app.core.errors import (
+    TrustedCaExpiredError,
+    TrustedCaInUseError,
+    TrustedCaInvalidFileError,
+)
 from app.core.permissions import Permission
 from app.infrastructure.trusted_cas import TrustedCaStore, parse_upload
 
@@ -39,6 +44,8 @@ async def list_trusted_cas(
     _: Annotated[object, Depends(require_permission(Permission.CERTIFICATE_READ))],
 ) -> list[TrustedCaOut]:
     holders = runtime.trusted_ca_holders()
+    store = TrustedCaStore(settings)
+    for_new_probes = store.for_new_probes()
     return [
         TrustedCaOut(
             sha256=entry.sha256,
@@ -48,8 +55,9 @@ async def list_trusted_cas(
             not_after=entry.not_after,
             status=entry.status,
             probes=holders.get(entry.sha256, []),
+            for_new_probes=entry.sha256 in for_new_probes,
         )
-        for entry in TrustedCaStore(settings).entries()
+        for entry in store.entries()
     ]
 
 
@@ -93,6 +101,44 @@ async def upload_trusted_cas(
     return TrustedCaUploadOut(
         added=[entry.sha256 for entry in entries if entry.sha256 in new],
         known=[entry.sha256 for entry in entries if entry.sha256 not in new],
+    )
+
+
+@router.patch("/{sha256}", status_code=status.HTTP_204_NO_CONTENT)
+async def update_trusted_ca(
+    sha256: str,
+    payload: TrustedCaUpdateIn,
+    settings: SettingsDep,
+    audit: AuditDep,
+    _: Annotated[
+        PrincipalDep, Depends(require_permission(Permission.CERTIFICATE_TRUST))
+    ],
+) -> None:
+    """Decide whether probes enrolled from now on are assigned this CA.
+
+    The probes that are enrolled already keep what they have: changing them is
+    the action on a selection, which says what it does to which host.
+    """
+    store = TrustedCaStore(settings)
+    entry = store.get(sha256)
+    if payload.for_new_probes and entry.expired:
+        raise TrustedCaExpiredError(
+            params={
+                "subject": entry.subject,
+                "not_after": entry.not_after.date().isoformat(),
+            }
+        )
+    before = entry.sha256 in store.for_new_probes()
+    if before == payload.for_new_probes:
+        return
+    store.set_for_new_probes(entry.sha256, payload.for_new_probes)
+    audit.record(
+        action="trusted_ca.update",
+        object_type="trusted_ca",
+        object_id=entry.sha256,
+        object_label=entry.subject,
+        before={"sha256": entry.sha256, "for_new_probes": before},
+        after={"sha256": entry.sha256, "for_new_probes": payload.for_new_probes},
     )
 
 

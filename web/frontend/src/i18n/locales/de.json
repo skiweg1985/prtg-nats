@@ -1008,7 +1008,8 @@
         "trusted_cas_verified": "{{probe}} meldet die zugewiesenen CAs, Anzahl: {{count}}",
         "trusted_ca_expired": "„{{subject}}“ ist abgelaufen und wurde auf {{probe}} weggelassen",
         "trusted_ca_still_trusted": "{{probe}} vertraut „{{subject}}“ weiterhin, weil die CA dort noch auf anderem Weg eingetragen ist",
-        "trusted_cas_left_behind": "Vertrauenswürdige CAs bleiben auf dem Host von {{probe}}, Anzahl: {{count}}"
+        "trusted_cas_left_behind": "Vertrauenswürdige CAs bleiben auf dem Host von {{probe}}, Anzahl: {{count}}",
+        "trusted_cas_not_installed": "Die CAs für neue Probes ließen sich auf {{probe}} nicht installieren. Die Zuweisung bleibt; rolle sie nach dem Einbinden erneut aus."
       },
       "sensor": {
         "resolved_one": "{{sensor}} Version {{version}} für {{probes}} Probe",
@@ -1321,7 +1322,8 @@
       },
       "trusted_ca": {
         "add": "Vertrauenswürdige CA hinzugefügt",
-        "remove": "Vertrauenswürdige CA entfernt"
+        "remove": "Vertrauenswürdige CA entfernt",
+        "update": "Vertrauenswürdige CA geändert"
       }
     }
   },
@@ -1605,7 +1607,11 @@
       "assigned": "{{held}} von {{total}} zugewiesen",
       "removeFrom": "Von {{count}} entfernen",
       "removeTitle": "CA entfernen?",
-      "removeBody": "„{{subject}}“ steht danach nicht mehr zur Auswahl."
+      "removeBody": "„{{subject}}“ steht danach nicht mehr zur Auswahl.",
+      "newProbes": "Neue Probes",
+      "automatic": "Automatisch",
+      "newProbesOn": "Neuen Probes automatisch zuweisen",
+      "newProbesOff": "Neuen Probes nicht mehr zuweisen"
     }
   },
   "notFound": {

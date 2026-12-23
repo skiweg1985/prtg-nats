@@ -194,6 +194,13 @@ export const infrastructure = {
           ),
         },
         {
+          title: L('Neue Probes automatisch versorgen', 'Cover new probes automatically'),
+          text: L(
+            '<p>Ein Administrator wählt im Menü der CA {ui:infrastructure.trustedCas.newProbesOn}. Jede Probe, die du danach einbindest, bekommt die CA gleich mit. Bereits eingebundene Probes ändern sich dadurch nicht.</p>',
+            '<p>In the menu of the CA, an administrator chooses {ui:infrastructure.trustedCas.newProbesOn}. Every probe you enroll after that gets the CA right away. Probes that are enrolled already do not change.</p>',
+          ),
+        },
+        {
           title: L('Stand einer Probe prüfen', 'Check a probe'),
           text: L(
             '<p>Die Seite der Probe zeigt in der {ui:probes.tabs.overview} jede CA mit ihrem Stand, zum Beispiel {ui:probes.trustedCas.state.installed} oder {ui:probes.trustedCas.state.missing}. {ui:probes.trustedCas.choose} ändert die Auswahl für diese eine Probe oder rollt sie erneut aus. Dasselbe erledigt {ui:probes.fixDeviations}.</p>',

@@ -634,6 +634,16 @@ export function useUploadTrustedCas() {
   })
 }
 
+/** Whether probes enrolled from now on are assigned this CA. */
+export function useUpdateTrustedCa() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ sha256, forNewProbes }: { sha256: string; forNewProbes: boolean }) =>
+      api.patch<void>(`/trusted-cas/${sha256}`, { for_new_probes: forNewProbes }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: keys.trustedCas }),
+  })
+}
+
 export function useRemoveTrustedCa() {
   const client = useQueryClient()
   return useMutation({

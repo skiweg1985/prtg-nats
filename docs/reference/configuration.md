@@ -309,6 +309,7 @@ management channel.
 | Path under `runtime/` | What it is |
 | --- | --- |
 | `trusted-cas/SHA256.pem` | an outside CA that can be assigned to probes, one certificate per file, named after its fingerprint |
+| `trusted-cas/SHA256.new-probes` | empty; marks the CA as assigned to every newly enrolled probe |
 | `probes/USER.trusted-cas` | the fingerprints assigned to that probe, one per line; missing when there are none |
 
 Both are written by the web interface, contain no secrets and are part of a

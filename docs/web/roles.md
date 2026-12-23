@@ -49,7 +49,8 @@ endpoint.
 `certificate.trust` decides which outside CAs this installation offers to its
 probes at all. It is separate from `certificate.renew`, which only replaces
 the platform's own server certificate: whoever adds a CA here can make every
-program on a probe's host accept certificates of that CA. Assigning a CA that
+program on a probe's host accept certificates of that CA. It also covers which
+CAs new probes get automatically. Assigning a CA that
 is already on record to a probe, or taking it off, needs `probe.update`.
 
 ## How it is enforced

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.errors import ProbeProtocolError
+from app.core.errors import AppError, ProbeProtocolError
 from app.domain.enums import LogLevel
 from app.infrastructure.helper_signing import HelperSigner
 from app.infrastructure.probe_helper import ProbeConnection
@@ -60,6 +60,38 @@ async def run_on(context: JobContext, username: str) -> dict[str, Any]:
         target=username,
     )
     return {"probe": username, "trusted_cas": len(wanted)}
+
+
+async def install_on_new_probe(
+    context: JobContext, connection: ProbeConnection, username: str
+) -> None:
+    """Give a probe that is just being enrolled the CAs meant for new ones.
+
+    Never a reason to fail the enrolment: the probe works without them, and
+    the assignment stays, so what is missing shows up as a deviation.
+    """
+    store = TrustedCaStore(context.settings)
+    known = store.by_fingerprint()
+    defaults = sorted(
+        sha256
+        for sha256 in store.for_new_probes()
+        if sha256 in known and not known[sha256].expired
+    )
+    if not defaults:
+        return
+    context.runtime.change_trusted_cas(username, assign=defaults, unassign=())
+    try:
+        info = await context.helper.probe_info(connection)
+        await ensure_current_helper(context, connection, username, info)
+        await apply_assignment(context, connection, username)
+    except AppError as error:
+        await context.log(
+            "jobs.probe.trusted_cas_not_installed",
+            level=LogLevel.WARNING,
+            params={"probe": username},
+            target=username,
+            raw=error.details,
+        )
 
 
 async def apply_assignment(

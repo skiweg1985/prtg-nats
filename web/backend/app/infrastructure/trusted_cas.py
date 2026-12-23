@@ -48,6 +48,10 @@ PAYLOAD_HEADER = "PRTG-NATS-TRUSTED-CAS-V1"
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 _PEM_LABEL = re.compile(rb"-----BEGIN ([^\r\n]*?)-----")
 _EXPIRY_WARNING_DAYS = 30
+# An empty file beside the certificate: assign it to every probe enrolled from
+# now on. One per certificate, so two people changing two of them at the same
+# time cannot undo each other.
+_NEW_PROBES_SUFFIX = ".new-probes"
 
 
 def is_fingerprint(value: str) -> bool:
@@ -218,4 +222,21 @@ class TrustedCaStore:
         return added
 
     def remove(self, sha256: str) -> None:
-        self._path(sha256).unlink(missing_ok=True)
+        path = self._path(sha256)
+        path.with_suffix(_NEW_PROBES_SUFFIX).unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+
+    def for_new_probes(self) -> set[str]:
+        """The ones a probe is assigned when it is enrolled."""
+        return {
+            path.stem
+            for path in self._directory.glob(f"*{_NEW_PROBES_SUFFIX}")
+            if path.with_suffix(".pem").is_file()
+        }
+
+    def set_for_new_probes(self, sha256: str, enabled: bool) -> None:
+        marker = self._path(sha256).with_suffix(_NEW_PROBES_SUFFIX)
+        if enabled:
+            marker.touch(mode=0o600)
+        else:
+            marker.unlink(missing_ok=True)

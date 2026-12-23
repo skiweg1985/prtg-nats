@@ -25,17 +25,21 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.errors import ProbeRejectedError
 from app.core.permissions import RoleName
 from app.infrastructure import nats
 from app.infrastructure.docker import DockerAdapter
 from app.infrastructure.nats import NatsMonitoringClient
 from app.infrastructure.nats_runtime import NatsRuntime
 from app.infrastructure.probe_helper import HelperRequest, ProbeHelperClient
+from app.infrastructure.probe_helper.protocol import CURRENT_HELPER_VERSION
 from app.infrastructure.runtime_files import RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog
+from app.infrastructure.trusted_cas import TrustedCaStore, parse_upload
 from app.persistence.models.inventory import EnrollmentToken
 from app.services.events import get_broadcaster
 from app.workers.job_runner import JobRunner
+from tests.certificates import as_pem, make_certificate
 from tests.conftest import (
     SETUP_CODE,
     ScriptedTransport,
@@ -1332,9 +1336,13 @@ async def _enrol(
     settings: Settings,
     project_dir: Path,
     transport: ScriptedTransport,
+    *,
+    known_before: bool = False,
 ) -> dict:
     await _sign_in(client)
     await _initialise(project_dir)
+    if known_before:
+        write_probe_inventory(project_dir, "mpp-berlin")
     token = (await _invite(client))["token"]
     transport.responses.setdefault(
         "probe-info", "OK probe-info\npackage=3.10.0-1\nservice=active\n"
@@ -1463,3 +1471,86 @@ async def test_a_csr_that_does_not_verify_fails_the_enrolment(
 
     assert job["status"] == "failed"
     assert "channel-install" not in transport.commands()
+
+
+# --- Trusted CAs a new probe gets ------------------------------------------
+
+
+def _store_cas(settings: Settings) -> tuple[str, str]:
+    """One CA meant for new probes and one that is not."""
+    store = TrustedCaStore(settings)
+    default, other = (
+        store.add(parse_upload(as_pem(make_certificate(name)[0])))[0].sha256
+        for name in ("Example Root", "Example Lab")
+    )
+    store.set_for_new_probes(default, True)
+    return default, other
+
+
+async def test_a_new_probe_gets_the_cas_meant_for_new_probes(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+) -> None:
+    default, _ = _store_cas(settings)
+    transport.responses["probe-info"] = (
+        "OK probe-info\npackage=3.10.0-1\nservice=active\n"
+        f"helper_version={CURRENT_HELPER_VERSION}\n"
+    )
+    transport.responses["trusted-ca-apply"] = (
+        "OK trusted-cas-applied state=applied count=1\nstill_trusted=none\n"
+    )
+
+    job = await _enrol(client, settings, project_dir, transport)
+
+    assert job["status"] == "successful", job.get("error_details")
+    assert RuntimeFileStore(settings).assigned_trusted_cas("mpp-berlin") == (default,)
+    commands = transport.commands()
+    assert commands.index("install-ca") < commands.index("trusted-ca-apply")
+    assert commands.index("trusted-ca-apply") < commands.index("write-config")
+    applied = next(
+        request
+        for _, request in transport.calls
+        if request.command.value == "trusted-ca-apply"
+    )
+    assert applied.payload is not None
+    assert "count=1\n" in applied.payload
+
+
+async def test_a_ca_that_cannot_be_installed_does_not_stop_the_enrolment(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+) -> None:
+    default, _ = _store_cas(settings)
+    transport.responses["probe-info"] = (
+        "OK probe-info\npackage=3.10.0-1\nservice=active\n"
+        f"helper_version={CURRENT_HELPER_VERSION}\n"
+    )
+    transport.responses["trusted-ca-apply"] = ProbeRejectedError(
+        params={"probe": "mpp-berlin", "command": "trusted-ca-apply"},
+        details="ERROR: The certificate store could not be updated",
+    )
+
+    job = await _enrol(client, settings, project_dir, transport)
+
+    assert job["status"] == "successful", job.get("error_details")
+    # Still assigned, so the probe page shows that it is missing.
+    assert RuntimeFileStore(settings).assigned_trusted_cas("mpp-berlin") == (default,)
+
+
+async def test_a_probe_enrolled_again_keeps_its_own_assignment(
+    client: AsyncClient,
+    settings: Settings,
+    project_dir: Path,
+    transport: ScriptedTransport,
+) -> None:
+    _store_cas(settings)
+
+    job = await _enrol(client, settings, project_dir, transport, known_before=True)
+
+    assert job["status"] == "successful", job.get("error_details")
+    assert RuntimeFileStore(settings).assigned_trusted_cas("mpp-berlin") == ()
+    assert "trusted-ca-apply" not in transport.commands()

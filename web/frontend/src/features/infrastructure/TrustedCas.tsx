@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Plus, Trash2, Upload } from 'lucide-react'
+import { CircleMinus, CirclePlus, Plus, Trash2, Upload } from 'lucide-react'
 
 import {
   useChangeTrustedCas,
   useRemoveTrustedCa,
   useTrustedCas,
+  useUpdateTrustedCa,
   useUploadTrustedCas,
 } from '@/api/hooks'
 import type { TrustedCa } from '@/api/types'
@@ -40,6 +41,7 @@ export function TrustedCasSection() {
   const { t } = useTranslation()
   const { can } = useAuth()
   const { data, isLoading, error, refetch } = useTrustedCas()
+  const update = useUpdateTrustedCa()
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [uploading, setUploading] = useState(false)
   const [assigning, setAssigning] = useState<TrustedCa[] | null>(null)
@@ -105,6 +107,17 @@ export function TrustedCasSection() {
       ),
     },
     {
+      key: 'for_new_probes',
+      header: t('infrastructure.trustedCas.newProbes'),
+      sortValue: (row) => (row.for_new_probes ? 0 : 1),
+      cell: (row) =>
+        row.for_new_probes ? (
+          <Badge tone="ok">{t('infrastructure.trustedCas.automatic')}</Badge>
+        ) : (
+          <span className="text-ink-3">—</span>
+        ),
+    },
+    {
       key: 'actions',
       header: '',
       align: 'right',
@@ -114,6 +127,23 @@ export function TrustedCasSection() {
             <ActionMenu
               label={t('common.moreActions')}
               actions={[
+                // An expired one can lose the default, but not become it.
+                ...(row.for_new_probes || row.status !== 'expired'
+                  ? [
+                      {
+                        key: 'new-probes',
+                        label: row.for_new_probes
+                          ? t('infrastructure.trustedCas.newProbesOff')
+                          : t('infrastructure.trustedCas.newProbesOn'),
+                        icon: row.for_new_probes ? CircleMinus : CirclePlus,
+                        onSelect: () =>
+                          update.mutate({
+                            sha256: row.sha256,
+                            forNewProbes: !row.for_new_probes,
+                          }),
+                      },
+                    ]
+                  : []),
                 {
                   key: 'remove',
                   label: t('common.remove'),
@@ -146,6 +176,8 @@ export function TrustedCasSection() {
           </Button>
         </PermissionGate>
       </div>
+
+      {update.error != null && <ErrorDetails error={update.error} />}
 
       {error ? (
         <ErrorDetails error={error} onRetry={() => void refetch()} />

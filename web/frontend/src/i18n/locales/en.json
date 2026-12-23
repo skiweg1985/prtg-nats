@@ -1008,7 +1008,8 @@
         "trusted_cas_verified": "{{probe}} reports the assigned CAs, count: {{count}}",
         "trusted_ca_expired": "\"{{subject}}\" has expired and was left out on {{probe}}",
         "trusted_ca_still_trusted": "{{probe}} still trusts \"{{subject}}\" because the CA is also installed there by other means",
-        "trusted_cas_left_behind": "Trusted CAs stay on the host of {{probe}}, count: {{count}}"
+        "trusted_cas_left_behind": "Trusted CAs stay on the host of {{probe}}, count: {{count}}",
+        "trusted_cas_not_installed": "The CAs for new probes could not be installed on {{probe}}. They stay assigned; deploy them again after the enrollment."
       },
       "sensor": {
         "resolved_one": "{{sensor}} version {{version}} for {{probes}} probe",
@@ -1321,7 +1322,8 @@
       },
       "trusted_ca": {
         "add": "Trusted CA added",
-        "remove": "Trusted CA removed"
+        "remove": "Trusted CA removed",
+        "update": "Trusted CA changed"
       }
     }
   },
@@ -1605,7 +1607,11 @@
       "assigned": "{{held}} of {{total}} assigned",
       "removeFrom": "Remove from {{count}}",
       "removeTitle": "Remove this CA?",
-      "removeBody": "\"{{subject}}\" can no longer be chosen afterwards."
+      "removeBody": "\"{{subject}}\" can no longer be chosen afterwards.",
+      "newProbes": "New probes",
+      "automatic": "Automatic",
+      "newProbesOn": "Assign to new probes automatically",
+      "newProbesOff": "Stop assigning to new probes"
     }
   },
   "notFound": {
