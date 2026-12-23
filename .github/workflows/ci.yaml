@@ -229,6 +229,18 @@ jobs:
             journalctl -u prtg.mpprobe.service -n 80 --no-pager || true
           docker logs --tail 80 prtg-nats || true
 
+  trusted-cas:
+    name: Trusted CAs on Debian and RPM hosts
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the probe helper against real certificate stores
+        run: ./tests/check-trusted-cas.sh
+
   update:
     name: Stack update survives its own recreation
     runs-on: ubuntu-24.04

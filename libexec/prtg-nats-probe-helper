@@ -52,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=32
+HELPER_VERSION=33
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -68,6 +68,28 @@ SENSOR_NM_CONFIG="/etc/NetworkManager/conf.d/99-prtg-sensor-interfaces.conf"
 SENSOR_TOOL_ROOT="/opt/prtg-nats/tools"
 SYSTEM_IPERF_MIN_VERSION="3.18"
 SYSTEM_IPERF_PATH="/usr/bin/iperf3"
+
+# --- Trusted CAs -----------------------------------------------------------
+# CA certificates an operator wants the whole host to trust, so that a sensor
+# checking an internal service accepts its certificate. Not the NATS CA above:
+# that one is this platform's own and only the probe software reads it.
+#
+# The prefix is what makes a file ours. Everything else in the directory was
+# put there by somebody else and is never read, changed or removed. The files
+# lie flat beside those because update-ca-trust does not look into
+# subdirectories.
+TRUSTED_CA_PREFIX="prtg-nats-trusted-ca-"
+TRUSTED_CA_STAGING="${STATE_DIR}/trusted-cas.staging"
+TRUSTED_CA_ACTIVE="${STATE_DIR}/trusted-cas.active"
+TRUSTED_CA_LOG="${STATE_DIR}/trusted-cas.log"
+TRUSTED_CA_DEBIAN_DIR="/usr/local/share/ca-certificates"
+TRUSTED_CA_DEBIAN_CONFIG="/etc/ca-certificates.conf"
+TRUSTED_CA_DEBIAN_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
+TRUSTED_CA_REDHAT_DIR="/etc/pki/ca-trust/source/anchors"
+TRUSTED_CA_REDHAT_BUNDLE="/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
+MAXIMUM_TRUSTED_CAS=32
+MAXIMUM_TRUSTED_CA_BYTES=8192
+MAXIMUM_TRUSTED_CAS_BYTES=300000
 
 # --- Return channel --------------------------------------------------------
 # Where the probe reports back to the platform (ADR 0013). The key is made
@@ -779,6 +801,7 @@ probe_info() {
   else
     printf 'ca_sha256=none\n'
   fi
+  printf 'trusted_cas=%s\n' "$(effective_trusted_cas)"
   print_overlay_fields
   printf 'channel_cert=%s\n' "$(return_channel_expiry)"
   printf 'channel_cert_issued=%s\n' "$(return_channel_issued)"
@@ -1115,6 +1138,384 @@ install_ca() {
   install -o root -g root -m 0644 "${staged}" "${CA_PATH}"
   rm -f -- "${staged}"
   printf 'OK ca-installed %s\n' "${CA_PATH}"
+}
+
+# ---------------------------------------------------------------------------
+# Trusted CAs
+#
+# One request carries the whole set this platform wants on the host, an empty
+# one included. That makes every call repeatable: it installs what is missing,
+# removes what is no longer wanted and does nothing when both already match.
+#
+# A CA the host trusts can vouch for any name to every program on it, so the
+# management key alone must not be able to add one. The set is signed with the
+# same key as a helper update (ADR 0006). The signature also covers a payload
+# that was cut off on its way, which would otherwise read as a removal.
+# ---------------------------------------------------------------------------
+
+TRUSTED_CA_STORE=""
+TRUSTED_CA_DIR=""
+TRUSTED_CA_BUNDLE=""
+
+lock_trusted_cas() {
+  exec 7> "${STATE_DIR}/trusted-cas.lock" ||
+    die "Cannot open the trusted CA lock"
+  flock -x -w 15 7 || die "Cannot lock the trusted CAs; another change is running"
+}
+
+# Which certificate store this host has. Decided by the tool together with the
+# directory it reads: either one alone would accept files nothing evaluates.
+detect_trusted_ca_store() {
+  if command -v update-ca-certificates >/dev/null 2>&1 &&
+    [[ -f "${TRUSTED_CA_DEBIAN_CONFIG}" ]]; then
+    TRUSTED_CA_STORE="debian"
+    TRUSTED_CA_DIR="${TRUSTED_CA_DEBIAN_DIR}"
+    TRUSTED_CA_BUNDLE="${TRUSTED_CA_DEBIAN_BUNDLE}"
+  elif command -v update-ca-trust >/dev/null 2>&1 &&
+    [[ -d "${TRUSTED_CA_REDHAT_DIR}" ]]; then
+    TRUSTED_CA_STORE="redhat"
+    TRUSTED_CA_DIR="${TRUSTED_CA_REDHAT_DIR}"
+    TRUSTED_CA_BUNDLE="${TRUSTED_CA_REDHAT_BUNDLE}"
+  else
+    return 1
+  fi
+}
+
+# The files of this platform in a directory, one path per line.
+own_trusted_ca_files() {
+  local directory="$1"
+  local file=""
+
+  for file in "${directory}/${TRUSTED_CA_PREFIX}"*.crt; do
+    [[ "${file##*/}" =~ ^${TRUSTED_CA_PREFIX}[0-9a-f]{64}\.crt$ ]] || continue
+    [[ -e "${file}" || -L "${file}" ]] || continue
+    printf '%s\n' "${file}"
+  done
+}
+
+remove_own_trusted_ca_files() {
+  local file=""
+
+  while IFS= read -r file; do
+    rm -f -- "${file}" || return 1
+  done < <(own_trusted_ca_files "$1")
+}
+
+trusted_ca_fingerprint() {
+  openssl x509 -in "$1" -outform DER 2>/dev/null |
+    openssl dgst -sha256 |
+    awk '{print $NF}'
+}
+
+# The host's bundle on one line, so that a certificate can be looked up in it
+# as plain text whatever line length it was written with.
+flat_trusted_ca_bundle() {
+  [[ -r "${TRUSTED_CA_BUNDLE}" ]] || return 0
+  tr -d '\r\n' < "${TRUSTED_CA_BUNDLE}"
+}
+
+# Whether the bundle carries exactly this certificate. The file in the store's
+# directory only says what was asked for; the bundle is what programs read.
+bundle_has_certificate() {
+  local bundle="$1"
+  local certificate=""
+
+  certificate="$(openssl x509 -in "$2" -outform PEM 2>/dev/null |
+    tr -d '\r\n')" || return 1
+  [[ -n "${certificate}" && "${bundle}" == *"${certificate}"* ]]
+}
+
+# What probe-info reports: the certificates installed by this platform that
+# the host really trusts, by the fingerprint of their content.
+effective_trusted_cas() {
+  local bundle=""
+  local file=""
+  local fingerprint=""
+  local found=()
+
+  if command -v openssl >/dev/null 2>&1 && detect_trusted_ca_store; then
+    while IFS= read -r file; do
+      [[ -n "${bundle}" ]] || bundle="$(flat_trusted_ca_bundle)"
+      bundle_has_certificate "${bundle}" "${file}" || continue
+      fingerprint="$(trusted_ca_fingerprint "${file}")" || continue
+      found+=("${fingerprint}")
+    done < <(own_trusted_ca_files "${TRUSTED_CA_DIR}")
+  fi
+  if [[ "${#found[@]}" -eq 0 ]]; then
+    printf 'none\n'
+    return 0
+  fi
+  (IFS=,; printf '%s\n' "${found[*]}")
+}
+
+# Runs the distribution's own tool. The umask of this script would make the
+# files it writes unreadable to everybody but root, the probe included.
+#
+# --fresh on Debian, because a plain run only looks at what was added: after a
+# removal it leaves the certificate's links in /etc/ssl/certs, and a program
+# that searches there by hash would miss a copy the operator installed.
+#
+# The time limit covers hooks other packages hang into the update. It stays
+# well below the platform's own, so the restore still fits before that.
+refresh_trusted_ca_store() {
+  local command=(update-ca-trust extract)
+
+  [[ "${TRUSTED_CA_STORE}" == "redhat" ]] ||
+    command=(update-ca-certificates --fresh)
+  (
+    umask 022
+    exec timeout --kill-after=5 120 "${command[@]}"
+  ) > "${TRUSTED_CA_LOG}" 2>&1 < /dev/null 7>&-
+}
+
+# The last thing the tool said, safe to put into a one-line answer.
+trusted_ca_log_tail() {
+  LC_ALL=C tr -cd '\12\40-\176' < "${TRUSTED_CA_LOG}" 2>/dev/null |
+    awk 'NF { line = $0 }
+      END { print (line == "" ? "it gave no reason" : substr(line, 1, 200)) }'
+}
+
+# Every certificate in a directory is in the bundle.
+trusted_cas_effective() {
+  local bundle=""
+  local file=""
+
+  bundle="$(flat_trusted_ca_bundle)"
+  while IFS= read -r file; do
+    bundle_has_certificate "${bundle}" "${file}" || return 1
+  done < <(own_trusted_ca_files "$1")
+}
+
+# Replaces our files in the store's directory with those of another one.
+place_trusted_ca_files() {
+  local file=""
+
+  remove_own_trusted_ca_files "${TRUSTED_CA_DIR}" || return 1
+  while IFS= read -r file; do
+    install -o root -g root -m 0644 "${file}" "${TRUSTED_CA_DIR}/" || return 1
+  done < <(own_trusted_ca_files "$1")
+}
+
+# Runs on every way out before the change is complete, die included. The
+# snapshot stays until the store took it over, so a restore that fails is
+# finished by the next request.
+abort_trusted_cas() {
+  local exit_status="$1"
+
+  trap - EXIT HUP INT TERM
+  set +e
+  if [[ -d "${TRUSTED_CA_ACTIVE}" ]]; then
+    if ! place_trusted_ca_files "${TRUSTED_CA_ACTIVE}"; then
+      printf 'ERROR: The previous trusted CA files could not be put back\n' >&2
+    elif ! refresh_trusted_ca_store; then
+      printf 'ERROR: The previous trusted CA files are back, but the certificate store could not be updated: %s\n' \
+        "$(trusted_ca_log_tail)" >&2
+    else
+      rm -rf -- "${TRUSTED_CA_ACTIVE}"
+      printf 'ERROR: The previous trusted CAs were restored\n' >&2
+    fi
+  fi
+  rm -rf -- "${TRUSTED_CA_STAGING}"
+  exit "${exit_status}"
+}
+
+# Cuts the payload into one file per certificate. Only complete certificate
+# blocks and nothing between them: whatever else a PEM file can carry, a
+# private key above all, ends the request before anything reads it further.
+split_trusted_cas() {
+  awk -v directory="$2" -v maximum="${MAXIMUM_TRUSTED_CAS}" '
+    function refuse() { bad = 1; exit }
+    NR == 1 { if ($0 != "PRTG-NATS-TRUSTED-CAS-V1") refuse(); next }
+    NR == 2 {
+      if ($0 !~ /^count=[0-9]+$/) refuse()
+      expected = substr($0, 7) + 0
+      if (expected > maximum) refuse()
+      next
+    }
+    !inside {
+      if ($0 != "-----BEGIN CERTIFICATE-----") refuse()
+      inside = 1
+      count++
+      if (count > expected) refuse()
+      file = directory "/" count ".pem"
+      print > file
+      next
+    }
+    $0 == "-----END CERTIFICATE-----" {
+      print > file
+      close(file)
+      inside = 0
+      next
+    }
+    {
+      if ($0 !~ /^[A-Za-z0-9+\/=]+$/) refuse()
+      print > file
+    }
+    END {
+      if (bad || inside || NR < 2 || count + 0 != expected) exit 1
+    }' "$1"
+}
+
+# Checked here again although the platform did it already: this is the side
+# that ends up trusting the certificate.
+validate_trusted_ca() {
+  local candidate="$1"
+  local subject=""
+
+  [[ "$(wc -c < "${candidate}")" -le "${MAXIMUM_TRUSTED_CA_BYTES}" ]] ||
+    die "A trusted CA exceeds ${MAXIMUM_TRUSTED_CA_BYTES} bytes"
+  openssl x509 -in "${candidate}" -noout >/dev/null 2>&1 ||
+    die "A trusted CA is not a valid certificate"
+  subject="$(openssl x509 -in "${candidate}" -noout -subject 2>/dev/null |
+    LC_ALL=C tr -cd '\40-\176' | cut -c 1-200)"
+  openssl x509 -in "${candidate}" -noout -ext basicConstraints 2>/dev/null |
+    grep -E '^[[:space:]]+CA:TRUE(,|$)' >/dev/null ||
+    die "Certificate is not a certificate authority: ${subject}"
+  openssl x509 -in "${candidate}" -noout -checkend 0 >/dev/null 2>&1 ||
+    die "CA certificate has expired: ${subject}"
+}
+
+stage_trusted_cas() {
+  local signature_base64="$1"
+  local payload="${TRUSTED_CA_STAGING}/payload"
+  local signature="${TRUSTED_CA_STAGING}/payload.sig"
+  local candidate=""
+  local fingerprint=""
+  local target=""
+
+  [[ "${signature_base64}" =~ ^[A-Za-z0-9+/=]+$ &&
+     ${#signature_base64} -le 255 ]] ||
+    die "trusted-ca-apply signature is not base64"
+  command -v openssl >/dev/null 2>&1 ||
+    die "openssl is required to verify trusted CAs"
+  [[ -f "${HELPER_SIGNING_KEY}" ]] ||
+    die "No helper signing key on this probe; enrol it again before installing trusted CAs"
+
+  read_limited_input "${payload}" "${MAXIMUM_TRUSTED_CAS_BYTES}"
+  printf '%s' "${signature_base64}" |
+    openssl base64 -d -A -out "${signature}" ||
+    die "trusted-ca-apply signature could not be decoded"
+  openssl dgst -sha256 \
+    -verify "${HELPER_SIGNING_KEY}" \
+    -signature "${signature}" \
+    "${payload}" >/dev/null 2>&1 ||
+    die "trusted-ca-apply signature does not match this probe's signing key"
+
+  mkdir "${TRUSTED_CA_STAGING}/incoming" "${TRUSTED_CA_STAGING}/wanted"
+  split_trusted_cas "${payload}" "${TRUSTED_CA_STAGING}/incoming" ||
+    die "The trusted CA payload has an invalid structure"
+  for candidate in "${TRUSTED_CA_STAGING}"/incoming/*.pem; do
+    [[ -e "${candidate}" ]] || continue
+    validate_trusted_ca "${candidate}"
+    fingerprint="$(trusted_ca_fingerprint "${candidate}")"
+    [[ "${fingerprint}" =~ ^[0-9a-f]{64}$ ]] ||
+      die "The fingerprint of a trusted CA could not be read"
+    target="${TRUSTED_CA_STAGING}/wanted/${TRUSTED_CA_PREFIX}${fingerprint}.crt"
+    [[ ! -e "${target}" ]] || die "A trusted CA was transferred twice"
+    openssl x509 -in "${candidate}" -outform PEM > "${target}" ||
+      die "A trusted CA could not be written"
+  done
+}
+
+# Same files with the same content, and nothing of ours besides them.
+trusted_cas_match() {
+  local wanted="$1"
+  local file=""
+  local name=""
+
+  while IFS= read -r file; do
+    name="${file##*/}"
+    [[ -f "${TRUSTED_CA_DIR}/${name}" && ! -L "${TRUSTED_CA_DIR}/${name}" ]] &&
+      [[ "$(<"${file}")" == "$(<"${TRUSTED_CA_DIR}/${name}")" ]] || return 1
+  done < <(own_trusted_ca_files "${wanted}")
+  while IFS= read -r file; do
+    [[ -f "${wanted}/${file##*/}" ]] || return 1
+  done < <(own_trusted_ca_files "${TRUSTED_CA_DIR}")
+}
+
+apply_trusted_cas() {
+  local wanted="${TRUSTED_CA_STAGING}/wanted"
+  local snapshot="${TRUSTED_CA_STAGING}/snapshot"
+  local bundle=""
+  local count=0
+  local file=""
+  local name=""
+  local dropped=()
+  local still_trusted=()
+  local state="applied"
+
+  rm -rf -- "${TRUSTED_CA_STAGING}"
+  mkdir "${TRUSTED_CA_STAGING}"
+  trap 'rm -rf -- "${TRUSTED_CA_STAGING}"' EXIT
+  stage_trusted_cas "$1"
+  count="$(own_trusted_ca_files "${wanted}" | wc -l | tr -d '[:space:]')"
+
+  if ! detect_trusted_ca_store; then
+    # Nothing to remove from a host that never had a store to add to.
+    [[ "${count}" -eq 0 ]] ||
+      die "No supported certificate store on this host; install the ca-certificates package"
+    printf 'OK trusted-cas-applied state=unchanged count=0\nstill_trusted=none\n'
+    return 0
+  fi
+
+  if [[ ! -d "${TRUSTED_CA_ACTIVE}" ]] &&
+    trusted_cas_match "${wanted}" && trusted_cas_effective "${wanted}"; then
+    state="unchanged"
+  else
+    # An earlier request died between its snapshot and its end. That snapshot
+    # is the last state known to be complete, so this change starts from it.
+    if [[ -d "${TRUSTED_CA_ACTIVE}" ]]; then
+      place_trusted_ca_files "${TRUSTED_CA_ACTIVE}" ||
+        die "The trusted CA files of an interrupted change could not be put back"
+    fi
+    mkdir "${snapshot}"
+    while IFS= read -r file; do
+      name="${file##*/}"
+      # Only a real file is worth keeping; a link under our name is not ours.
+      if [[ -f "${file}" && ! -L "${file}" ]]; then
+        cp -- "${file}" "${snapshot}/${name}"
+      fi
+      [[ -f "${wanted}/${name}" ]] || dropped+=("${name}")
+    done < <(own_trusted_ca_files "${TRUSTED_CA_DIR}")
+    trap 'abort_trusted_cas "$?"' EXIT
+    trap 'abort_trusted_cas 129' HUP
+    trap 'abort_trusted_cas 130' INT
+    trap 'abort_trusted_cas 143' TERM
+    # The rename is what makes the snapshot count: before it nothing was
+    # changed, after it everything can be undone.
+    [[ -d "${TRUSTED_CA_ACTIVE}" ]] ||
+      mv -T -- "${snapshot}" "${TRUSTED_CA_ACTIVE}"
+
+    [[ -d "${TRUSTED_CA_DIR}" ]] ||
+      install -d -o root -g root -m 0755 "${TRUSTED_CA_DIR}"
+    place_trusted_ca_files "${wanted}" ||
+      die "The trusted CA files could not be written"
+    refresh_trusted_ca_store ||
+      die "The certificate store could not be updated: $(trusted_ca_log_tail)"
+    trusted_cas_effective "${wanted}" ||
+      die "The host did not take over every trusted CA"
+
+    # Gone from our files is not the same as no longer trusted: the operator
+    # or the distribution may ship the same certificate.
+    bundle="$(flat_trusted_ca_bundle)"
+    for name in "${dropped[@]}"; do
+      [[ -f "${TRUSTED_CA_ACTIVE}/${name}" ]] || continue
+      if bundle_has_certificate "${bundle}" "${TRUSTED_CA_ACTIVE}/${name}"; then
+        name="${name#"${TRUSTED_CA_PREFIX}"}"
+        still_trusted+=("${name%.crt}")
+      fi
+    done
+    rm -rf -- "${TRUSTED_CA_ACTIVE}"
+    trap - HUP INT TERM
+    trap 'rm -rf -- "${TRUSTED_CA_STAGING}"' EXIT
+  fi
+
+  printf 'OK trusted-cas-applied state=%s count=%s\n' "${state}" "${count}"
+  if [[ "${#still_trusted[@]}" -eq 0 ]]; then
+    printf 'still_trusted=none\n'
+  else
+    (IFS=,; printf 'still_trusted=%s\n' "${still_trusted[*]}")
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -6786,6 +7187,12 @@ case "${command_name}" in
     [[ -z "${argument_one:-}" ]] || die "install-ca takes no arguments"
     lock_configuration
     install_ca
+    ;;
+  trusted-ca-apply)
+    [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||
+      die "trusted-ca-apply requires one signature"
+    lock_trusted_cas
+    apply_trusted_cas "${argument_one}"
     ;;
   overlay-configure)
     [[ -n "${argument_one:-}" && -z "${argument_two:-}" ]] ||

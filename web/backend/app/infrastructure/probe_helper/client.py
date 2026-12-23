@@ -442,6 +442,24 @@ class ProbeHelperClient:
             connection, HelperCommand.INSTALL_CA, payload=ca_pem, timeout=60
         )
 
+    async def trusted_ca_apply(
+        self, connection: ProbeConnection, payload: str, signature: str
+    ) -> HelperResponse:
+        """Make the outside CAs on the probe's host exactly the ones given.
+
+        Signed like a helper update: trusting another CA changes what every
+        program on the host accepts, so the management key alone must not be
+        enough. The timeout covers the store's own tool running twice, which
+        is what a failed change and its restore take at worst.
+        """
+        return await self._call(
+            connection,
+            HelperCommand.TRUSTED_CA_APPLY,
+            signature,
+            payload=payload,
+            timeout=300,
+        )
+
     # --- Return channel -----------------------------------------------------
 
     async def channel_csr(self, connection: ProbeConnection) -> str:
