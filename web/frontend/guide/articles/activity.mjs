@@ -171,8 +171,8 @@ export const activity = {
       ],
       notes: [
         L(
-          'Alle fünf Sensoren melden jeden Messversuch einmal. Klicke auf das Ziel eines Laufs, um die anderen Läufe desselben Messauftrags auf dieser Probe zu sehen. Bei automatischer Serverwahl gehören auch Messungen über verschiedene Testserver zusammen. Ist die Plattform nicht erreichbar, puffert die Probe die Einträge und liefert sie später nach.',
-          'All five sensors report each attempt once. Click the target on a run’s page to see other runs of the same measurement job on this probe. With automatic server selection, this includes runs against different test servers. While the platform is unreachable, the probe buffers records for later delivery.',
+          'Alle Sensoren melden jeden Messversuch einmal. Klicke auf das Ziel eines Laufs, um die anderen Läufe desselben Messauftrags auf dieser Probe zu sehen. Bei automatischer Serverwahl gehören auch Messungen über verschiedene Testserver zusammen. Ist die Plattform nicht erreichbar, puffert die Probe die Einträge und liefert sie später nach.',
+          'All sensors report each attempt once. Click the target on a run’s page to see other runs of the same measurement job on this probe. With automatic server selection, this includes runs against different test servers. While the platform is unreachable, the probe buffers records for later delivery.',
         ),
         L(
           'Das Sensor-Log reicht 14 Tage zurück und zeigt 100 Läufe je Seite; mit {ui:sensorLogs.previous} und {ui:sensorLogs.next} blätterst du. Filter und Seite stehen in der Adresse der Seite, so dass du auch eine gefilterte Ansicht als Link weitergeben kannst.',

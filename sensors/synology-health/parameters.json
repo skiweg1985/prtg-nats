@@ -1,0 +1,52 @@
+{
+  "parameters": [
+    {
+      "name": "--host",
+      "type": "string",
+      "required": true,
+      "description": "Address of the NAS.",
+      "source": "prtg",
+      "prtg_placeholder": "%host"
+    },
+    {
+      "name": "--check",
+      "type": "choice",
+      "choices": ["system", "disk", "volume"],
+      "default": "system",
+      "description": "What to read: system, disk or volume."
+    },
+    {
+      "name": "--name",
+      "type": "string",
+      "description": "Name of the disk, volume or storage pool as shown in DSM, for example \"Disk 1\"."
+    },
+    {
+      "name": "--profile",
+      "type": "string",
+      "default": "default",
+      "description": "Name of the deployed profile with the SNMP community."
+    },
+    {
+      "name": "--timeout-ms",
+      "type": "integer",
+      "default": 3000,
+      "minimum": 100,
+      "maximum": 10000,
+      "description": "Milliseconds to wait for a single answer."
+    },
+    {
+      "name": "--self-check",
+      "type": "boolean",
+      "group": "internal",
+      "description": "Only verify that the sensor is able to run."
+    }
+  ],
+  "credentials": [
+    {
+      "name": "COMMUNITY",
+      "type": "string",
+      "required": true,
+      "description": "SNMP v2c community with read access. Use one profile per community."
+    }
+  ]
+}

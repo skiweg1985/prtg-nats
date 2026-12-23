@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+
+"""Privileged part of the "palo-firewall" Script v2 sensor.
+
+An API key of a firewall usually can do more than read three numbers, so the
+probe's service user never gets to see it. This program runs as root, started
+by systemd per connection on /run/prtg-sensor-palo-firewall.sock, reads the
+key from the profile and asks the firewall itself. Task in and result out are
+JSON on stdin and stdout.
+
+Whoever takes over the service user reaches the socket. What that is worth is
+limited here and not in the sensor script:
+
+- Only the three commands below are ever sent. The caller picks one by name.
+- The key only goes to a firewall listed under HOSTS in the same profile, and
+  only after its certificate was verified.
+- Numbers go back, never the answer of the firewall.
+"""
+
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import socket
+import ssl
+import stat
+import sys
+import time
+import urllib.parse
+import xml.etree.ElementTree as ElementTree
+
+PROFILE_DIR = "/etc/prtg-nats/sensors/palo-firewall/profiles"
+MAX_ANSWER_BYTES = 32 * 1024 * 1024
+MIN_TIMEOUT_MS = 1000
+MAX_TIMEOUT_MS = 25000
+
+INTERFACE = re.compile(r"[A-Za-z][A-Za-z0-9/._-]{0,62}")
+PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+
+COMMANDS = {
+    "dhcp": "<show><dhcp><server><lease><interface>%s</interface></lease>"
+            "</server></dhcp></show>",
+    "routes": "<show><routing><summary></summary></routing></show>",
+    "user-ids": "<show><user><ip-user-mapping><all></all></ip-user-mapping>"
+                "</user></show>",
+}
+
+# Channel key, element of the routing summary, attribute or child in it.
+ROUTES = (
+    ("active", "All-Routes", "active"),
+    ("total", "All-Routes", "total"),
+    ("ipv4", "ALL-IPV4", "total"),
+    ("ipv6", "ALL-IPV6", "total"),
+    ("static", "Static-Routes", "total"),
+    ("bgp", "BGP-Routes", "total"),
+    ("connected", "Connect-Routes", "total"),
+)
+
+
+class Failed(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def read_profile(name):
+    if not isinstance(name, str) or not PROFILE.fullmatch(name):
+        raise Failed("bad-request", "Invalid profile name")
+    try:
+        descriptor = os.open(os.path.join(PROFILE_DIR, name + ".env"),
+                             os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise Failed("profile-missing",
+                     "The profile is not deployed to this probe") from None
+    with os.fdopen(descriptor, encoding="utf-8") as handle:
+        if stat.S_IMODE(os.fstat(descriptor).st_mode) & 0o077:
+            raise Failed("profile-missing",
+                         "The profile is readable for other users")
+        lines = handle.read(65536).splitlines()
+    values = {}
+    for line in lines:
+        key, separator, value = line.strip().partition("=")
+        if separator and not key.startswith("#"):
+            values[key.strip()] = value.strip()
+    if not values.get("API_KEY") or not values.get("HOSTS"):
+        raise Failed("profile-missing", "The profile needs HOSTS and API_KEY")
+    return values
+
+
+def listed(text):
+    return [entry for entry in re.split(r"[,\s]+", text) if entry]
+
+
+def allowed_host(host, profile):
+    """The listed spelling of a host, so nothing from the caller is used."""
+    for entry in listed(profile["HOSTS"]):
+        if isinstance(host, str) and entry.lower() == host.lower():
+            return entry
+    raise Failed("host-not-allowed",
+                 "This firewall is not listed under HOSTS in the profile")
+
+
+def fingerprints(profile):
+    pins = [entry.replace(":", "").lower()
+            for entry in listed(profile.get("CERT_SHA256", ""))]
+    if any(not re.fullmatch(r"[0-9a-f]{64}", pin) for pin in pins):
+        raise Failed("bad-profile",
+                     "CERT_SHA256 needs SHA-256 fingerprints of 64 hex digits")
+    return pins
+
+
+def query(host, profile, command, timeout):
+    """One API call. The key leaves only after the certificate was checked."""
+    pins = fingerprints(profile)
+    context = ssl.create_default_context()
+    if pins:
+        # A pinned certificate is usually self-signed, so there is no
+        # authority to ask. The comparison below takes its place.
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    deadline = time.monotonic() + timeout
+    connection = http.client.HTTPSConnection(host, timeout=timeout,
+                                             context=context)
+    try:
+        connection.connect()
+        if pins:
+            seen = hashlib.sha256(
+                connection.sock.getpeercert(binary_form=True)).hexdigest()
+            if not any(hmac.compare_digest(seen, pin) for pin in pins):
+                raise Failed("tls-failed", "The certificate of the firewall "
+                             "does not match CERT_SHA256")
+        connection.request(
+            "POST", "/api/",
+            body=urllib.parse.urlencode({"type": "op", "cmd": command}),
+            headers={"X-PAN-KEY": profile["API_KEY"],
+                     "Content-Type": "application/x-www-form-urlencoded"})
+        response = connection.getresponse()
+        answer = bytearray()
+        while len(answer) <= MAX_ANSWER_BYTES:
+            if time.monotonic() > deadline:
+                raise Failed("timeout", "The firewall did not answer in time")
+            chunk = response.read(65536)
+            if not chunk:
+                break
+            answer.extend(chunk)
+        else:
+            raise Failed("unexpected-answer", "The answer is too large")
+        if response.status in (401, 403):
+            raise Failed("auth-failed", "The firewall rejected the API key")
+        if response.status != 200:
+            raise Failed("http-error",
+                         "The firewall answered with HTTP %d" % response.status)
+        return bytes(answer)
+    except ssl.SSLCertVerificationError:
+        raise Failed("tls-failed", "The certificate of the firewall is not "
+                     "trusted. Set CERT_SHA256 in the profile") from None
+    except ssl.SSLError:
+        raise Failed("tls-failed", "The TLS handshake failed") from None
+    except socket.gaierror:
+        raise Failed("connect-failed",
+                     "The name of the firewall does not resolve") from None
+    except (TimeoutError, socket.timeout):
+        raise Failed("timeout", "The firewall did not answer in time") from None
+    except (OSError, http.client.HTTPException):
+        raise Failed("connect-failed",
+                     "The connection to the firewall failed") from None
+    finally:
+        connection.close()
+
+
+def parse(answer):
+    # PAN-OS sends no document type. Refusing one rules out entity bombs.
+    if b"<!DOCTYPE" in answer[:4096]:
+        raise Failed("unexpected-answer", "The answer is not PAN-OS XML")
+    try:
+        root = ElementTree.fromstring(answer)
+    except ElementTree.ParseError:
+        raise Failed("unexpected-answer",
+                     "The answer is not PAN-OS XML") from None
+    if root.tag != "response":
+        raise Failed("unexpected-answer", "The answer is not PAN-OS XML")
+    if root.get("status") != "success":
+        code = root.get("code", "")
+        if code in ("16", "22", "403"):
+            raise Failed("auth-failed", "The API key may not run this command")
+        raise Failed("api-error", "The firewall rejected the command"
+                     + (" (code %s)" % code if code.isdigit() else ""))
+    result = root.find("result")
+    if result is None:
+        raise Failed("unexpected-answer", "The answer has no result")
+    return result
+
+
+def field(node, name):
+    """A number that PAN-OS writes as an attribute or as a child element."""
+    text = node.get(name)
+    if text is None:
+        text = node.findtext(name)
+    text = (text or "").strip()
+    return int(text) if text.isdigit() else None
+
+
+def dhcp(result, interface):
+    pools = [node for node in result.findall("interface")
+             if node.get("name", "").strip('"') == interface]
+    if not pools:
+        raise Failed("no-dhcp-server",
+                     "The firewall runs no DHCP server on this interface")
+    pool = pools[0]
+    total = field(pool, "total")
+    if total is None:
+        # Names of the structure only, no lease ever gets into the message.
+        names = sorted(set(pool.keys()) | {child.tag for child in pool})
+        raise Failed("unexpected-answer", "The answer names no pool size "
+                     "(fields: %s)" % ", ".join(names)[:200])
+    allocated = field(pool, "allocated")
+    if allocated is None:
+        allocated = len(pool.findall("entry"))
+    return {"total": total, "allocated": allocated,
+            "remaining": max(0, total - allocated),
+            "percent": 100.0 * allocated / total if total else 0.0}
+
+
+def routes(result):
+    entries = result.findall("entry")
+    values = {"routers": len(entries)}
+    for key, element, name in ROUTES:
+        numbers = [field(node, name) for entry in entries
+                   for node in entry.findall(element)]
+        values[key] = sum(number or 0 for number in numbers)
+    if not any(entry.find("All-Routes") is not None for entry in entries):
+        raise Failed("unexpected-answer", "The answer has no routing summary")
+    return values
+
+
+def user_ids(result):
+    count = field(result, "count")
+    if count is None:
+        raise Failed("unexpected-answer", "The answer has no mapping count")
+    return {"count": count}
+
+
+def perform(job):
+    check = job.get("check")
+    if check not in COMMANDS:
+        raise Failed("bad-request", "Unknown check")
+    timeout = job.get("timeout_ms")
+    if type(timeout) is not int or not MIN_TIMEOUT_MS <= timeout <= MAX_TIMEOUT_MS:
+        raise Failed("bad-request", "Invalid timeout")
+    command = COMMANDS[check]
+    interface = job.get("interface")
+    if check == "dhcp":
+        if not isinstance(interface, str) or not INTERFACE.fullmatch(interface):
+            raise Failed("bad-request", "Invalid interface name")
+        command = command % interface
+    profile = read_profile(job.get("profile"))
+    host = allowed_host(job.get("host"), profile)
+    result = parse(query(host, profile, command, timeout / 1000.0))
+    if check == "dhcp":
+        return dhcp(result, interface)
+    return routes(result) if check == "routes" else user_ids(result)
+
+
+def main():
+    if os.geteuid() != 0:
+        emit({"result": "failed", "code": "no-privileges",
+              "message": "This helper must run as root"})
+    try:
+        job = json.loads(sys.stdin.read(65536) or "{}")
+        if not isinstance(job, dict):
+            raise ValueError
+    except ValueError:
+        emit({"result": "failed", "code": "bad-request",
+              "message": "The request could not be parsed"})
+    if job.get("action") == "ping":
+        emit({"result": "ok", "code": "ok", "message": "helper reachable"})
+    try:
+        emit({"result": "ok", "code": "ok", "values": perform(job)})
+    except Failed as failure:
+        emit({"result": "failed", "code": failure.code,
+              "message": failure.message})
+    except Exception:
+        # Never print the exception, it could carry the key.
+        emit({"result": "failed", "code": "internal-error",
+              "message": "The query failed unexpectedly"})
+
+
+def emit(result):
+    print(json.dumps(result))
+    sys.stdout.flush()
+    # The calling sensor script evaluates only the JSON.
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

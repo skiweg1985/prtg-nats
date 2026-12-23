@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import datetime
 import hashlib
+import http.server
 import importlib.machinery
 import importlib.util
 import io
@@ -26,12 +27,14 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from unittest.mock import Mock, patch
 
 # The checks load the sensors as modules. Without this line a __pycache__
@@ -4832,6 +4835,387 @@ def check_site_https(site, args):
         check_true("HTTPS explains " + expected, expected in reason and "log-secret" not in reason)
 
 
+def options_of(module, **overrides):
+    """The parsed defaults of a sensor, with a few values replaced."""
+    parser = sensor_parser(module)
+    return dict(vars(parser.parse_args([])), **overrides)
+
+
+def refusal(module, **overrides):
+    """What validate() has against a configuration, empty for nothing."""
+    try:
+        module.validate(options_of(module, **overrides))
+    except module.ConfigError as problem:
+        return str(problem)
+    return ""
+
+
+def readings_of(result):
+    return {entry["name"]: entry["value"] for entry in result.get("channels", [])}
+
+
+PALO_ANSWERS = {
+    "dhcp": """<response status="success"><result>
+        <interface name="ethernet1/2.10" allocated="29" total="100">
+        <entry><ip>192.0.2.7</ip></entry></interface></result></response>""",
+    "routes": """<response status="success"><result>
+        <entry name="a"><All-Routes><total>100</total><active>90</active></All-Routes>
+        <ALL-IPV4><total>88</total></ALL-IPV4></entry>
+        <entry name="b"><All-Routes total="29" active="29"/><ALL-IPV4 total="29"/>
+        <BGP-Routes><total>7</total></BGP-Routes></entry></result></response>""",
+    "user-ids": """<response status="success"><result><entry><ip>192.0.2.7</ip>
+        </entry><count>42</count></result></response>""",
+}
+
+
+class FirewallStub(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *arguments):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers["Content-Length"])
+        form = urllib.parse.parse_qs(self.rfile.read(length).decode())
+        self.server.requests.append((self.path, form["cmd"][0]))
+        accepted = self.headers["X-PAN-KEY"] == "log-secret"
+        self.send_response(200 if accepted else 403)
+        self.end_headers()
+        check = ("dhcp" if "dhcp" in form["cmd"][0] else
+                 "routes" if "routing" in form["cmd"][0] else "user-ids")
+        self.wfile.write(PALO_ANSWERS[check].encode())
+
+
+def palo_helper():
+    return load_module("prtg_sensor_palo_firewall", os.path.join(
+        SENSOR_DIR, "palo-firewall", "privileged", "prtg-sensor-palo-firewall"))
+
+
+def check_palo_firewall():
+    print("\n== palo-firewall ==")
+    module = load_module("palo_firewall", os.path.join(
+        SENSOR_DIR, "palo-firewall", "script", "palo-firewall.py"))
+    valid = {"host": "fw.example", "interface": "ethernet1/2.10"}
+    check("a DHCP query passes", refusal(module, **valid), "")
+    check_true("without a host it is refused",
+               "--host" in refusal(module, interface="ae1.2"))
+    check_true("DHCP needs an interface",
+               "--interface" in refusal(module, host="fw.example"))
+    check_true("markup is no interface name",
+               refusal(module, host="fw.example", interface="a</interface>"))
+    check_true("the timeout is bounded", refusal(module, **valid, timeout_ms=1))
+
+    helper = palo_helper()
+    job = {"check": "dhcp", "host": "", "interface": "ethernet1/2.10",
+           "profile": "default", "timeout_ms": 5000}
+
+    def code(**overrides):
+        try:
+            return helper.perform(dict(job, **overrides))
+        except helper.Failed as failure:
+            return failure.code
+
+    with tempfile.TemporaryDirectory() as directory:
+        openssl_run(directory, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-subj", "/CN=fw.example", "-days", "2",
+                    "-keyout", "key.pem", "-out", "cert.pem")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(os.path.join(directory, "cert.pem"),
+                                os.path.join(directory, "key.pem"))
+        server = http.server.HTTPServer(("127.0.0.1", 0), FirewallStub)
+        server.requests = []
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        address = "127.0.0.1:%d" % server.server_address[1]
+        pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(
+            read_text(os.path.join(directory, "cert.pem")))).hexdigest()
+        job["host"] = address
+        helper.PROFILE_DIR = directory
+
+        def profile(name, mode=0o600, **values):
+            path = os.path.join(directory, name + ".env")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.writelines("%s=%s\n" % item for item in values.items())
+            os.chmod(path, mode)
+
+        hosts = "fw.example, " + address
+        profile("default", HOSTS=hosts, API_KEY="log-secret",
+                CERT_SHA256=":".join(re.findall("..", pin.upper())))
+        profile("unpinned", HOSTS=hosts, API_KEY="log-secret")
+        profile("other-pin", HOSTS=hosts, API_KEY="log-secret", CERT_SHA256="0" * 64)
+        profile("bad-key", HOSTS=hosts, API_KEY="wrong", CERT_SHA256=pin)
+        profile("open", 0o644, HOSTS=hosts, API_KEY="log-secret", CERT_SHA256=pin)
+
+        check("nothing is sent to an unlisted firewall",
+              code(host="other.example"), "host-not-allowed")
+        check("an unknown certificate is refused", code(profile="unpinned"),
+              "tls-failed")
+        check("so is one with another fingerprint", code(profile="other-pin"),
+              "tls-failed")
+        check("a readable key file is not used", code(profile="open"),
+              "profile-missing")
+        check("a path is no profile name", code(profile="../default"), "bad-request")
+        check("only known checks run", code(check="reboot"), "bad-request")
+        check("markup does not reach the firewall", code(interface="a</interface>"),
+              "bad-request")
+        check("the key never left for any of them", server.requests, [])
+
+        check("DHCP pool", code(), {"total": 100, "allocated": 29,
+                                    "remaining": 71, "percent": 29.0})
+        check("the command names the interface", server.requests, [
+            ("/api/", "<show><dhcp><server><lease><interface>ethernet1/2.10"
+                      "</interface></lease></server></dhcp></show>")])
+        check("an interface without DHCP server", code(interface="ethernet1/2.1"),
+              "no-dhcp-server")
+        check("routes are summed over all routers", code(check="routes"),
+              {"routers": 2, "active": 119, "total": 129, "ipv4": 117, "ipv6": 0,
+               "static": 0, "bgp": 7, "connected": 0})
+        check("User-ID count", code(check="user-ids"), {"count": 42})
+        check("a rejected key", code(profile="bad-key"), "auth-failed")
+        server.shutdown()
+        server.server_close()
+
+    def parse_code(text):
+        try:
+            return helper.dhcp(helper.parse(text.encode()), "ae1")
+        except helper.Failed as failure:
+            return failure.code
+
+    answer = '<response status="success"><result>%s</result></response>'
+    check("a pool without size is an error, not a zero",
+          parse_code(answer % '<interface name="ae1"/>'), "unexpected-answer")
+    check("numbers may be elements, leases are counted if need be",
+          parse_code(answer % '<interface name="ae1"><total>5</total><entry/>'
+                     '</interface>')["remaining"], 4)
+    check("a refused command", parse_code('<response status="error" code="17"/>'),
+          "api-error")
+    check("a document type is refused",
+          parse_code('<!DOCTYPE a [<!ENTITY b "c">]>' + answer % ""),
+          "unexpected-answer")
+
+    # systemd closes connections beyond its limit without a word.
+    with tempfile.TemporaryDirectory(prefix="pf.", dir="/tmp") as directory:
+        path = os.path.join(directory, "s")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(path)
+            listener.listen(4)
+
+            def serve():
+                listener.accept()[0].close()
+                connection = listener.accept()[0]
+                while connection.recv(4096):
+                    pass
+                connection.sendall(b'{"result": "ok"}')
+                connection.close()
+
+            threading.Thread(target=serve, daemon=True).start()
+            module.HELPER_SOCKET = path
+            module.BUSY_PAUSE_SECONDS = 0
+            check("a busy helper is asked again",
+                  module.call_helper({"action": "ping"}, 5), {"result": "ok"})
+
+
+def nas_objects():
+    """SNMP objects of a NAS as OID, BER tag and value."""
+    synology, ucd = "1.3.6.1.4.1.6574.", "1.3.6.1.4.1.2021."
+    objects = {synology + "1.1.0": 1, synology + "1.2.0": 44,
+               synology + "1.4.2.0": 1, ucd + "4.5.0": 8000000,
+               ucd + "4.6.0": 400000, ucd + "4.14.0": 100000,
+               ucd + "4.15.0": 3000000, ucd + "10.1.5.1": 840}
+    # 25 rows do not fit into one GETBULK, and row 300 needs two bytes.
+    for row in list(range(24)) + [300]:
+        name = "Cache device 1" if row == 300 else "Disk %d" % (row + 1)
+        objects[synology + "2.1.1.2.%d" % row] = name
+        objects[synology + "2.1.1.5.%d" % row] = 5 if row == 1 else 1
+        objects[synology + "2.1.1.6.%d" % row] = 30
+    objects.update({synology + "3.1.1.2.0": "Volume 1", synology + "3.1.1.3.0": 11})
+    return objects
+
+
+def snmp_agent(module, objects):
+    """Answers GET and GETBULK for a dictionary of objects."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    listener.bind(("127.0.0.1", 0))
+    order = sorted(objects, key=lambda oid: [int(part) for part in oid.split(".")])
+
+    def binding(oid, value):
+        if value is None:
+            encoded = b"\x80\x00"
+        elif isinstance(value, int):
+            encoded = module.encode_integer(value)
+        else:
+            encoded = module.encode(0x04, value.encode())
+        return module.encode(0x30, module.encode_oid(oid) + encoded)
+
+    def serve():
+        while True:
+            try:
+                data, sender = listener.recvfrom(65535)
+            except OSError:
+                return
+            (_, _), (_, community), (kind, body) = module.children(
+                module.decode(data, 0)[1])
+            if community != b"log-secret":
+                continue
+            identifier, _, repetitions, (_, bindings) = module.children(body)
+            oids = [module.decode_oid(module.children(item)[0][1])
+                    for _, item in module.children(bindings)]
+            if kind == module.GET_BULK:
+                start = [int(part) for part in oids[0].split(".")]
+                oids = [oid for oid in order
+                        if [int(part) for part in oid.split(".")] > start
+                        ][:module.decode_value(*repetitions)]
+            answer = b"".join(binding(oid, objects.get(oid)) for oid in oids)
+
+            def packet(number):
+                return module.encode(0x30, module.encode_integer(1)
+                                     + module.encode(0x04, community)
+                                     + module.encode(module.RESPONSE,
+                                                     module.encode_integer(number)
+                                                     + b"\x02\x01\x00" * 2
+                                                     + module.encode(0x30, answer)))
+
+            # Garbage and an answer to somebody else come first.
+            listener.sendto(b"\x30\x82", sender)
+            listener.sendto(packet(0), sender)
+            listener.sendto(packet(module.decode_value(*identifier)), sender)
+
+    threading.Thread(target=serve, daemon=True).start()
+    return listener
+
+
+def check_synology_health():
+    print("\n== synology-health ==")
+    module = load_module("synology_health", os.path.join(
+        SENSOR_DIR, "synology-health", "script", "synology-health.py"))
+    check("the system check needs no name", refusal(module, host="nas.example"), "")
+    check_true("a disk needs a name",
+               '--name "Disk 1"' in refusal(module, host="nas.example", check="disk"))
+    check("an OID as X.690 has it",
+          module.encode_oid("1.2.840.113549").hex(), "06062a864886f70d")
+    check("integers are signed and minimal",
+          [module.encode_integer(value).hex() for value in (0, 127, 128, -129)],
+          ["020100", "02017f", "02020080", "0202ff7f"])
+
+    objects = nas_objects()
+    agent = snmp_agent(module, objects)
+    module.SNMP_PORT = agent.getsockname()[1]
+
+    def measure(community="log-secret", **overrides):
+        arguments = options_of(module, host="127.0.0.1", **overrides)
+        try:
+            return readings_of(module.present(
+                arguments, module.measure(arguments, community)))
+        except module.Failed as failure:
+            return failure.code + ": " + failure.message
+
+    check("system", measure(), {
+        "System Status": 1, "Temperature": 44, "Memory Free": 43.75,
+        "Load Average": 8.4, "CPU Fan Status": 1})
+    check("a disk is found by name", measure(check="disk", name="disk 2"),
+          {"Disk Status": 5, "Temperature": 30})
+    check("also past the first table page",
+          measure(check="disk", name="Cache device 1"),
+          {"Disk Status": 1, "Temperature": 30})
+    check("a volume", measure(check="volume", name="Volume 1"), {"Volume Status": 11})
+    check("an unknown name lists the known ones",
+          measure(check="volume", name="Volume 9"),
+          "not-found: No volume or storage pool has this name. "
+          "The NAS reports: Volume 1.")
+    check_true("a wrong community reads as silence",
+               measure("other", timeout_ms=100).startswith("no-answer"))
+    objects.pop("1.3.6.1.4.1.6574.1.1.0")
+    check_true("another device is not a healthy NAS",
+               measure().startswith("unexpected-answer"))
+    agent.close()
+
+
+def smtp_server(starttls=True, greeting=b"220 mail.example ESMTP\r\n"):
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        while True:
+            try:
+                connection = listener.accept()[0]
+            except OSError:
+                return
+            with connection:
+                connection.sendall(greeting)
+                while True:
+                    line = connection.recv(4096).upper()
+                    if line.startswith(b"EHLO"):
+                        connection.sendall(b"250-mail.example\r\n250 STARTTLS\r\n"
+                                           if starttls else b"250 mail.example\r\n")
+                    elif line.startswith(b"STARTTLS"):
+                        connection.sendall(b"454 not now\r\n")
+                    else:
+                        connection.sendall(b"221 bye\r\n")
+                        break
+
+    threading.Thread(target=serve, daemon=True).start()
+    return listener
+
+
+def check_smtp_check():
+    print("\n== smtp-check ==")
+    module = load_module("smtp_check", os.path.join(
+        SENSOR_DIR, "smtp-check", "script", "smtp-check.py"))
+    check("a host is enough", refusal(module, host="mail.example"), "")
+    check_true("a port has a range", refusal(module, host="mail.example", port=0))
+
+    def outcome(server, **overrides):
+        with server:
+            try:
+                return module.test(options_of(
+                    module, host="127.0.0.1", port=server.getsockname()[1],
+                    timeout_ms=3000, **overrides)) > 0
+            except module.Failed as failure:
+                return failure.code, failure.stage
+
+    check("plain SMTP is timed", outcome(smtp_server(), security="none"), True)
+    check("a server without STARTTLS", outcome(smtp_server(starttls=False)),
+          ("no-starttls", "ehlo"))
+    check("a refused STARTTLS", outcome(smtp_server()),
+          ("rejected", "starttls"))
+    check("a server that turns clients away",
+          outcome(smtp_server(greeting=b"554 log-secret\r\n")),
+          ("rejected", "connect"))
+
+
+def exercise_device_logs(directory, script):
+    """One success and one failure for the sensors that ask a device."""
+    palo = script("palo-firewall")
+    palo.call_helper = Mock(side_effect=[
+        {"result": "ok", "values": {"total": 100, "allocated": 29,
+                                    "remaining": 71, "percent": 29.0}},
+        palo.Failed("timeout", "The firewall did not answer in time", "query")])
+    args = options_of(palo, host="fw.example", interface="ae1.2")
+    check("the DHCP channels", readings_of(palo.work(args)), {
+        "Remaining IPs": 71, "Total IPs": 100, "Allocated IPs": 29,
+        "Allocated Percent": 29.0})
+    check("no reading is a sensor error", palo.work(args)["status"], "error")
+
+    nas = script("synology-health")
+    nas.PROFILE_DIR = directory
+    path = os.path.join(directory, "nas.env")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("COMMUNITY=log-secret\n")
+    os.chmod(path, 0o640)
+    nas.measure = Mock(side_effect=[
+        {"status": 1, "temperature": 30},
+        nas.Failed("no-answer", "log-secret stays silent", "query")])
+    args = options_of(nas, host="nas.example", check="disk", name="Disk 1",
+                      profile="nas")
+    check("the disk channels", readings_of(nas.work(args)),
+          {"Disk Status": 1, "Temperature": 30})
+    nas.work(args)
+
+    smtp = script("smtp-check")
+    smtp.test = Mock(side_effect=[
+        12.5, smtp.Failed("timeout", "The server did not answer in time.", "ehlo")])
+    args = options_of(smtp, host="mail.example")
+    check("the response time", readings_of(smtp.work(args)), {"Response Time": 12.5})
+    check("no server, no zero", "channels" in smtp.work(args), False)
+
+
 def exercise_sensor_logs(directory, path):
     """Use the actual script, client and socket. Only the instruments are fake."""
     with open(HELPER_PATH, encoding="utf-8") as handle:
@@ -4925,6 +5309,8 @@ def exercise_sensor_logs(directory, path):
         first = iperf.work(args)
         fallback = iperf.work(args)
         assert first["channels"][0] == fallback["channels"][0]
+
+    exercise_device_logs(directory, script)
 
     aruba = script("aruba-uplink")
     gateway = Mock(token="log-secret")
@@ -5057,6 +5443,9 @@ if __name__ == "__main__":
     check_link_quality_output()
     check_link_quality_helper()
     check_aruba_uplink_output()
+    check_palo_firewall()
+    check_synology_health()
+    check_smtp_check()
     check_return_channel_interface()
     check_return_channel_overflow()
     check_return_channel_delivery()
