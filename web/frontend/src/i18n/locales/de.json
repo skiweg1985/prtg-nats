@@ -271,8 +271,8 @@
     "accessKeyAudited": "Diese Anzeige wurde im Audit festgehalten.",
     "accessKeyIntro": "Der Access Key wird angezeigt, und die Anzeige wird im Audit festgehalten.",
     "accessKeyShow": "Access Key anzeigen",
-    "caFingerprint": "CA-Fingerabdruck",
-    "installCa": "CA installieren",
+    "caFingerprint": "Fingerabdruck der NATS-CA",
+    "installCa": "NATS-CA installieren",
     "validate": "Prüfbericht erstellen",
     "refreshState": "Zustand prüfen",
     "helper": "Probe-Helper",
@@ -312,7 +312,7 @@
     "diag": {
       "hostname": "Hostname",
       "configPath": "Konfigurationsdatei",
-      "caSha256": "CA-Fingerabdruck (SHA-256)",
+      "caSha256": "NATS-CA (SHA-256)",
       "errorDetails": "Letzte Fehlermeldung"
     },
     "planStep": {
@@ -347,7 +347,7 @@
         "intro": "Führe den Befehl als Benutzer mit sudo-Recht auf dem Host aus; er richtet den Management-Zugang ein und meldet sich zurück.",
         "copy": "Kopieren",
         "account": "NATS-Konto",
-        "caFingerprint": "CA-Fingerabdruck",
+        "caFingerprint": "Fingerabdruck der NATS-CA",
         "expires": "Gültig noch",
         "expired": "Abgelaufen",
         "secretTitle": "Behandle den Befehl wie ein Geheimnis",
@@ -694,6 +694,19 @@
       "checkOnly": "Nur die Verbindung zum PRTG-Core prüfen",
       "checkOnlyHint": "Die Probe bleibt auf 3.x. Bei Bedarf wird der Probe-Helper aktualisiert. Fehlende Tunnelrouten gelten nur für die Prüfung.",
       "check": "Verbindung prüfen"
+    },
+    "trustedCas": {
+      "choose": "CAs wählen",
+      "none": "Der Probe ist keine CA zugewiesen.",
+      "unnamed": "Nicht hinterlegte CA",
+      "apply": "Anwenden",
+      "state": {
+        "installed": "Vorhanden",
+        "missing": "Fehlt",
+        "unexpected": "Nicht vorgesehen",
+        "expired": "Abgelaufen",
+        "unknown": "Unbekannt"
+      }
     }
   },
   "sensors": {
@@ -1316,7 +1329,7 @@
     "natsTitle": "NATS-Server",
     "certificatesTitle": "Zertifikate",
     "natsSubtitle": "Der Server, mit dem sich Probes und PRTG-Core verbinden",
-    "certificatesSubtitle": "CA und Serverzertifikat, mit denen NATS verschlüsselt",
+    "certificatesSubtitle": "Zertifikate für NATS und CAs, denen die Hosts der Probes vertrauen",
     "serverName": "Servername",
     "version": "Version",
     "uptime": "Läuft seit",
@@ -1325,7 +1338,7 @@
     "issuer": "Aussteller",
     "notAfter": "Gültig bis",
     "certificateKind": {
-      "ca": "CA",
+      "ca": "NATS-CA",
       "server": "Serverzertifikat"
     },
     "certificateMissing": "Das Zertifikat entsteht bei der Initialisierung der Installation.",
@@ -1573,6 +1586,26 @@
         "modeOn_other": "Diese {{count}} Probes stehen auf „An“ und verlieren ihren Tunnel:",
         "noneAffected": "Gerade ist keine Probe auf den Tunnel angewiesen."
       }
+    },
+    "trustedCas": {
+      "title": "Vertrauenswürdige CAs",
+      "intro": "Eigene Root- und Zwischen-CAs, denen der Host einer Probe zusätzlich vertraut, etwa für interne TLS-Zertifikate. Mit der NATS-CA haben sie nichts zu tun.",
+      "add": "CA hinzufügen",
+      "file": "Zertifikatsdatei",
+      "choose": "Datei wählen",
+      "fileNote": "PEM oder DER, auch mehrere CAs in einer PEM-Datei. Nimm die Zwischen-CA dazu, falls deine Server sie nicht mitschicken.",
+      "empty": "Es ist keine CA hinterlegt.",
+      "emptyHint": "Hinterlege deine Root-CA, wenn Sensoren interne Zertifikate als nicht vertrauenswürdig melden.",
+      "rootCa": "Root-CA",
+      "showProbes_one": "{{subject}}: auf {{count}} Probe",
+      "showProbes_other": "{{subject}}: auf {{count}} Probes",
+      "chooseProbes": "Probes wählen",
+      "allProbes": "Alle Probes",
+      "scope": "Gilt für den ganzen Host, nicht nur für die Probe.",
+      "assigned": "{{held}} von {{total}} zugewiesen",
+      "removeFrom": "Von {{count}} entfernen",
+      "removeTitle": "CA entfernen?",
+      "removeBody": "„{{subject}}“ steht danach nicht mehr zur Auswahl."
     }
   },
   "notFound": {

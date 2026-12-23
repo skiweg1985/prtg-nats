@@ -64,6 +64,7 @@ import type {
   SensorRecovery,
   SensorSummary,
   SystemStatus,
+  TrustedCa,
   WebUser,
   WirelessInterface,
 } from './types'
@@ -93,6 +94,7 @@ export const keys = {
   jobLog: (id: string) => ['jobs', id, 'log'] as const,
   audit: (filters?: Record<string, unknown>) => ['audit', filters ?? {}] as const,
   certificates: ['certificates'] as const,
+  trustedCas: ['trusted-cas'] as const,
   backups: ['system', 'backups'] as const,
   credentials: ['credentials'] as const,
   invitations: ['probes', 'invitations'] as const,
@@ -609,6 +611,60 @@ export function useAuditEvents(filters: Record<string, string | undefined> = {})
   return useQuery({
     queryKey: keys.audit(filters),
     queryFn: () => api.get<AuditEvent[]>('/audit-events', filters),
+  })
+}
+
+export function useTrustedCas(enabled = true) {
+  return useQuery({
+    queryKey: keys.trustedCas,
+    queryFn: () => api.get<TrustedCa[]>('/trusted-cas'),
+    enabled,
+  })
+}
+
+/** Stores the CAs of one file. No probe trusts them before a rollout. */
+export function useUploadTrustedCas() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (contentBase64: string) =>
+      api.post<{ added: string[]; known: string[] }>('/trusted-cas', {
+        content_base64: contentBase64,
+      }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: keys.trustedCas }),
+  })
+}
+
+export function useRemoveTrustedCa() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (sha256: string) => api.delete<void>(`/trusted-cas/${sha256}`),
+    onSuccess: () => void client.invalidateQueries({ queryKey: keys.trustedCas }),
+  })
+}
+
+/** Changes which outside CAs the hosts of the given probes trust. */
+export function useChangeTrustedCas() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      probeIds,
+      assign = [],
+      unassign = [],
+    }: {
+      probeIds: string[]
+      assign?: string[]
+      unassign?: string[]
+    }) =>
+      api.post<JobAccepted>('/probes/actions/trusted-cas', {
+        probe_ids: probeIds,
+        assign,
+        unassign,
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['jobs'] })
+      void client.invalidateQueries({ queryKey: keys.probes })
+      void client.invalidateQueries({ queryKey: keys.trustedCas })
+    },
   })
 }
 

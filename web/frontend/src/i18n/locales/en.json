@@ -271,8 +271,8 @@
     "accessKeyAudited": "This disclosure has been recorded in the audit trail.",
     "accessKeyIntro": "The access key will be shown, and showing it is recorded in the audit trail.",
     "accessKeyShow": "Show the access key",
-    "caFingerprint": "CA fingerprint",
-    "installCa": "Install CA",
+    "caFingerprint": "NATS CA fingerprint",
+    "installCa": "Install NATS CA",
     "validate": "Create a check report",
     "refreshState": "Check state",
     "helper": "Probe helper",
@@ -312,7 +312,7 @@
     "diag": {
       "hostname": "Host name",
       "configPath": "Configuration file",
-      "caSha256": "CA fingerprint (SHA-256)",
+      "caSha256": "NATS CA (SHA-256)",
       "errorDetails": "Last error message"
     },
     "planStep": {
@@ -347,7 +347,7 @@
         "intro": "Run the command on the host as a user who can sudo; it installs the management access and reports back.",
         "copy": "Copy",
         "account": "NATS account",
-        "caFingerprint": "CA fingerprint",
+        "caFingerprint": "NATS CA fingerprint",
         "expires": "Valid for",
         "expired": "Expired",
         "secretTitle": "Treat the command as a secret",
@@ -694,6 +694,19 @@
       "checkOnly": "Only check the connection to the PRTG core",
       "checkOnlyHint": "The probe stays on 3.x. The probe helper updates if needed. Missing tunnel routes are added only for the check.",
       "check": "Check connection"
+    },
+    "trustedCas": {
+      "choose": "Choose CAs",
+      "none": "No CA is assigned to this probe.",
+      "unnamed": "CA not on record",
+      "apply": "Apply",
+      "state": {
+        "installed": "Present",
+        "missing": "Missing",
+        "unexpected": "Not assigned",
+        "expired": "Expired",
+        "unknown": "Unknown"
+      }
     }
   },
   "sensors": {
@@ -1316,7 +1329,7 @@
     "natsTitle": "NATS server",
     "certificatesTitle": "Certificates",
     "natsSubtitle": "The server probes and the PRTG core connect to",
-    "certificatesSubtitle": "The CA and server certificate NATS encrypts with",
+    "certificatesSubtitle": "Certificates for NATS and CAs the probe hosts trust",
     "serverName": "Server name",
     "version": "Version",
     "uptime": "Up for",
@@ -1325,7 +1338,7 @@
     "issuer": "Issuer",
     "notAfter": "Valid until",
     "certificateKind": {
-      "ca": "CA",
+      "ca": "NATS CA",
       "server": "Server certificate"
     },
     "certificateMissing": "The certificate is created when the installation is initialised.",
@@ -1573,6 +1586,26 @@
         "modeOn_other": "These {{count}} probes are set to \"On\" and lose their tunnel:",
         "noneAffected": "No probe depends on the tunnel right now."
       }
+    },
+    "trustedCas": {
+      "title": "Trusted CAs",
+      "intro": "Your own root and intermediate CAs that a probe's host trusts as well, for example for internal TLS certificates. They are unrelated to the NATS CA.",
+      "add": "Add CA",
+      "file": "Certificate file",
+      "choose": "Choose file",
+      "fileNote": "PEM or DER, a PEM file may hold several CAs. Include the intermediate CA if your servers do not send it.",
+      "empty": "No CA is on record.",
+      "emptyHint": "Add your root CA if sensors report internal certificates as untrusted.",
+      "rootCa": "Root CA",
+      "showProbes_one": "{{subject}}: on {{count}} probe",
+      "showProbes_other": "{{subject}}: on {{count}} probes",
+      "chooseProbes": "Choose probes",
+      "allProbes": "All probes",
+      "scope": "Applies to the whole host, not just to the probe.",
+      "assigned": "{{held}} of {{total}} assigned",
+      "removeFrom": "Remove from {{count}}",
+      "removeTitle": "Remove this CA?",
+      "removeBody": "\"{{subject}}\" can no longer be chosen afterwards."
     }
   },
   "notFound": {

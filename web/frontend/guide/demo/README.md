@@ -1,7 +1,7 @@
 ---
 title: Screenshot demo
 role: developer
-updated: 2026-12-16
+updated: 2026-12-23
 ---
 
 # Screenshot demo
@@ -128,6 +128,12 @@ All values are from documentation ranges or `.test`; see `world.py`.
 | `probe-bremen-01` | `ambiguous` | two objects named `Bremen-Werk` to choose from |
 | `probe-kiel-01` | `pending_approval` | renamed in PRTG, rollout in progress |
 | `probe-nord-01` | `not_found` | no matching PRTG object |
+
+The hosts of Berlin and Hamburg trust the two CAs of a fictional company PKI.
+Roll them out to Nord and Leipzig together to see a job that succeeds in part:
+Leipzig does not answer, and its page shows both CAs as unknown. A job for
+Bremen or Kiel waits for the stalled rollout there. An older state directory
+has no trusted CAs; start with a fresh one.
 
 Berlin and Leipzig were marked as registered before the API was configured.
 Clear the demo API token to see those fallback values. Use a fresh state

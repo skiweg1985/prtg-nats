@@ -46,6 +46,7 @@ import {
   currentLanguage,
   type Language,
 } from '@/i18n'
+import { TrustedCasSection } from '@/features/infrastructure/TrustedCas'
 import { PrtgCard } from '@/features/settings/PrtgCard'
 import { UsersCard } from '@/features/settings/UsersCard'
 import { formatBytes, formatDateTime } from '@/utils/format'
@@ -285,6 +286,7 @@ export function CertificatesPage() {
           ))}
         </div>
       )}
+      <TrustedCasSection />
     </div>
   )
 }

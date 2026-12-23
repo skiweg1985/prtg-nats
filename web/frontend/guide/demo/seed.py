@@ -13,6 +13,7 @@ directly, and only those:
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -27,6 +28,10 @@ from typing import Any
 
 import httpx
 import world
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from fakes import FakeDocker, FakeWorld, host_keys_for
 from ulid import ULID
 
@@ -401,6 +406,24 @@ async def seed(
                 ),
             )
 
+        # The company's own PKI, trusted by the hosts of two sites so far.
+        with timeline.at(10, 14, 30):
+            pki = await admin.call(
+                "POST",
+                "/trusted-cas",
+                {"content_base64": base64.b64encode(company_pki()).decode("ascii")},
+            )
+            await olga.job(
+                await olga.call(
+                    "POST",
+                    "/probes/actions/trusted-cas",
+                    {
+                        "probe_ids": [ids["probe-berlin-01"], ids["probe-hamburg-01"]],
+                        "assign": pki["added"],
+                    },
+                )
+            )
+
         # A dry run before touching the Bremen line, then the real rollout.
         with timeline.at(9, 10, 0):
             await olga.job(
@@ -507,6 +530,32 @@ async def seed(
     backdate_files(state / "runtime" / "backups", timeline)
     backdate_mtimes(state / "runtime", timeline)
     log.warning("seed complete")
+
+
+def company_pki() -> bytes:
+    """A root and an intermediate CA of a fictional company, as one PEM file."""
+
+    def name(common_name: str) -> x509.Name:
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+
+    root_key = ec.generate_private_key(ec.SECP256R1())
+    issuing_key = ec.generate_private_key(ec.SECP256R1())
+    root, issuing = name("Example Root CA"), name("Example Issuing CA")
+    pem = b""
+    for subject, key, days in ((root, root_key, 3650), (issuing, issuing_key, 1825)):
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(root)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(_now() - timedelta(days=90))
+            .not_valid_after(_now() + timedelta(days=days))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+            .sign(root_key, hashes.SHA256())
+        )
+        pem += certificate.public_bytes(serialization.Encoding.PEM)
+    return pem
 
 
 def external_public_key() -> str:
