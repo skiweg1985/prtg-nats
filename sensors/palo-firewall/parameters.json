@@ -1,0 +1,65 @@
+{
+  "parameters": [
+    {
+      "name": "--host",
+      "type": "string",
+      "required": true,
+      "description": "Address of the firewall, as listed in the profile.",
+      "source": "prtg",
+      "prtg_placeholder": "%host"
+    },
+    {
+      "name": "--check",
+      "type": "choice",
+      "choices": ["dhcp", "routes", "user-ids"],
+      "default": "dhcp",
+      "description": "What to read: dhcp, routes or user-ids."
+    },
+    {
+      "name": "--interface",
+      "type": "string",
+      "description": "Interface with the DHCP server, for example ethernet1/2.10. Only for the dhcp check."
+    },
+    {
+      "name": "--profile",
+      "type": "string",
+      "default": "default",
+      "description": "Name of the deployed profile with the API key."
+    },
+    {
+      "name": "--timeout-ms",
+      "type": "integer",
+      "default": 20000,
+      "minimum": 1000,
+      "maximum": 25000,
+      "description": "Milliseconds to wait for the firewall."
+    },
+    {
+      "name": "--self-check",
+      "type": "boolean",
+      "group": "internal",
+      "description": "Only verify that the sensor is able to run."
+    }
+  ],
+  "settings": [
+    {
+      "name": "HOSTS",
+      "type": "string",
+      "required": true,
+      "description": "Firewalls the key may be sent to, separated by commas. Write them exactly as the device address in PRTG."
+    },
+    {
+      "name": "CERT_SHA256",
+      "type": "string",
+      "description": "SHA-256 fingerprints of the firewall certificates, separated by commas. Leave empty if the probe trusts their issuer."
+    }
+  ],
+  "credentials": [
+    {
+      "name": "API_KEY",
+      "type": "string",
+      "required": true,
+      "description": "API key of an administrator that may run operational commands."
+    }
+  ]
+}

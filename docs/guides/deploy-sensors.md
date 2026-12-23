@@ -1,7 +1,7 @@
 ---
 title: Deploy sensors
 role: deployer
-updated: 2026-12-16
+updated: 2026-12-23
 ---
 
 # Manage sensor scripts centrally
@@ -215,14 +215,15 @@ Update the probe helper to version 31 or later and refresh the return
 channel before deploying the new sensor versions. Check that the channel is
 active on the probe page. Redeploy `link-quality` 2, `internet-speed` 3,
 `iperf-throughput` 3, `aruba-uplink` 5 and `wlan-auth` 24 or newer. An old
-script does not start logging just because the helper changed. If the MPP
+script does not start logging just because the helper changed. Records of
+`palo-firewall`, `synology-health` and `smtp-check` need helper version 32. If the MPP
 account changes, refresh the channel again to pick up the new UID and group.
 
 The helper installs `/usr/local/lib/prtg-nats/sensor_log.py` as root. The
 service listens on `/run/prtg-nats-return-channel.sock` with mode `0660`,
 owned by root and the MPP user's primary group. It checks the kernel's peer
 UID as well. Only root and the MPP service user may submit records. The
-latter may submit only the five unprivileged scripts' sensor names. The
+latter may submit only the sensor names whose records come from the script. The
 WLAN daemon still writes its own records. Keys and buffer stay root-only.
 The scripts time out locally and never wait for the hub. A failed local
 handoff can cost the record, but does not change the result PRTG receives.
@@ -302,6 +303,9 @@ gateway replies. Diagnostic text gives way first at the size limit.
 | `internet-speed` | `server` and `server_id` identify the selected server. Automatic selection keeps one job across changes of server. |
 | `iperf-throughput` | `endpoint`, `protocol`, `directions` and `hold_seconds` describe the test. `fallback_age_seconds` is present when PRTG got an older value after a busy endpoint. |
 | `aruba-uplink` | `gateway`, `primary` and `backup` identify the paths. Uplink states are individual readings; path quality and LTE figures use the uplink kind. |
+| `palo-firewall` | `firewall`, `check` and `interface` name the query. All numbers of the check are readings. |
+| `synology-health` | `nas`, `check` and `name` name the component. States are the raw SNMP values; `memory_unused` leaves out cache, `memory_available` includes it. |
+| `smtp-check` | `endpoint` and `security` describe the connection, `response_time` covers everything up to the greeting over TLS. |
 | `wlan-auth` | `ssid`, `profile`, stage timings, radio details and cleaned transcripts remain available alongside the common fields. Older records have no `schema_version`. |
 
 A sensor that needs the record ID - to put it into its PRTG message, for
@@ -866,6 +870,9 @@ profiles and remaining reservations stay untouched.
 | `site-check` | LAN, corporate and internet connectivity, DNS, HTTPS and probe health | [README](../../sensors/site-check/README.md) |
 | `iperf-throughput` | the uplink against a self-operated iperf3 endpoint (throughput, loss, jitter, latency) | [README](../../sensors/iperf-throughput/README.md) |
 | `aruba-uplink` | which uplink of an Aruba gateway carries the site (one or two uplinks, path quality, LTE signal) | [README](../../sensors/aruba-uplink/README.md) |
+| `palo-firewall` | DHCP pools, routes and User-ID mappings of a Palo Alto firewall | [README](../../sensors/palo-firewall/README.md) |
+| `synology-health` | system, disk and volume state of a Synology NAS over SNMP | [README](../../sensors/synology-health/README.md) |
+| `smtp-check` | response time and certificate of an SMTP server, without sending mail | [README](../../sensors/smtp-check/README.md) |
 
 `internet-speed` and `link-quality` answer two different questions about the
 same line: one asks how much it carries, the other how cleanly it carries.

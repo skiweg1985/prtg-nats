@@ -21,8 +21,8 @@ export const sensors = {
         'What each sensor measures, what it needs on the probe and how the sensor list shows it.',
       ),
       lead: L(
-        'Ein Sensor ist ein Skript, das die Plattform auf Probes ausrollt und das PRTG als Script-v2-Sensor ausführt. Diese Installation bringt fünf Sensoren mit.',
-        'A sensor is a script the platform deploys to probes and PRTG runs as a Script v2 sensor. This installation ships five sensors.',
+        'Ein Sensor ist ein Skript, das die Plattform auf Probes ausrollt und das PRTG als Script-v2-Sensor ausführt. Diese Installation bringt neun Sensoren mit.',
+        'A sensor is a script the platform deploys to probes and PRTG runs as a Script v2 sensor. This installation ships nine sensors.',
       ),
       role: 'viewer',
       illustration: 'sensors',
@@ -31,8 +31,8 @@ export const sensors = {
         'A woman fits sensor modules into three identical probe cases.',
       ),
       keywords: L(
-        'katalog script v2 wlan wifi speedtest iperf ping aruba uplink lte',
-        'catalog script v2 wlan wifi speedtest iperf ping aruba uplink lte',
+        'katalog script v2 wlan wifi speedtest iperf ping aruba uplink lte palo alto dhcp synology snmp smtp mail',
+        'catalog script v2 wlan wifi speedtest iperf ping aruba uplink lte palo alto dhcp synology snmp smtp mail',
       ),
       appPaths: ['/sensors'],
       body: L(
@@ -44,6 +44,9 @@ export const sensors = {
 <tr><td><code>link-quality</code></td><td>Paketverlust, Antwortzeit und Jitter gegen mehrere Ziele, getrennt nach Zielen im Internet und im eigenen Netz – so unterscheidest du „Internet weg“ von „nur der Tunnel weg“</td><td>nichts Zusätzliches; den privilegierten Hilfsdienst für ICMP richtet der Rollout selbst ein.</td></tr>
 <tr><td><code>iperf-throughput</code></td><td>Durchsatz, Verlust, Jitter und Latenz gegen einen eigenen iperf3-Messpunkt – also ob der Standort seine Arbeit erledigen kann</td><td>einen <a href="@iperf-endpoints">Messpunkt</a>, der der Probe zugewiesen ist.</td></tr>
 <tr><td><code>aruba-uplink</code></td><td>welcher Uplink eines Aruba-Gateways den Standort gerade trägt, die Pfadqualität jedes Uplinks und das LTE-Signal; erzeugt selbst keinen Verkehr</td><td>ein Gateway mit AOS-10, das die Probe per HTTPS erreicht, und ein Konto auf dem Gateway, das nur lesen darf. Adresse und Konto setzt PRTG über Platzhalter ein.</td></tr>
+<tr><td><code>palo-firewall</code></td><td>freie Adressen im DHCP-Pool eines Interface, die Größe der Routing-Tabelle oder die Zahl der User-ID-Zuordnungen einer Palo-Alto-Firewall</td><td>eine <a href="@sensor-variants">Variante</a> mit der Liste der Firewalls und einem API-Schlüssel. Die Probe muss die Verwaltungsoberfläche per HTTPS erreichen.</td></tr>
+<tr><td><code>synology-health</code></td><td>den Zustand eines Synology-NAS: System, einzelne Laufwerke, Volumes und Speicherpools</td><td>SNMP v2c auf dem NAS und eine <a href="@sensor-variants">Variante</a> je Community.</td></tr>
+<tr><td><code>smtp-check</code></td><td>wie schnell ein Mailserver über STARTTLS oder TLS antwortet und ob sein Zertifikat gültig ist; verschickt keine Mail</td><td>nichts Zusätzliches; ein Konto auf dem Mailserver ist nicht nötig.</td></tr>
 </tbody>
 </table>`,
         `<table>
@@ -54,6 +57,9 @@ export const sensors = {
 <tr><td><code>link-quality</code></td><td>packet loss, round-trip time and jitter against several targets, split into targets on the internet and on your own network – so you can tell “internet down” from “only the tunnel down”</td><td>nothing extra; the rollout sets up the privileged helper for ICMP itself.</td></tr>
 <tr><td><code>iperf-throughput</code></td><td>throughput, loss, jitter and latency against your own iperf3 endpoint – whether the site can do its work</td><td>an <a href="@iperf-endpoints">iperf endpoint</a> assigned to the probe.</td></tr>
 <tr><td><code>aruba-uplink</code></td><td>which uplink of an Aruba gateway currently carries the site, the path quality of each uplink and the LTE signal; produces no traffic of its own</td><td>a gateway running AOS-10 that the probe reaches over HTTPS, and a read-only account on the gateway. PRTG fills in the address and the account through placeholders.</td></tr>
+<tr><td><code>palo-firewall</code></td><td>free addresses in the DHCP pool of an interface, the size of the routing table or the number of User-ID mappings of a Palo Alto firewall</td><td>a <a href="@sensor-variants">variant</a> with the list of firewalls and an API key. The probe has to reach the management interface over HTTPS.</td></tr>
+<tr><td><code>synology-health</code></td><td>the state of a Synology NAS: system, individual disks, volumes and storage pools</td><td>SNMP v2c on the NAS and one <a href="@sensor-variants">variant</a> per community.</td></tr>
+<tr><td><code>smtp-check</code></td><td>how fast a mail server answers over STARTTLS or TLS and whether its certificate is valid; sends no mail</td><td>nothing extra; no account on the mail server is needed.</td></tr>
 </tbody>
 </table>`,
       ),
@@ -66,8 +72,8 @@ export const sensors = {
           ),
           image: 'sensors-list',
           alt: L(
-            'Die Sensorliste mit fünf Sensoren, Version, Beschreibung und der Zahl der Probes',
-            'The sensor list with five sensors, version, description and the number of probes',
+            'Die Sensorliste mit neun Sensoren, Version, Beschreibung und der Zahl der Probes',
+            'The sensor list with nine sensors, version, description and the number of probes',
           ),
         },
         {

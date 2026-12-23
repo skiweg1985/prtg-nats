@@ -1,0 +1,46 @@
+{
+  "parameters": [
+    {
+      "name": "--host",
+      "type": "string",
+      "required": true,
+      "description": "Name of the SMTP server, as in its certificate.",
+      "source": "prtg",
+      "prtg_placeholder": "%host"
+    },
+    {
+      "name": "--port",
+      "type": "integer",
+      "default": 587,
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "TCP port of the SMTP server."
+    },
+    {
+      "name": "--security",
+      "type": "choice",
+      "choices": ["starttls", "tls", "none"],
+      "default": "starttls",
+      "description": "starttls to switch to TLS after connecting, tls for TLS from the start, none for plain SMTP."
+    },
+    {
+      "name": "--skip-verify",
+      "type": "boolean",
+      "description": "Accept any certificate."
+    },
+    {
+      "name": "--timeout-ms",
+      "type": "integer",
+      "default": 30000,
+      "minimum": 100,
+      "maximum": 50000,
+      "description": "Milliseconds the whole test may take."
+    },
+    {
+      "name": "--self-check",
+      "type": "boolean",
+      "group": "internal",
+      "description": "Only verify that the sensor is able to run."
+    }
+  ]
+}

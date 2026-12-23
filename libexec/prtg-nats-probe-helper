@@ -52,7 +52,7 @@ MAXIMUM_TOOL_BYTES=12582912
 # Raised whenever a request is added or its meaning changes. The platform
 # compares it against what it expects and offers an update when it is behind.
 # An older helper reports no version at all, which is the same answer.
-HELPER_VERSION=31
+HELPER_VERSION=32
 # Where enroll-probe.sh puts this script and the key that authorises its
 # replacement. Written here rather than derived from $0: under the forced
 # command $0 is whatever sshd decided to call us.
@@ -2004,7 +2004,8 @@ def handle_line(buffer, line, privileged=True):
     try:
         record = normalise(json.loads(line))
         if not privileged and record["sensor"] not in (
-                "link-quality", "internet-speed", "iperf-throughput", "aruba-uplink", "site-check"):
+                "link-quality", "internet-speed", "iperf-throughput", "aruba-uplink", "site-check",
+                "palo-firewall", "synology-health", "smtp-check"):
             raise ValueError("sensor not allowed for this user")
         identity = buffer.append(record)
     except ValueError as error:

@@ -2348,6 +2348,115 @@
     "missing_other": "{{count}} Pflichtfelder fehlen"
   },
   "sensorFields": {
+    "palo-firewall": {
+      "host": {
+        "label": "Firewall-Adresse",
+        "hint": "Die Adresse der Firewall, wie sie im Profil unter „Firewalls“ steht."
+      },
+      "check": {
+        "label": "Abfrage",
+        "hint": "Was der Sensor ausliest.",
+        "choices": {
+          "dhcp": "DHCP-Pool",
+          "routes": "Routen",
+          "user-ids": "User-IDs"
+        }
+      },
+      "interface": {
+        "label": "Interface",
+        "hint": "Das Interface mit dem DHCP-Server, z. B. ethernet1/2.10. Nur für die Abfrage „DHCP-Pool“."
+      },
+      "profile": {
+        "label": "Profil",
+        "hint": "Profil auf der Probe. Ohne Angabe gilt default."
+      },
+      "timeout_ms": {
+        "label": "Antwort-Timeout (ms)",
+        "hint": "Wie lange auf die Firewall gewartet wird."
+      },
+      "self_check": {
+        "label": "Selbsttest",
+        "hint": "Prüft nur, ob der Sensor laufen kann."
+      },
+      "hosts": {
+        "label": "Firewalls",
+        "hint": "Die Firewalls, die mit diesem Schlüssel abgefragt werden, durch Kommas getrennt. Schreibe sie genau wie die Geräteadresse in PRTG."
+      },
+      "cert_sha256": {
+        "label": "Zertifikat-Fingerprints (SHA-256)",
+        "hint": "Durch Kommas getrennt. Nur nötig, wenn die Probe dem Aussteller des Zertifikats nicht vertraut."
+      },
+      "api_key": {
+        "label": "API-Schlüssel",
+        "hint": "Schlüssel eines Administrators, der Betriebsbefehle ausführen darf."
+      }
+    },
+    "synology-health": {
+      "host": {
+        "label": "NAS-Adresse",
+        "hint": "Die Adresse des Synology-NAS."
+      },
+      "check": {
+        "label": "Abfrage",
+        "hint": "Was der Sensor ausliest.",
+        "choices": {
+          "system": "System",
+          "disk": "Laufwerk",
+          "volume": "Volume oder Speicherpool"
+        }
+      },
+      "name": {
+        "label": "Name",
+        "hint": "Name des Laufwerks, Volumes oder Speicherpools wie in DSM, z. B. Disk 1. Leer bei der Abfrage „System“."
+      },
+      "profile": {
+        "label": "Profil",
+        "hint": "Profil auf der Probe. Ohne Angabe gilt default."
+      },
+      "timeout_ms": {
+        "label": "Antwort-Timeout (ms)",
+        "hint": "Wie lange auf eine einzelne Antwort gewartet wird."
+      },
+      "self_check": {
+        "label": "Selbsttest",
+        "hint": "Prüft nur, ob der Sensor laufen kann."
+      },
+      "community": {
+        "label": "SNMP-Community",
+        "hint": "Community für SNMP v2c mit Lesezugriff. Lege je Community ein eigenes Profil an."
+      }
+    },
+    "smtp-check": {
+      "host": {
+        "label": "Mailserver",
+        "hint": "Der Name des Mailservers, wie er im Zertifikat steht."
+      },
+      "port": {
+        "label": "Port",
+        "hint": "TCP-Port des Mailservers. Die Vorgabe ist 587."
+      },
+      "security": {
+        "label": "Verschlüsselung",
+        "hint": "Wie die Verbindung verschlüsselt wird.",
+        "choices": {
+          "starttls": "STARTTLS",
+          "tls": "TLS",
+          "none": "Keine"
+        }
+      },
+      "skip_verify": {
+        "label": "Zertifikat nicht prüfen",
+        "hint": "Akzeptiert jedes Zertifikat."
+      },
+      "timeout_ms": {
+        "label": "Zeitlimit (ms)",
+        "hint": "Wie lange der ganze Test dauern darf."
+      },
+      "self_check": {
+        "label": "Selbsttest",
+        "hint": "Prüft nur, ob der Sensor laufen kann."
+      }
+    },
     "site-check": {
       "self_check": {
         "label": "Selbsttest",

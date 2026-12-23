@@ -2348,6 +2348,115 @@
     "missing_other": "{{count}} required fields missing"
   },
   "sensorFields": {
+    "palo-firewall": {
+      "host": {
+        "label": "Firewall address",
+        "hint": "Address of the firewall as listed under Firewalls in the profile."
+      },
+      "check": {
+        "label": "Query",
+        "hint": "What the sensor reads.",
+        "choices": {
+          "dhcp": "DHCP pool",
+          "routes": "Routes",
+          "user-ids": "User-IDs"
+        }
+      },
+      "interface": {
+        "label": "Interface",
+        "hint": "The interface with the DHCP server, e.g. ethernet1/2.10. Only for the DHCP pool query."
+      },
+      "profile": {
+        "label": "Profile",
+        "hint": "Profile on the probe. Defaults to default."
+      },
+      "timeout_ms": {
+        "label": "Answer timeout (ms)",
+        "hint": "How long to wait for the firewall."
+      },
+      "self_check": {
+        "label": "Self-test",
+        "hint": "Only verifies that the sensor can run."
+      },
+      "hosts": {
+        "label": "Firewalls",
+        "hint": "The firewalls to query with this key, separated by commas. Write them exactly as the device address in PRTG."
+      },
+      "cert_sha256": {
+        "label": "Certificate fingerprints (SHA-256)",
+        "hint": "Separated by commas. Only needed if the probe does not trust the issuer of the certificate."
+      },
+      "api_key": {
+        "label": "API key",
+        "hint": "Key of an administrator that may run operational commands."
+      }
+    },
+    "synology-health": {
+      "host": {
+        "label": "NAS address",
+        "hint": "Address of the Synology NAS."
+      },
+      "check": {
+        "label": "Query",
+        "hint": "What the sensor reads.",
+        "choices": {
+          "system": "System",
+          "disk": "Disk",
+          "volume": "Volume or storage pool"
+        }
+      },
+      "name": {
+        "label": "Name",
+        "hint": "Name of the disk, volume or storage pool as shown in DSM, e.g. Disk 1. Leave empty for the System query."
+      },
+      "profile": {
+        "label": "Profile",
+        "hint": "Profile on the probe. Defaults to default."
+      },
+      "timeout_ms": {
+        "label": "Answer timeout (ms)",
+        "hint": "How long to wait for a single answer."
+      },
+      "self_check": {
+        "label": "Self-test",
+        "hint": "Only verifies that the sensor can run."
+      },
+      "community": {
+        "label": "SNMP community",
+        "hint": "SNMP v2c community with read access. Create one profile per community."
+      }
+    },
+    "smtp-check": {
+      "host": {
+        "label": "Mail server",
+        "hint": "Name of the mail server as in its certificate."
+      },
+      "port": {
+        "label": "Port",
+        "hint": "TCP port of the mail server. The default is 587."
+      },
+      "security": {
+        "label": "Encryption",
+        "hint": "How the connection is encrypted.",
+        "choices": {
+          "starttls": "STARTTLS",
+          "tls": "TLS",
+          "none": "None"
+        }
+      },
+      "skip_verify": {
+        "label": "Skip certificate check",
+        "hint": "Accepts any certificate."
+      },
+      "timeout_ms": {
+        "label": "Time limit (ms)",
+        "hint": "How long the whole test may take."
+      },
+      "self_check": {
+        "label": "Self-test",
+        "hint": "Only verifies that the sensor can run."
+      }
+    },
     "site-check": {
       "self_check": {
         "label": "Self-test",
