@@ -1,7 +1,7 @@
 ---
 title: Roles and permissions
 role: operator
-updated: 2026-12-15
+updated: 2026-12-23
 ---
 
 # Roles and permissions
@@ -15,7 +15,7 @@ door open for a custom role later without touching a single endpoint.
 | --- | --- |
 | **Viewer** | read everything: status, probes, sensors, jobs, logs, audit records |
 | **Operator** | also deploy sensors, apply configuration, run checks, retry and cancel jobs, manage measurement endpoints |
-| **Administrator** | also manage accounts, rotate credentials, renew certificates, add and remove probes, change system settings, restart services, restore runtime exports and update the stack |
+| **Administrator** | also manage accounts, rotate credentials, renew certificates, choose which outside CAs may be trusted, add and remove probes, change system settings, restart services, restore runtime exports and update the stack |
 
 The line between operator and administrator is deliberate: an operator keeps
 the fleet running, an administrator changes what the fleet is.
@@ -29,7 +29,7 @@ sensor.read       sensor.deploy    sensor.remove    sensor.configure
 deployment.read   deployment.create
 job.read          job.retry        job.cancel
 credential.read   credential.rotate
-certificate.read  certificate.renew
+certificate.read  certificate.renew  certificate.trust
 iperf.read        iperf.manage
 system.read       system.restart   system.settings  system.update
 system.restore
@@ -45,6 +45,13 @@ password, taking it away. Handing its credentials to a probe or taking them
 back needs `sensor.deploy` instead: that writes to a probe, and who may change
 what a probe holds is a different question from who may run a measurement
 endpoint.
+
+`certificate.trust` decides which outside CAs this installation offers to its
+probes at all. It is separate from `certificate.renew`, which only replaces
+the platform's own server certificate: whoever adds a CA here can make every
+program on a probe's host accept certificates of that CA. It also covers which
+CAs new probes get automatically. Assigning a CA that
+is already on record to a probe, or taking it off, needs `probe.update`.
 
 ## How it is enforced
 

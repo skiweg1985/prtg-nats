@@ -271,8 +271,8 @@
     "accessKeyAudited": "Diese Anzeige wurde im Audit festgehalten.",
     "accessKeyIntro": "Der Access Key wird angezeigt, und die Anzeige wird im Audit festgehalten.",
     "accessKeyShow": "Access Key anzeigen",
-    "caFingerprint": "CA-Fingerabdruck",
-    "installCa": "CA installieren",
+    "caFingerprint": "Fingerabdruck der NATS-CA",
+    "installCa": "NATS-CA installieren",
     "validate": "Prüfbericht erstellen",
     "refreshState": "Zustand prüfen",
     "helper": "Probe-Helper",
@@ -312,7 +312,7 @@
     "diag": {
       "hostname": "Hostname",
       "configPath": "Konfigurationsdatei",
-      "caSha256": "CA-Fingerabdruck (SHA-256)",
+      "caSha256": "NATS-CA (SHA-256)",
       "errorDetails": "Letzte Fehlermeldung"
     },
     "planStep": {
@@ -347,7 +347,7 @@
         "intro": "Führe den Befehl als Benutzer mit sudo-Recht auf dem Host aus; er richtet den Management-Zugang ein und meldet sich zurück.",
         "copy": "Kopieren",
         "account": "NATS-Konto",
-        "caFingerprint": "CA-Fingerabdruck",
+        "caFingerprint": "Fingerabdruck der NATS-CA",
         "expires": "Gültig noch",
         "expired": "Abgelaufen",
         "secretTitle": "Behandle den Befehl wie ein Geheimnis",
@@ -694,6 +694,19 @@
       "checkOnly": "Nur die Verbindung zum PRTG-Core prüfen",
       "checkOnlyHint": "Die Probe bleibt auf 3.x. Bei Bedarf wird der Probe-Helper aktualisiert. Fehlende Tunnelrouten gelten nur für die Prüfung.",
       "check": "Verbindung prüfen"
+    },
+    "trustedCas": {
+      "choose": "CAs wählen",
+      "none": "Der Probe ist keine CA zugewiesen.",
+      "unnamed": "Nicht hinterlegte CA",
+      "apply": "Anwenden",
+      "state": {
+        "installed": "Vorhanden",
+        "missing": "Fehlt",
+        "unexpected": "Nicht vorgesehen",
+        "expired": "Abgelaufen",
+        "unknown": "Unbekannt"
+      }
     }
   },
   "sensors": {
@@ -861,7 +874,7 @@
       "activate": "Installieren und Selbsttest",
       "commit": "Übernehmen",
       "verify": "Nachprüfen",
-      "install_ca": "CA installieren",
+      "install_ca": "NATS-CA installieren",
       "install_return_channel": "Rückkanal einrichten",
       "collect_state": "Zustand erfassen",
       "evaluate": "Auswerten",
@@ -935,8 +948,8 @@
         "reachable": "{{probe}} hat geantwortet, Paket {{package}}",
         "unreachable": "{{probe}} hat nicht geantwortet",
         "prepared": "{{probe}} für Sensoren vorbereitet",
-        "ca_installed": "CA auf {{probe}} installiert",
-        "ca_verified": "{{probe}} meldet jetzt CA {{ca_sha256}}",
+        "ca_installed": "NATS-CA auf {{probe}} installiert",
+        "ca_verified": "{{probe}} meldet jetzt NATS-CA {{ca_sha256}}",
         "state_collected": "{{probe}}: Dienst {{service}}, {{sensors}} Sensoren",
         "validated": "{{probe}} hat alle Prüfungen bestanden",
         "finding": "{{probe}}: {{finding}}",
@@ -989,7 +1002,14 @@
         "mpp_waiting_for_token": "{{probe}}: Der Probe-Dienst läuft noch nicht. Er verbindet sich, sobald der Access Token in PRTG eingetragen ist.",
         "mpp_provision_target": "{{probe}}: Probe-Software 4.x verbindet sich mit dem PRTG-Core {{address}}, Zertifikatsname {{server_name}}",
         "mpp_provisioned": "{{probe}}: Probe-Software {{to}} installiert, verbunden mit dem PRTG-Core über {{protocol}} ({{via}})",
-        "mpp_provision_current": "{{probe}}: Probe-Software {{version}} ist bereits eingerichtet"
+        "mpp_provision_current": "{{probe}}: Probe-Software {{version}} ist bereits eingerichtet",
+        "trusted_cas_applied": "Vertrauenswürdige CAs auf {{probe}} aktualisiert, Anzahl: {{count}}",
+        "trusted_cas_unchanged": "Vertrauenswürdige CAs auf {{probe}} waren schon aktuell, Anzahl: {{count}}",
+        "trusted_cas_verified": "{{probe}} meldet die zugewiesenen CAs, Anzahl: {{count}}",
+        "trusted_ca_expired": "„{{subject}}“ ist abgelaufen und wurde auf {{probe}} weggelassen",
+        "trusted_ca_still_trusted": "{{probe}} vertraut „{{subject}}“ weiterhin, weil die CA dort noch auf anderem Weg eingetragen ist",
+        "trusted_cas_left_behind": "Vertrauenswürdige CAs bleiben auf dem Host von {{probe}}, Anzahl: {{count}}",
+        "trusted_cas_not_installed": "Die CAs für neue Probes ließen sich auf {{probe}} nicht installieren. Die Zuweisung bleibt; rolle sie nach dem Einbinden erneut aus."
       },
       "sensor": {
         "resolved_one": "{{sensor}} Version {{version}} für {{probes}} Probe",
@@ -1060,7 +1080,7 @@
         "smoke_test_failed": "Rauchtest fehlgeschlagen",
         "backup_created": "Sicherung erstellt",
         "check": "Prüfung {{check}}: {{ok}}",
-        "runtime_initialised": "Laufzeit initialisiert: CA, Serverzertifikat, Management-Schlüssel und gemeinsames Konto erzeugt",
+        "runtime_initialised": "Laufzeit initialisiert: NATS-CA, Serverzertifikat, Management-Schlüssel und gemeinsames Konto erzeugt",
         "docker_unavailable_note": "Der Docker-Socket ist nicht eingebunden; Container übernehmen die Änderung beim nächsten Start",
         "backup_checksum": "Sicherungs-Prüfsumme {{sha256}}",
         "export_created": "Laufzeitstand nach {{archive}} archiviert ({{bytes}} Bytes)",
@@ -1168,14 +1188,15 @@
         "configure": "Probe konfigurieren",
         "enroll": "Probe einbinden",
         "helper_update": "Helfer aktualisieren",
-        "install_ca": "CA installieren",
+        "install_ca": "NATS-CA installieren",
         "reconcile": "Abweichungen beheben",
         "refresh": "Zustand prüfen",
         "unenroll": "Probe ausbinden",
         "validate": "Prüfbericht erstellen",
         "channel_repair": "Rückkanal neu einrichten",
         "mpp_upgrade": "Probe-Software aktualisieren",
-        "mpp_migrate": "Auf Probe-Software 4.x umstellen"
+        "mpp_migrate": "Auf Probe-Software 4.x umstellen",
+        "trusted_cas": "Vertrauenswürdige CAs ausrollen"
       },
       "sensor": {
         "deploy": "Sensor ausrollen",
@@ -1258,7 +1279,7 @@
         "configure": "Probe konfiguriert",
         "delete": "Probe ausgebunden",
         "helper_update": "Helfer aktualisiert",
-        "install_ca": "CA installiert",
+        "install_ca": "NATS-CA installiert",
         "reconcile": "Abweichungen behoben",
         "refresh": "Zustand geprüft",
         "set_desired_state": "Soll-Zustand geändert",
@@ -1267,7 +1288,8 @@
         "channel_repair": "Rückkanal neu eingerichtet",
         "mpp_upgrade": "Probe-Software aktualisiert",
         "mpp_migrate": "Probe auf Probe-Software 4.x umgestellt",
-        "mpp_migrate_check": "Umstellung auf Probe-Software 4.x geprüft"
+        "mpp_migrate_check": "Umstellung auf Probe-Software 4.x geprüft",
+        "trusted_cas": "Vertrauenswürdige CAs ausgerollt"
       },
       "sensor": {
         "deploy": "Sensor ausgerollt",
@@ -1297,6 +1319,11 @@
         "create": "Benutzer angelegt",
         "delete": "Benutzer gelöscht",
         "update": "Benutzer geändert"
+      },
+      "trusted_ca": {
+        "add": "Vertrauenswürdige CA hinzugefügt",
+        "remove": "Vertrauenswürdige CA entfernt",
+        "update": "Vertrauenswürdige CA geändert"
       }
     }
   },
@@ -1304,7 +1331,7 @@
     "natsTitle": "NATS-Server",
     "certificatesTitle": "Zertifikate",
     "natsSubtitle": "Der Server, mit dem sich Probes und PRTG-Core verbinden",
-    "certificatesSubtitle": "CA und Serverzertifikat, mit denen NATS verschlüsselt",
+    "certificatesSubtitle": "Zertifikate für NATS und CAs, denen die Hosts der Probes vertrauen",
     "serverName": "Servername",
     "version": "Version",
     "uptime": "Läuft seit",
@@ -1313,7 +1340,7 @@
     "issuer": "Aussteller",
     "notAfter": "Gültig bis",
     "certificateKind": {
-      "ca": "CA",
+      "ca": "NATS-CA",
       "server": "Serverzertifikat"
     },
     "certificateMissing": "Das Zertifikat entsteht bei der Initialisierung der Installation.",
@@ -1561,6 +1588,30 @@
         "modeOn_other": "Diese {{count}} Probes stehen auf „An“ und verlieren ihren Tunnel:",
         "noneAffected": "Gerade ist keine Probe auf den Tunnel angewiesen."
       }
+    },
+    "trustedCas": {
+      "title": "Vertrauenswürdige CAs",
+      "intro": "Eigene Root- und Zwischen-CAs, denen der Host einer Probe zusätzlich vertraut, etwa für interne TLS-Zertifikate. Mit der NATS-CA haben sie nichts zu tun.",
+      "add": "CA hinzufügen",
+      "file": "Zertifikatsdatei",
+      "choose": "Datei wählen",
+      "fileNote": "PEM oder DER, auch mehrere CAs in einer PEM-Datei. Nimm die Zwischen-CA dazu, falls deine Server sie nicht mitschicken.",
+      "empty": "Es ist keine CA hinterlegt.",
+      "emptyHint": "Hinterlege deine Root-CA, wenn Sensoren interne Zertifikate als nicht vertrauenswürdig melden.",
+      "rootCa": "Root-CA",
+      "showProbes_one": "{{subject}}: auf {{count}} Probe",
+      "showProbes_other": "{{subject}}: auf {{count}} Probes",
+      "chooseProbes": "Probes wählen",
+      "allProbes": "Alle Probes",
+      "scope": "Gilt für den ganzen Host, nicht nur für die Probe.",
+      "assigned": "{{held}} von {{total}} zugewiesen",
+      "removeFrom": "Von {{count}} entfernen",
+      "removeTitle": "CA entfernen?",
+      "removeBody": "„{{subject}}“ steht danach nicht mehr zur Auswahl.",
+      "newProbes": "Neue Probes",
+      "automatic": "Automatisch",
+      "newProbesOn": "Neuen Probes automatisch zuweisen",
+      "newProbesOff": "Neuen Probes nicht mehr zuweisen"
     }
   },
   "notFound": {
@@ -1684,8 +1735,8 @@
     "profile_missing": "Eine zugewiesene Variante oder ein Messpunkt existiert nicht mehr",
     "profile_missing_variant": "Variante \"{{variant}}\" von {{sensor}} ist der Probe zugewiesen, existiert aber nicht mehr - ein Rollout überspringt sie",
     "profile_missing_endpoint": "Messpunkt \"{{endpoint}}\" ist der Probe zugewiesen, existiert aber nicht mehr - ein Rollout überspringt ihn",
-    "ca_missing": "Das CA-Zertifikat fehlt",
-    "ca_mismatched": "Die Probe trägt eine andere CA",
+    "ca_missing": "Die NATS-CA fehlt",
+    "ca_mismatched": "Die Probe trägt eine andere NATS-CA",
     "service_inactive": "Der Probe-Dienst läuft nicht",
     "probe_name_mismatch": "Der Probe-Name weicht vom gewünschten ab",
     "interface_missing": "Sensor \"{{sensor}}\" braucht ein reserviertes Funk-Interface, hält aber keins",
@@ -1695,7 +1746,7 @@
     "atLeast": "mindestens {{value}}",
     "aspect": {
       "service": "Probe-Dienst",
-      "ca_sha256": "CA-Fingerabdruck",
+      "ca_sha256": "Fingerabdruck der NATS-CA",
       "probe_name": "Probe-Name",
       "sensor_version": "Version",
       "script_sha256": "Fingerabdruck des Skripts",
@@ -1710,7 +1761,8 @@
       "tool_compatible": "{{tool}} auf der Probe",
       "tool_sha256": "Fingerabdruck von {{tool}}",
       "tool_unsupported": "Für die Plattform {{platform}} gibt es keine freigegebene Quelle für {{tool}}",
-      "toolFallback": "das Tool"
+      "toolFallback": "das Tool",
+      "trusted_ca": "CA"
     },
     "value": {
       "service": {
@@ -1726,23 +1778,26 @@
     "remediation": {
       "probe": {
         "restart_service": "Behebung: den Probe-Dienst neu starten (Abweichungen beheben).",
-        "install_ca": "Behebung: die CA erneut installieren (Abweichungen beheben).",
-        "configure": "Behebung: die Probe neu konfigurieren (Abweichungen beheben)."
+        "install_ca": "Behebung: die NATS-CA erneut installieren (Abweichungen beheben).",
+        "configure": "Behebung: die Probe neu konfigurieren (Abweichungen beheben).",
+        "trusted_cas": "Behebung: die CAs erneut ausrollen (Abweichungen beheben)."
       },
       "sensor": {
         "deploy": "Behebung: den Sensor erneut ausrollen.",
         "reserve_interface": "Behebung: im Reiter Sensoren ein Funk-Interface für den Sensor reservieren."
       }
-    }
+    },
+    "trusted_cas_differ": "Die vertrauenswürdigen CAs weichen von der Zuweisung ab"
   },
   "plan": {
     "restart_service": "Probe-Dienst auf {{probe}} neu starten",
-    "install_ca": "Aktuelle CA auf {{probe}} installieren",
+    "install_ca": "Aktuelle NATS-CA auf {{probe}} installieren",
     "configure": "Konfiguration auf {{probe}} schreiben",
     "deploy_sensor": "{{sensor}} Version {{version}} auf {{probe}} ausrollen",
     "risk": {
       "service_interruption": "Die Probe meldet für wenige Sekunden nichts."
-    }
+    },
+    "trusted_cas": "Zugewiesene CAs auf {{probe}} ausrollen"
   },
   "errors": {
     "title": "Etwas ist schiefgelaufen",
@@ -1885,6 +1940,20 @@
       "object_not_found.action": "Öffne die Probe in PRTG und nimm die Zahl nach id= aus ihrer Adresse.",
       "object_id_taken": "Das PRTG-Objekt {{object_id}} ist schon mit {{probe}} verknüpft.",
       "object_id_taken.action": "Löse zuerst diese Verknüpfung, oder wähle eine andere Probe."
+    },
+    "trusted_ca": {
+      "invalid_file": "Die Datei enthält kein lesbares Zertifikat.",
+      "invalid_file.action": "Wähle eine CA-Datei im Format PEM oder DER, zum Beispiel .crt, .cer oder .pem.",
+      "private_key": "Die Datei enthält einen privaten Schlüssel und wurde nicht gespeichert.",
+      "private_key.action": "Exportiere nur das Zertifikat und lade diese Datei hoch.",
+      "not_an_authority": "„{{subject}}“ ist kein CA-Zertifikat.",
+      "not_an_authority.action": "Lade die Root- oder Zwischen-CA hoch, die das Serverzertifikat ausgestellt hat.",
+      "expired": "„{{subject}}“ ist am {{not_after}} abgelaufen.",
+      "expired.action": "Lade die aktuelle CA hoch.",
+      "limit_reached": "Mehr als {{limit}} CAs sind nicht möglich.",
+      "limit_reached.action": "Entferne CAs, die du nicht mehr brauchst.",
+      "in_use": "„{{subject}}“ ist noch Probes zugewiesen, Anzahl: {{count}}.",
+      "in_use.action": "Entferne die CA zuerst von diesen Probes."
     }
   },
   "validation": {

@@ -38,6 +38,7 @@ from app.api.schemas.probes import (
     ProbeDetailOut,
     ProbeInventoryOut,
     ProbeSummaryOut,
+    ProbeTrustedCaOut,
     ProbeUpdateIn,
     ReconciliationPlanOut,
     ReturnChannelOut,
@@ -45,11 +46,18 @@ from app.api.schemas.probes import (
     SensorStateOut,
 )
 from app.api.schemas.system import SensorJobOut, WirelessInterfaceOut
-from app.core.errors import NotFoundError, PermissionDeniedError
+from app.api.schemas.trusted_cas import ProbeTrustedCasIn
+from app.core.errors import (
+    NotFoundError,
+    PermissionDeniedError,
+    TrustedCaExpiredError,
+    ValidationFailedError,
+)
 from app.core.permissions import Permission
 from app.domain.models import DesiredProbeState, DesiredSensor, ProbeSummary
 from app.infrastructure.nats import TrafficCounter
 from app.infrastructure.runtime_files import NAME_PATTERN
+from app.infrastructure.trusted_cas import TrustedCaStore, is_fingerprint
 from app.persistence.models.inventory import ProbeDesiredState, ProbeRecord
 from app.services.audit import AuditWriter
 from app.services.auth import Principal
@@ -62,6 +70,7 @@ from app.workers.handlers import (
     probe_actions,
     probe_lifecycle,
     sensor_actions,
+    trusted_cas,
 )
 
 router = APIRouter(prefix="/probes", tags=["probes"])
@@ -172,6 +181,10 @@ def _detail_out(detail: ProbeDetail) -> ProbeDetailOut:
                 detail.return_channel, from_attributes=True
             )
         ),
+        trusted_cas=[
+            ProbeTrustedCaOut.model_validate(entry, from_attributes=True)
+            for entry in detail.trusted_cas
+        ],
     )
 
 
@@ -237,6 +250,7 @@ async def _fleet_job(
     steps: tuple[str, ...],
     action: str,
     extra_payload: dict[str, object] | None = None,
+    audit_after: dict[str, object] | None = None,
 ) -> JobAccepted:
     """One action, one job, however many probes were selected."""
     single = records[0] if len(records) == 1 else None
@@ -270,6 +284,7 @@ async def _fleet_job(
             object_type="probe",
             object_id=record.id,
             object_label=record.nats_username,
+            after=audit_after,
             job_id=job.id,
         )
     return JobAccepted(
@@ -360,6 +375,78 @@ async def install_ca_on_selected_probes(
         steps=probe_actions.INSTALL_CA_STEPS,
         action="probe.install_ca",
     )
+
+
+@router.post(
+    "/actions/trusted-cas",
+    response_model=JobAccepted,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def change_trusted_cas_on_selected_probes(
+    payload: ProbeTrustedCasIn,
+    probes: ProbeServiceDep,
+    settings: SettingsDep,
+    runtime: RuntimeDep,
+    jobs: JobServiceDep,
+    audit: AuditDep,
+    principal: Annotated[
+        PrincipalDep, Depends(require_permission(Permission.PROBE_UPDATE))
+    ],
+) -> JobAccepted:
+    """Change which outside CAs the hosts of a selection trust.
+
+    Not install-ca: that one renews this platform's own CA for NATS.
+
+    The assignment is written with the request and the job brings the hosts
+    in line with it. A probe that is offline therefore keeps its new
+    assignment, shows up as a deviation, and is served by running the job
+    again.
+    """
+    records = await _selected_records(probes, payload)
+    store = TrustedCaStore(settings)
+    known = store.by_fingerprint()
+    if set(payload.assign) & set(payload.unassign) or not all(
+        is_fingerprint(sha256) for sha256 in payload.unassign
+    ):
+        raise ValidationFailedError(fields=["assign", "unassign"])
+    for sha256 in payload.assign:
+        if store.get(sha256).expired:
+            raise TrustedCaExpiredError(
+                params={
+                    "subject": known[sha256].subject,
+                    "not_after": known[sha256].not_after.date().isoformat(),
+                }
+            )
+
+    def described(fingerprints: list[str]) -> list[dict[str, str]]:
+        return [
+            {
+                "sha256": sha256,
+                "subject": known[sha256].subject if sha256 in known else "",
+            }
+            for sha256 in fingerprints
+        ]
+
+    accepted = await _fleet_job(
+        records,
+        jobs,
+        audit,
+        principal,
+        job_type=trusted_cas.JOB_TYPE,
+        steps=trusted_cas.STEPS,
+        action="probe.trusted_cas",
+        audit_after={
+            "assigned": described(payload.assign),
+            "unassigned": described(payload.unassign),
+        },
+    )
+    # After the job was accepted, so that a refused request changes nothing.
+    # The job cannot overtake this: it becomes visible when the request ends.
+    for record in records:
+        runtime.change_trusted_cas(
+            record.nats_username, assign=payload.assign, unassign=payload.unassign
+        )
+    return accepted
 
 
 @router.post(

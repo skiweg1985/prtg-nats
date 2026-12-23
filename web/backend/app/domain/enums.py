@@ -125,8 +125,26 @@ class DeviationKind(StrEnum):
     HELPER_INACTIVE = "helper_inactive"
     CA_MISSING = "ca_missing"
     CA_MISMATCHED = "ca_mismatched"
+    # The outside CAs the probe's host trusts are not the ones assigned to it.
+    # Its own kind beside the two above, which are about this platform's CA:
+    # NATS works either way, only sensors checking internal services do not.
+    TRUSTED_CAS_DIFFER = "trusted_cas_differ"
     SERVICE_INACTIVE = "service_inactive"
     PROBE_NAME_MISMATCH = "probe_name_mismatch"
+
+
+class TrustedCaState(StrEnum):
+    """One outside CA on one probe, assignment against what the host trusts."""
+
+    INSTALLED = "installed"
+    MISSING = "missing"
+    # Assigned, but past its end date: it is no longer rolled out, and it
+    # counts neither as missing nor as one too many.
+    EXPIRED = "expired"
+    # On the probe although nobody assigned it any more.
+    UNEXPECTED = "unexpected"
+    # The probe has not answered yet.
+    UNKNOWN = "unknown"
 
 
 class DeviationSeverity(StrEnum):

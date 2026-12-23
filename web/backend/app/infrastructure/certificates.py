@@ -53,7 +53,7 @@ def _attribute_text(value: str | bytes) -> str:
     return value
 
 
-def _format_name(name: x509.Name) -> str:
+def format_name(name: x509.Name) -> str:
     parts: list[str] = []
     for oid, label in (
         (NameOID.COMMON_NAME, "CN"),
@@ -130,8 +130,8 @@ def read_certificate(
         kind=kind,
         path=str(path),
         status=status,
-        subject=_format_name(certificate.subject),
-        issuer=_format_name(certificate.issuer),
+        subject=format_name(certificate.subject),
+        issuer=format_name(certificate.issuer),
         serial=format(certificate.serial_number, "x"),
         not_before=not_before,
         not_after=not_after,

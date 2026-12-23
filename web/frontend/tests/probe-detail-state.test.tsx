@@ -522,7 +522,7 @@ describe('the diagnostics tab', () => {
     wrap('/probes/P1?tab=diagnostics')
 
     expect(await screen.findByText('Konfigurationsdatei')).toBeInTheDocument()
-    expect(screen.getByText('CA-Fingerabdruck (SHA-256)')).toBeInTheDocument()
+    expect(screen.getByText('NATS-CA (SHA-256)')).toBeInTheDocument()
     expect(screen.queryByText('ca_sha256')).not.toBeInTheDocument()
   })
 })

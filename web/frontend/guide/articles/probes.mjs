@@ -313,8 +313,8 @@ export const probes = {
         {
           title: L('Übersicht: Zustand und Rückkanal', 'Overview: state and return channel'),
           text: L(
-            '<p>{ui:probes.actualState} zeigt, was die Probe zuletzt gemeldet hat: {ui:probes.columns.service}, Paket, {ui:probes.columns.nats}, CA und {ui:probes.helper}. Der {ui:probes.returnChannel.label} zeigt, wann die Probe zuletzt Sensor-Logs geliefert hat, wie voll ihr Puffer ist und ob es Lücken gab. Ist er {ui:probes.returnChannel.silent}, sein Zertifikat abgelaufen oder gab es in den letzten 24 Stunden eine Lücke, startet {ui:probes.returnChannel.repair} (Operator) die Reparatur.</p>',
-            '<p>{ui:probes.actualState} shows what the probe last reported: {ui:probes.columns.service}, package, {ui:probes.columns.nats}, CA and {ui:probes.helper}. The {ui:probes.returnChannel.label} shows when the probe last delivered sensor logs, how full its buffer is and whether there were gaps. When it is {ui:probes.returnChannel.silent}, its certificate has expired, or there was a gap in the last 24 hours, {ui:probes.returnChannel.repair} (operator) starts the repair.</p>',
+            '<p>{ui:probes.actualState} zeigt, was die Probe zuletzt gemeldet hat: {ui:probes.columns.service}, Paket, {ui:probes.columns.nats}, NATS-CA und {ui:probes.helper}. Der {ui:probes.returnChannel.label} zeigt, wann die Probe zuletzt Sensor-Logs geliefert hat, wie voll ihr Puffer ist und ob es Lücken gab. Ist er {ui:probes.returnChannel.silent}, sein Zertifikat abgelaufen oder gab es in den letzten 24 Stunden eine Lücke, startet {ui:probes.returnChannel.repair} (Operator) die Reparatur.</p>',
+            '<p>{ui:probes.actualState} shows what the probe last reported: {ui:probes.columns.service}, package, {ui:probes.columns.nats}, NATS CA and {ui:probes.helper}. The {ui:probes.returnChannel.label} shows when the probe last delivered sensor logs, how full its buffer is and whether there were gaps. When it is {ui:probes.returnChannel.silent}, its certificate has expired, or there was a gap in the last 24 hours, {ui:probes.returnChannel.repair} (operator) starts the repair.</p>',
           ),
         },
         {
@@ -334,8 +334,8 @@ export const probes = {
         {
           title: L('Diagnose', 'Diagnostics'),
           text: L(
-            '<p>Der Reiter {ui:probes.tabs.diagnostics} zeigt Hostname, Pfad der Konfigurationsdatei, den vollständigen CA-Fingerabdruck und unter {ui:probes.diag.errorDetails} die Meldung, mit der die letzte Abfrage gescheitert ist.</p>',
-            '<p>The {ui:probes.tabs.diagnostics} tab shows the host name, the path of the configuration file, the full CA fingerprint and, under {ui:probes.diag.errorDetails}, the message the last query failed with.</p>',
+            '<p>Der Reiter {ui:probes.tabs.diagnostics} zeigt Hostname, Pfad der Konfigurationsdatei, den vollständigen Fingerabdruck der NATS-CA und unter {ui:probes.diag.errorDetails} die Meldung, mit der die letzte Abfrage gescheitert ist.</p>',
+            '<p>The {ui:probes.tabs.diagnostics} tab shows the host name, the path of the configuration file, the full NATS CA fingerprint and, under {ui:probes.diag.errorDetails}, the message the last query failed with.</p>',
           ),
         },
       ],
@@ -462,8 +462,8 @@ export const probes = {
         },
         {
           text: L(
-            '<p>Entscheide, was zusätzlich geht. {ui:probes.cleanup.removeSensors} nimmt alle Sensoren samt Diensten, sudo-Regeln, Konfiguration und Zugangsdaten von der Probe. {ui:probes.cleanup.uninstallMpp} entfernt <code>prtgmpprobe</code>, seine Konfiguration mit der NATS-CA und die Paketquelle. Beides ist anfangs aus.</p>',
-            '<p>Decide what goes as well. {ui:probes.cleanup.removeSensors} takes every sensor off the probe, with its services, sudo rules, configuration and credentials. {ui:probes.cleanup.uninstallMpp} removes <code>prtgmpprobe</code>, its configuration with the NATS CA, and the package source. Both start off.</p>',
+            '<p>Entscheide, was zusätzlich geht. {ui:probes.cleanup.removeSensors} nimmt alle Sensoren samt Diensten, sudo-Regeln, Konfiguration und Zugangsdaten von der Probe. {ui:probes.cleanup.uninstallMpp} entfernt <code>prtgmpprobe</code>, seine Konfiguration mit der NATS-CA und die Paketquelle. Beides ist anfangs aus. <a href="@trusted-cas">Vertrauenswürdige CAs</a> bleiben auf dem Host; nimm sie vorher von der Probe, wenn sie dort nicht mehr gelten sollen.</p>',
+            '<p>Decide what goes as well. {ui:probes.cleanup.removeSensors} takes every sensor off the probe, with its services, sudo rules, configuration and credentials. {ui:probes.cleanup.uninstallMpp} removes <code>prtgmpprobe</code>, its configuration with the NATS CA, and the package source. Both start off. <a href="@trusted-cas">Trusted CAs</a> stay on the host; take them off the probe first if they should no longer apply there.</p>',
           ),
           image: 'probes-unenroll-dialog',
           alt: L(

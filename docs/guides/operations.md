@@ -1,7 +1,7 @@
 ---
 title: Operations and maintenance
 role: operator
-updated: 2026-12-16
+updated: 2026-12-23
 ---
 
 # Operations and maintenance
@@ -438,7 +438,7 @@ output, the exit code and the JSON form are described in
 
 The probe list in the web interface takes a selection, and every action a
 single probe's page offers can be applied to it: refresh, run a check, install
-the CA, renew the helper, apply the configuration, fix deviations. The filters
+the NATS CA, renew the helper, apply the configuration, fix deviations. The filters
 above the table build the selection that is usually wanted - one chip per
 status, counted over the whole fleet, plus the probes whose helper is behind
 and the ones that drifted from their desired state. The list opens with the
@@ -615,6 +615,43 @@ This is the one call where `--nats-user` stays required: without `ADMIN@HOST`
 there is no host whose inventory could name the account. Given a target, the
 option can be left out for a host that is already enrolled.
 
+## Trust an internal CA on probes
+
+A sensor that checks TLS, for example PRTG's own certificate sensor, uses the
+certificate store of the probe's host. Certificates of an internal PKI count
+as untrusted there until the host knows the CA.
+
+1. Under **Infrastructure → Certificates**, add the root CA under **Trusted
+   CAs**. Add the intermediate CA as well if servers do not send it. This step
+   needs the administrator role.
+2. Select the CAs, choose the probes and deploy.
+
+To have a CA on every probe you enroll from now on, choose **Assign to new
+probes automatically** in its menu. Probes that are enrolled already do not
+change.
+
+The job reports a result per probe. A probe that did not answer keeps the
+assignment: once it is back, its page shows the CA as missing, and deploying
+again or fixing the deviations installs it. Taking a CA off a probe works
+the same way, and removing it from the installation is possible once no probe
+is assigned to it.
+
+On the host, the helper writes `prtg-nats-trusted-ca-SHA256.crt` and runs the
+tool of the distribution:
+
+| System | Directory | Tool |
+| --- | --- | --- |
+| Debian, Ubuntu | `/usr/local/share/ca-certificates/` | `update-ca-certificates --fresh` |
+| RHEL and relatives | `/etc/pki/ca-trust/source/anchors/` | `update-ca-trust extract` |
+
+Certificates placed there by hand stay as they are. If a removed CA is also
+installed that way, the host keeps trusting it and the job log says so.
+
+A program that reads the store only at its own start needs a restart to notice
+the change. The platform does not restart the probe service for this.
+
+This is not `probe install-ca`, which renews the CA that NATS uses.
+
 ## Retire a probe
 
 Unenrolling ends the management relationship: the restricted key and the
@@ -652,6 +689,17 @@ installs the package, so a plain re-enrollment from the interface finds no
 the host on again with a fresh invitation and its one-liner, which installs
 the package before the platform configures anything. Where the package is
 already in place, the bootstrap keeps it.
+
+[Trusted CAs](#trust-an-internal-ca-on-probes) stay on the host in every case,
+because other programs may rely on them by now. Take them off before
+unenrolling, or remove them on the host afterwards:
+
+```bash
+sudo rm /usr/local/share/ca-certificates/prtg-nats-trusted-ca-*.crt
+sudo update-ca-certificates --fresh
+```
+
+On RHEL and relatives, use the directory and the tool from the table above.
 
 The NATS account outlives all of this on purpose. Delete it separately once
 the inventory is gone:

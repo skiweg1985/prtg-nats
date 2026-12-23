@@ -163,7 +163,11 @@ FIELD_SEPARATOR = "\t"
 # Version 29 lets mpp-migrate prepare a legacy overlay for the hub's core
 # address, and reports the kernel path for the successful adapter transport.
 # Version 30 installs the sensor log client and admits the MPP service user.
-CURRENT_HELPER_VERSION = 32
+#
+# Version 33 adds trusted-ca-apply, which puts outside CA certificates into the
+# certificate store of the probe's host, and trusted_cas in probe-info, which
+# names the ones that are in effect there.
+CURRENT_HELPER_VERSION = 33
 CONFIG_RECOVERY_VERSION = 26
 MINIMUM_HELPER_VERSION = 1
 # The overlay requests arrived with version 9. Asked for separately from the
@@ -225,6 +229,9 @@ class HelperCommand(StrEnum):
     STAGE = "stage"
     WRITE_CONFIG = "write-config"
     INSTALL_CA = "install-ca"
+    # The outside CAs the host is to trust, always the whole set. Nothing to
+    # do with INSTALL_CA, which carries this platform's own CA.
+    TRUSTED_CA_APPLY = "trusted-ca-apply"
     ACTIVATE = "activate"
     ROLLBACK = "rollback"
     COMMIT = "commit"

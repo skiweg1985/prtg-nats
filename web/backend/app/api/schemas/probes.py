@@ -16,6 +16,7 @@ from app.domain.enums import (
     ProbeStatus,
     SensorInstallationStatus,
     ServiceState,
+    TrustedCaState,
 )
 from app.domain.prtg_status import PrtgStatus
 from app.infrastructure.runtime_files import NAME_PATTERN, NATS_USERNAME_PATTERN
@@ -170,6 +171,16 @@ class ReturnChannelOut(ApiModel):
     silent: bool = False
 
 
+class ProbeTrustedCaOut(ApiModel):
+    """One outside CA on the probe's host: what should be there, what is."""
+
+    sha256: str
+    state: TrustedCaState
+    # None for a certificate only the probe still knows.
+    subject: str | None = None
+    not_after: datetime | None = None
+
+
 class ProbeDetailOut(ApiModel):
     summary: ProbeSummaryOut
     prtg: PrtgStatus
@@ -185,6 +196,7 @@ class ProbeDetailOut(ApiModel):
     # None when the overlay peer's last state says nothing either way.
     nats_route: Literal["tunnel", "direct"] | None = None
     return_channel: ReturnChannelOut | None = None
+    trusted_cas: list[ProbeTrustedCaOut] = Field(default_factory=list)
 
 
 class ProbeUpdateIn(ApiModel):

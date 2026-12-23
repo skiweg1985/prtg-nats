@@ -46,7 +46,7 @@ from app.services.mpp4 import require_core_target
 from app.services.probes import ProbeService
 from app.services.provisioning import ProvisioningService
 from app.workers.context import JobContext
-from app.workers.handlers import probe_lifecycle, return_channel
+from app.workers.handlers import probe_lifecycle, return_channel, trusted_cas
 from app.workers.handlers.deploy_sensor import ensure_current_helper
 
 _COMMON_STEPS = (
@@ -307,6 +307,11 @@ async def _enroll(context: JobContext, created: dict[str, Any]) -> dict[str, Any
         raise RuntimeStateError(details="CA is missing; initialise the runtime first")
     await context.helper.install_ca(connection, ca_path.read_text(encoding="utf-8"))
     await context.log("jobs.probe.ca_installed", params={"probe": username})
+    # Before the probe software starts for the first time, so that it finds
+    # them. A probe enrolled again keeps its own assignment: somebody may have
+    # taken one of them off it on purpose.
+    if existing is None:
+        await trusted_cas.install_on_new_probe(context, connection, username)
 
     # The channel socket needs the MPP service group and UID. The bootstrap
     # installs 3.x, but on 4.x only mpp-provision installs the package.

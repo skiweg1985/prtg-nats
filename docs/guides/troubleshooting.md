@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting
 role: everyone
-updated: 2026-12-15
+updated: 2026-12-23
 ---
 
 # Troubleshooting
@@ -22,6 +22,7 @@ the probe's own words behind a disclosure control. See
 | `service "check-runtime-or-run-prtg-nats-setup" didn't complete successfully` | the stack was started before `setup`, or a runtime file is missing or empty | new installation: `sudo ./prtg-nats setup`; existing one: `docker logs prtg-nats-runtime-check` names the file, restore the runtime volume from a backup |
 | CA download unreachable | port `80`, DNS, or the proxy is not running | copy the PEM with `./prtg-nats ca-show`, or check `prtg-nats-web-proxy` |
 | `tls: unknown certificate authority` | wrong or missing CA, or a wrong `server_ca` path | `./prtg-nats probe install-ca USER`, then `probe configure USER` |
+| A TLS or certificate sensor reports an internal certificate as untrusted | the probe's host does not know the internal CA | [Trust an internal CA on probes](operations.md#trust-an-internal-ca-on-probes); this is not the NATS CA |
 | Certificate name does not match | an IP instead of the FQDN, or a wrong DNS record | use `nats.example.com` and correct DNS |
 | `Failed to read config file: Permission denied` | `config.yaml` is not readable by the service account | `prtg.mpprobe.service` runs as `paessler_mpprobe`; the file has to belong to that group and be at least `0640` |
 | `Authorization Violation` | wrong NATS account or password | compare the protected credential file; do not use PRTG login details |

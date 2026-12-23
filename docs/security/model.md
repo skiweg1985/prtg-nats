@@ -1,7 +1,7 @@
 ---
 title: Security model
 role: everyone
-updated: 2026-12-16
+updated: 2026-12-23
 ---
 
 # Security model
@@ -33,6 +33,28 @@ The web platform adds its own considerations; those are in
   arbitrary file or start a different service.
 - SSH host keys of the probes are confirmed before enrollment and then pinned
   in a root-only `known_hosts` file of its own.
+
+## Trusted CAs
+
+A CA in the certificate store of a probe's host is trusted by every program
+there that uses the store, not just by the probe. Three things limit what this
+platform can put into it:
+
+- Only an administrator (`certificate.trust`) can add a CA to the
+  installation. Assigning it to a probe needs `probe.update`. Both leave an
+  audit record with the SHA-256 fingerprint.
+- The platform and the probe helper each check every certificate: X.509,
+  `CA:TRUE`, not expired, limits on size and number. A file with a private key
+  is refused, and its content is neither stored nor logged.
+- The helper accepts the set only with a signature of the
+  [helper signing key](../architecture/decisions/0006-signed-helper-updates.md).
+  The management key alone cannot add a CA. The signature is not bound to one
+  probe or one point in time: somebody who holds the management key and an
+  earlier signed set could apply that set again, on any probe.
+
+The helper chooses the file names itself and touches only its own files,
+`prtg-nats-trusted-ca-SHA256.crt`. If the system tool fails to update the
+store, it restores the previous files.
 
 ## Sensors on a probe
 

@@ -1,7 +1,7 @@
 ---
 title: Terminology of the web interface
 role: developer
-updated: 2026-12-15
+updated: 2026-12-23
 ---
 
 # Terminology of the web interface
@@ -29,6 +29,8 @@ does not settle, settle it here first.
 | iperf target not run by this platform | externer Messpunkt / eintragen | external endpoint / add | Fremder Messpunkt, registrieren, foreign endpoint |
 | NATS monitoring URL | Adresse / Monitoring-Adresse | address | Endpunkt/endpoint for this sense |
 | WireGuard dial-in | Hub-Adresse / Endpoint des Overlays | hub address | — |
+| the platform's own CA, which NATS and the probes use | NATS-CA | NATS CA | bare „CA" for this sense |
+| a CA from outside that probe hosts trust | vertrauenswürdige CA | trusted CA | eigene CA, custom CA |
 | shipping a sensor | ausrollen (Verb), Rollout (Substantiv) | deploy / deployment | Ausrollvorgang, verteilen |
 | secret | Passwort | password | Kennwort |
 | one-time code for the first administrator, printed on the host | Einrichtungscode | setup code | Setup-Code, Bootstrap-Token, Token (for this sense) |
@@ -91,6 +93,14 @@ can choose the object.
 The **PRTG status** row shows the connection and the linked object id. If
 PRTG cannot be reached, show the last reading and its age. Only installations
 without API access use **Mark as registered**.
+
+Two kinds of CA reach a probe, and the interface always says which one it
+means. The **NATS-CA** / **NATS CA** is created by this platform and goes into
+the probe software's own directory, where only `prtgmpprobe` reads it. A
+**vertrauenswürdige CA** / **trusted CA** comes from outside, usually from the
+company's own PKI, and goes into the certificate store of the probe's host,
+where every program reads it. Inside a list that is headed „Vertrauenswürdige
+CAs" the bare „CA" is enough.
 
 A probe has two routes, and the interface names the one in use. Management
 goes **über den Tunnel** / **via the tunnel** - the overlay address - or

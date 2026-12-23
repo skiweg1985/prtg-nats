@@ -118,8 +118,8 @@ export const infrastructure = {
           ),
           image: 'infrastructure-certificates',
           alt: L(
-            'Die Seite Zertifikate mit den Karten für CA und Serverzertifikat',
-            'The certificates page with the cards for the CA and the server certificate',
+            'Die Seite Zertifikate mit den Karten für NATS-CA und Serverzertifikat',
+            'The certificates page with the cards for the NATS CA and the server certificate',
           ),
         },
         {
@@ -147,8 +147,8 @@ export const infrastructure = {
           'The probes trust the CA, not the individual server certificate. After renewing, nothing needs changing on the probes.',
         ),
         L(
-          'Erneuern lässt sich hier nur das Serverzertifikat, nicht die CA.',
-          'Only the server certificate can be renewed here, not the CA.',
+          'Erneuern lässt sich hier nur das Serverzertifikat, nicht die NATS-CA.',
+          'Only the server certificate can be renewed here, not the NATS CA.',
         ),
         L(
           'Steht dort {ui:status.certificate.missing}, ist die Installation noch nicht initialisiert; {ui:infrastructure.toSetup} führt zur Übersicht. Bei {ui:status.certificate.mismatched} gehören Zertifikat und privater Schlüssel nicht zusammen – dann hilft die <a href="@troubleshooting">Fehlersuche</a>.',
@@ -159,7 +159,77 @@ export const infrastructure = {
           'On the server, <code>./prtg-nats renew-certificate</code> does the same, see <a href="@command-line">the command line</a>.',
         ),
       ],
-      related: ['nats-status', 'overlay', 'dashboard'],
+      related: ['trusted-cas', 'nats-status', 'overlay', 'dashboard'],
+    },
+    {
+      slug: 'trusted-cas',
+      title: L('Probes einer internen CA vertrauen lassen', 'Letting probes trust an internal CA'),
+      short: L(
+        'Root- und Zwischen-CAs deiner eigenen PKI auf den Hosts der Probes ausrollen und wieder entfernen.',
+        'Deploy the root and intermediate CAs of your own PKI to the hosts of the probes, and take them off again.',
+      ),
+      lead: L(
+        'Prüft ein Sensor ein TLS-Zertifikat, zählt der Zertifikatsspeicher des Hosts, auf dem die Probe läuft. Zertifikate deiner internen PKI gelten dort erst als vertrauenswürdig, wenn der Host deren CA kennt.',
+        'When a sensor checks a TLS certificate, the certificate store of the probe’s host decides. Certificates of your internal PKI count as trusted there only once the host knows its CA.',
+      ),
+      role: 'operator',
+      keywords: L(
+        'ca root zwischenzertifikat intermediate pki intern vertrauen tls sensor zertifikatsspeicher',
+        'ca root intermediate pki internal trust tls sensor certificate store',
+      ),
+      appPaths: [],
+      steps: [
+        {
+          title: L('CA hinzufügen', 'Add the CA'),
+          text: L(
+            '<p>Unter {ui:nav.certificates} steht der Abschnitt {ui:infrastructure.trustedCas.title}. Ein Administrator wählt {ui:infrastructure.trustedCas.add} und lädt die Datei im Format PEM oder DER hoch. Schicken deine Server die Zwischen-CA nicht mit, gehört sie ebenfalls dazu. Die CA steht danach zur Auswahl, ausgerollt ist sie noch nicht.</p>',
+            '<p>Under {ui:nav.certificates} you find the section {ui:infrastructure.trustedCas.title}. An administrator chooses {ui:infrastructure.trustedCas.add} and uploads the file in PEM or DER format. If your servers do not send the intermediate CA, add it as well. The CA can then be chosen, but it is not deployed yet.</p>',
+          ),
+        },
+        {
+          title: L('Auf Probes ausrollen', 'Deploy to probes'),
+          text: L(
+            '<p>Markiere die CAs, wähle {ui:infrastructure.trustedCas.chooseProbes}, hake die Probes an und rolle aus. Der Job nennt das Ergebnis je Probe. Hat eine Probe nicht geantwortet, bleibt die CA ihr zugewiesen; rolle sie später erneut aus.</p>',
+            '<p>Select the CAs, choose {ui:infrastructure.trustedCas.chooseProbes}, tick the probes and deploy. The job reports the result for each probe. If a probe did not answer, the CA stays assigned to it; deploy again later.</p>',
+          ),
+        },
+        {
+          title: L('Neue Probes automatisch versorgen', 'Cover new probes automatically'),
+          text: L(
+            '<p>Ein Administrator wählt im Menü der CA {ui:infrastructure.trustedCas.newProbesOn}. Jede Probe, die du danach einbindest, bekommt die CA gleich mit. Bereits eingebundene Probes ändern sich dadurch nicht.</p>',
+            '<p>In the menu of the CA, an administrator chooses {ui:infrastructure.trustedCas.newProbesOn}. Every probe you enroll after that gets the CA right away. Probes that are enrolled already do not change.</p>',
+          ),
+        },
+        {
+          title: L('Stand einer Probe prüfen', 'Check a probe'),
+          text: L(
+            '<p>Die Seite der Probe zeigt in der {ui:probes.tabs.overview} jede CA mit ihrem Stand, zum Beispiel {ui:probes.trustedCas.state.installed} oder {ui:probes.trustedCas.state.missing}. {ui:probes.trustedCas.choose} ändert die Auswahl für diese eine Probe oder rollt sie erneut aus. Dasselbe erledigt {ui:probes.fixDeviations}.</p>',
+            '<p>The {ui:probes.tabs.overview} of the probe’s page shows each CA with its state, for example {ui:probes.trustedCas.state.installed} or {ui:probes.trustedCas.state.missing}. {ui:probes.trustedCas.choose} changes the selection for this one probe or deploys it again. {ui:probes.fixDeviations} does the same.</p>',
+          ),
+        },
+        {
+          title: L('Wieder entfernen', 'Take it off again'),
+          text: L(
+            '<p>Nimm die CA auf demselben Weg von den Probes. Erst wenn sie keiner Probe mehr zugewiesen ist, kann ein Administrator sie unter {ui:common.moreActions} ganz entfernen.</p>',
+            '<p>Take the CA off the probes the same way. Only once no probe is assigned to it can an administrator remove it altogether under {ui:common.moreActions}.</p>',
+          ),
+        },
+      ],
+      notes: [
+        L(
+          'Eine CA gilt für alle Programme auf dem Host, nicht nur für die Probe. Rolle deshalb nur CAs aus, die du selbst betreibst oder denen du genauso vertraust.',
+          'A CA applies to every program on the host, not just to the probe. Deploy only CAs you run yourself or trust just as much.',
+        ),
+        L(
+          'Mit der {ui:infrastructure.certificateKind.ca} hat das nichts zu tun: Die richtet die Plattform beim Einbinden selbst ein, und nur die Probe-Software verwendet sie.',
+          'This has nothing to do with the {ui:infrastructure.certificateKind.ca}: the platform installs that one itself during enrollment, and only the probe software uses it.',
+        ),
+        L(
+          'Von Hand abgelegte Zertifikate bleiben unverändert. Beim <a href="@unenroll-a-probe">Ausbinden einer Probe</a> bleiben ausgerollte CAs auf dem Host.',
+          'Certificates placed by hand stay as they are. When you <a href="@unenroll-a-probe">unenroll a probe</a>, deployed CAs stay on the host.',
+        ),
+      ],
+      related: ['certificates', 'probe-details', 'unenroll-a-probe'],
     },
     {
       slug: 'overlay',

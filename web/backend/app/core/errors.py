@@ -139,6 +139,40 @@ class ConflictError(AppError):
     http_status = status.HTTP_409_CONFLICT
 
 
+class TrustedCaInvalidFileError(ValidationFailedError):
+    """The uploaded file is not a certificate, or not only certificates."""
+
+    code = "trusted_ca.invalid_file"
+
+
+class TrustedCaPrivateKeyError(ValidationFailedError):
+    """The uploaded file carries a private key.
+
+    Refused as a whole and named as what it is: whoever sent it should know
+    that the key left the place it belongs to.
+    """
+
+    code = "trusted_ca.private_key"
+
+
+class TrustedCaNotAuthorityError(ValidationFailedError):
+    code = "trusted_ca.not_an_authority"
+
+
+class TrustedCaExpiredError(ValidationFailedError):
+    code = "trusted_ca.expired"
+
+
+class TrustedCaLimitError(ConflictError):
+    code = "trusted_ca.limit_reached"
+
+
+class TrustedCaInUseError(ConflictError):
+    """Probes are still meant to hold this certificate."""
+
+    code = "trusted_ca.in_use"
+
+
 class AuthenticationRequiredError(AppError):
     code = "auth.authentication_required"
     http_status = status.HTTP_401_UNAUTHORIZED

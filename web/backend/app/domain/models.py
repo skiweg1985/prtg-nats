@@ -149,6 +149,9 @@ class ObservedProbeState:
     # lists it under Access Tokens. Public by construction, so stored and
     # shown like the probe id. None on 3.x and on helpers before 27.
     prtg_identity: str | None = None
+    # The outside CAs this platform put on the host and that are in effect
+    # there, by SHA-256. None on helpers before 33, which cannot hold any.
+    trusted_cas: tuple[str, ...] | None = None
 
     @property
     def helper_outdated(self) -> bool:
@@ -197,6 +200,9 @@ class ObservedProbeState:
             "core_session": self.core_session,
             "core_session_at": self.core_session_at,
             "prtg_identity": self.prtg_identity,
+            "trusted_cas": (
+                None if self.trusted_cas is None else list(self.trusted_cas)
+            ),
             "sensors": [
                 {
                     "name": sensor.name,
@@ -250,6 +256,11 @@ class ObservedProbeState:
             core_session=parse_core_session(document.get("core_session")),
             core_session_at=document.get("core_session_at"),
             prtg_identity=document.get("prtg_identity"),
+            trusted_cas=(
+                None
+                if (trusted := document.get("trusted_cas")) is None
+                else tuple(trusted)
+            ),
             sensors=tuple(
                 InstalledSensor(
                     name=entry.get("name", ""),
@@ -305,9 +316,18 @@ def parse_probe_info(
             else None
         ),
         prtg_identity=prtg_identity,
+        trusted_cas=_trusted_cas(response.value("trusted_cas")),
     )
 
 
+def _trusted_cas(reported: str | None) -> tuple[str, ...] | None:
+    """The list from probe-info. "none" is an answer, a missing field is not."""
+    if reported is None:
+        return None
+    return tuple(entry for entry in reported.split(",") if _SHA256.fullmatch(entry))
+
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _PROBE_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -562,6 +582,29 @@ class DesiredProbeState:
             ),
             probe_name=document.get("probe_name"),
             ca_required=bool(document.get("ca_required", True)),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TrustedCaAssignment:
+    """The outside CAs one probe's host is meant to trust, by SHA-256.
+
+    ``expired`` holds the assigned ones past their end date. They are not
+    rolled out any more, so they are not missing where they are absent; and
+    where one is still installed it was asked for, so it is not one too many.
+    """
+
+    wanted: tuple[str, ...] = ()
+    expired: tuple[str, ...] = ()
+
+    def missing_on(self, observed: ObservedProbeState) -> tuple[str, ...]:
+        present = observed.trusted_cas or ()
+        return tuple(entry for entry in self.wanted if entry not in present)
+
+    def unexpected_on(self, observed: ObservedProbeState) -> tuple[str, ...]:
+        assigned = {*self.wanted, *self.expired}
+        return tuple(
+            entry for entry in observed.trusted_cas or () if entry not in assigned
         )
 
 

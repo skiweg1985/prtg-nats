@@ -83,6 +83,7 @@ const server = setupServer(
     }),
   ),
   http.get('/api/v1/certificates', () => HttpResponse.json(certificates)),
+  http.get('/api/v1/trusted-cas', () => HttpResponse.json([])),
 )
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'bypass' }))

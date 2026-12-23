@@ -171,6 +171,7 @@ class FakeWorld:
             f"platform={spec.platform}",
             f"hostname={spec.hostname}",
             f"ca_sha256={probe['ca_sha256'] or 'none'}",
+            f"trusted_cas={','.join(probe.get('trusted_cas', [])) or 'none'}",
             *self._overlay_lines(probe),
             f"channel_cert={probe['channel_cert'] or 'none'}",
             f"channel_cert_issued={probe['channel_cert_issued'] or 'none'}",
@@ -223,6 +224,25 @@ class FakeWorld:
         der = certificate.public_bytes(serialization.Encoding.DER)
         probe["ca_sha256"] = hashlib.sha256(der).hexdigest()
         return f"OK ca-installed {CA_PATH}\n"
+
+    def _p_trusted_ca_apply(self, username, spec, probe, args, payload):  # type: ignore[no-untyped-def]
+        blocks = re.findall(
+            r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+            payload,
+            re.DOTALL,
+        )
+        wanted = sorted(
+            x509.load_pem_x509_certificate(block.encode("ascii"))
+            .fingerprint(hashes.SHA256())
+            .hex()
+            for block in blocks
+        )
+        state = "unchanged" if wanted == probe.get("trusted_cas", []) else "applied"
+        probe["trusted_cas"] = wanted
+        return (
+            f"OK trusted-cas-applied state={state} count={len(wanted)}\n"
+            "still_trusted=none\n"
+        )
 
     def _p_channel_csr(self, username, spec, probe, args, payload):  # type: ignore[no-untyped-def]
         key = ec.generate_private_key(ec.SECP256R1())

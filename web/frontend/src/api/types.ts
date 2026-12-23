@@ -288,6 +288,18 @@ export interface ProbeDetail {
   management_route: ManagementRoute | null
   nats_route: 'tunnel' | 'direct' | null
   return_channel?: ReturnChannel | null
+  /** Outside CAs on the probe's host, assignment against what is there. */
+  trusted_cas?: ProbeTrustedCa[]
+}
+
+export type TrustedCaState = 'installed' | 'missing' | 'expired' | 'unexpected' | 'unknown'
+
+export interface ProbeTrustedCa {
+  sha256: string
+  state: TrustedCaState
+  /** Null for a certificate only the probe still knows. */
+  subject: string | null
+  not_after: string | null
 }
 
 /** The probe's return channel; delivery fields stay null until it delivered. */
@@ -590,6 +602,20 @@ export interface Certificate {
   sha256: string | null
   subject_alt_names: string[]
   key_matches: boolean | null
+}
+
+/** A CA from outside this platform that probe hosts can be told to trust. */
+export interface TrustedCa {
+  sha256: string
+  subject: string
+  issuer: string
+  not_before: string
+  not_after: string
+  status: CertificateStatus
+  /** The NATS accounts of the probes it is assigned to. */
+  probes: string[]
+  /** Assigned to every probe enrolled from now on. */
+  for_new_probes: boolean
 }
 
 export interface Capabilities {

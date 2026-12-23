@@ -22,6 +22,7 @@ from app.domain.models import (
     DeviationValue,
     InstalledSensor,
     ObservedProbeState,
+    TrustedCaAssignment,
 )
 
 
@@ -330,6 +331,7 @@ def find_deviations(
     expected_ca_sha256: str | None = None,
     missing_variants: tuple[tuple[str, str], ...] = (),
     missing_endpoints: tuple[str, ...] = (),
+    trusted_cas: TrustedCaAssignment | None = None,
 ) -> list[Deviation]:
     """Everything that differs, ordered by how much it hurts.
 
@@ -396,6 +398,28 @@ def find_deviations(
                             "ca_sha256", expected_ca_sha256, observed.ca_sha256
                         ),
                     ),
+                )
+            )
+
+    if trusted_cas is not None:
+        values = tuple(
+            DeviationValue("trusted_ca", sha256, None)
+            for sha256 in trusted_cas.missing_on(observed)
+        ) + tuple(
+            DeviationValue("trusted_ca", None, sha256)
+            for sha256 in trusted_cas.unexpected_on(observed)
+        )
+        if values:
+            deviations.append(
+                Deviation(
+                    kind=DeviationKind.TRUSTED_CAS_DIFFER,
+                    severity=DeviationSeverity.WARNING,
+                    object_type="probe",
+                    object_ref=observed.nats_username,
+                    expected=values[0].expected,
+                    actual=values[0].actual,
+                    remediation="probe.trusted_cas",
+                    values=values,
                 )
             )
 
@@ -758,6 +782,15 @@ def build_plan(probe_username: str, deviations: list[Deviation]) -> Reconciliati
                         params={"probe": probe_username},
                     )
                 )
+            case DeviationKind.TRUSTED_CAS_DIFFER:
+                actions.append(
+                    PlannedAction(
+                        kind="trusted_cas",
+                        target=probe_username,
+                        description_key="plan.trusted_cas",
+                        params={"probe": probe_username},
+                    )
+                )
             case DeviationKind.PROBE_NAME_MISMATCH:
                 actions.append(
                     PlannedAction(
@@ -797,8 +830,9 @@ def build_plan(probe_username: str, deviations: list[Deviation]) -> Reconciliati
     priority = {
         "restart_service": 0,
         "install_ca": 1,
-        "configure": 2,
-        "deploy_sensor": 3,
+        "trusted_cas": 2,
+        "configure": 3,
+        "deploy_sensor": 4,
     }
     actions.sort(key=lambda action: priority.get(action.kind, 99))
 

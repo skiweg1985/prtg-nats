@@ -16,7 +16,7 @@ import hashlib
 import ipaddress
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -40,6 +40,9 @@ NATS_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # The only shape write_sensor_profile() in the probe helper accepts as a key.
 PROFILE_KEY_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
+# runtime/probes/USER.trusted-cas: the outside CAs assigned to one probe, one
+# SHA-256 per line. The certificates themselves are in runtime/trusted-cas/.
+TRUSTED_CA_SUFFIX = "trusted-cas"
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -952,9 +955,30 @@ class RuntimeFileStore:
         """
         return self._read_lines(self._sidecar(nats_username, "iperf"))
 
+    def assigned_trusted_cas(self, nats_username: str) -> tuple[str, ...]:
+        """The outside CAs one probe's host is meant to trust, by SHA-256."""
+        return self._read_lines(self._sidecar(nats_username, TRUSTED_CA_SUFFIX))
+
+    def change_trusted_cas(
+        self, nats_username: str, *, assign: Iterable[str], unassign: Iterable[str]
+    ) -> None:
+        path = self._sidecar(nats_username, TRUSTED_CA_SUFFIX)
+        for sha256 in unassign:
+            self._forget_line(path, sha256)
+        for sha256 in assign:
+            self._remember_line(path, sha256)
+
+    def trusted_ca_holders(self) -> dict[str, list[str]]:
+        """The probes each outside CA is assigned to."""
+        holders: dict[str, list[str]] = {}
+        for username in self.list_probe_usernames():
+            for sha256 in self.assigned_trusted_cas(username):
+                holders.setdefault(sha256, []).append(username)
+        return holders
+
     def remove_probe(self, nats_username: str) -> None:
         """Delete the inventory and its sidecars - the unenroll bookkeeping."""
-        for suffix in ("env", "sensors", "iperf", "profiles"):
+        for suffix in ("env", "sensors", "iperf", "profiles", TRUSTED_CA_SUFFIX):
             self._sidecar(nats_username, suffix).unlink(missing_ok=True)
 
     # --- Sensor variants ----------------------------------------------------

@@ -69,6 +69,7 @@ from app.infrastructure.prtg_core import PrtgCoreSettings, PrtgCoreStore
 from app.infrastructure.runtime_files import ProbeInventory, RuntimeFileStore
 from app.infrastructure.sensor_catalog import SensorCatalog, SensorDefinition
 from app.infrastructure.tool_catalog import ToolCatalog
+from app.infrastructure.trusted_cas import TrustedCaStore
 from app.persistence.models.inventory import (
     ProbeDesiredState,
     ProbeManagementRoute,
@@ -78,6 +79,11 @@ from app.persistence.models.inventory import (
 from app.persistence.models.jobs import Job, ResourceLock
 from app.services.overlay import record_overlay_state
 from app.services.return_channel import channel_states
+from app.services.trusted_cas import (
+    ProbeTrustedCa,
+    probe_trusted_cas,
+    trusted_ca_assignment,
+)
 
 logger = get_logger(__name__)
 
@@ -119,6 +125,7 @@ class ProbeDetail:
     management_route: ManagementRoute | None = None
     nats_route: NatsRoute | None = None
     return_channel: ReturnChannelState | None = None
+    trusted_cas: tuple[ProbeTrustedCa, ...] = ()
 
 
 class ProbeService:
@@ -233,6 +240,7 @@ class ProbeService:
 
         known_packages = _known_packages(observed_by_id.values())
         core = PrtgCoreStore(self._settings).read()
+        trusted_cas = TrustedCaStore(self._settings).by_fingerprint()
         summaries: list[ProbeSummary] = []
         for username, inventory in sorted(inventories.items()):
             record = records[username]
@@ -251,6 +259,9 @@ class ProbeService:
                     ),
                     catalogue_needs_interface=needs_interface,
                     expected_ca_sha256=expected_ca_sha256,
+                    trusted_cas=trusted_ca_assignment(
+                        self._runtime, trusted_cas, username
+                    ),
                 )
             summaries.append(
                 self._summarise(
@@ -302,6 +313,10 @@ class ProbeService:
 
         sensors: tuple[SensorComparison, ...] = ()
         deviations: tuple[Deviation, ...] = ()
+        trusted_cas = TrustedCaStore(self._settings).by_fingerprint()
+        assignment = trusted_ca_assignment(
+            self._runtime, trusted_cas, record.nats_username
+        )
         missing_variants, missing_endpoints = self._runtime.missing_assignments(
             record.nats_username
         )
@@ -330,6 +345,7 @@ class ProbeService:
                     expected_ca_sha256=expected_ca_sha256,
                     missing_variants=missing_variants,
                     missing_endpoints=missing_endpoints,
+                    trusted_cas=assignment,
                 )
             )
 
@@ -368,6 +384,7 @@ class ProbeService:
                 last_state=inventory.overlay_last_state,
             ),
             return_channel=channel,
+            trusted_cas=probe_trusted_cas(assignment, trusted_cas, observed),
         )
 
     async def _management_routes(

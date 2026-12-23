@@ -87,6 +87,13 @@ throwaway `.env`, so run it in a checkout without one:
 ./tests/check-compose.sh
 ```
 
+Outside CAs in the certificate store of a host, against the real helper in
+Debian and RPM containers - a few minutes, needs Docker and network access:
+
+```bash
+./tests/check-trusted-cas.sh
+```
+
 The full rollout against a real `prtgmpprobe` - minutes, needs Docker,
 privileged containers and network access:
 

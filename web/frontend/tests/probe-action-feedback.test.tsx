@@ -149,7 +149,7 @@ describe('what the probe actions report back', () => {
 
     // Rare: in the toolbar's menu.
     await user.click(await screen.findByRole('button', { name: 'More actions' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Install CA' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Install NATS CA' }))
     expect(await screen.findByText('job page')).toBeInTheDocument()
   })
 
@@ -178,7 +178,7 @@ describe('what the probe actions report back', () => {
 
     // Rare: in the toolbar's menu.
     await user.click(await screen.findByRole('button', { name: 'More actions' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Install CA' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Install NATS CA' }))
 
     // The panel, naming the probe it is about - not a button that greys out
     // for a second and comes back.

@@ -1,7 +1,7 @@
 ---
 title: Configuration reference
 role: operator
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Configuration reference
@@ -303,6 +303,17 @@ enrollment that needs it. A probe certificate is valid for 90 days and names
 the probe's NATS username, never its address. Losing the CA means every probe
 needs a new certificate, which a repair or a fresh enrollment issues over the
 management channel.
+
+### Trusted CAs
+
+| Path under `runtime/` | What it is |
+| --- | --- |
+| `trusted-cas/SHA256.pem` | an outside CA that can be assigned to probes, one certificate per file, named after its fingerprint |
+| `trusted-cas/SHA256.new-probes` | empty; marks the CA as assigned to every newly enrolled probe |
+| `probes/USER.trusted-cas` | the fingerprints assigned to that probe, one per line; missing when there are none |
+
+Both are written by the web interface, contain no secrets and are part of a
+runtime export.
 
 ## Backend settings
 

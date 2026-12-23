@@ -40,10 +40,12 @@ from app.infrastructure.probe_helper.protocol import (
     CONFIG_RECOVERY_VERSION,
     normalise_optional,
 )
+from app.infrastructure.trusted_cas import TrustedCaStore
 from app.services.provisioning import ProvisioningService
+from app.services.trusted_cas import trusted_ca_assignment
 from app.workers.context import JobContext
 from app.workers.handlers import deploy_sensor as deploy_sensor_handler
-from app.workers.handlers import sensor_actions
+from app.workers.handlers import sensor_actions, trusted_cas
 from app.workers.handlers.fanout import over_targets, targets
 from app.workers.handlers.return_channel import ChannelContext
 
@@ -475,6 +477,11 @@ async def reconcile_on(context: JobContext, username: str) -> dict[str, Any]:
             d.name: f.sha256 for d in definitions if (f := d.file_for("wrapper"))
         },
         expected_ca_sha256=ca_info.sha256,
+        trusted_cas=trusted_ca_assignment(
+            context.runtime,
+            TrustedCaStore(context.settings).by_fingerprint(),
+            username,
+        ),
     )
     plan = build_plan(username, deviations)
     await context.log(
@@ -498,6 +505,11 @@ async def reconcile_on(context: JobContext, username: str) -> dict[str, Any]:
         )
         if action.kind == "install_ca":
             await context.helper.install_ca(connection, context.runtime.ca_pem())
+        elif action.kind == "trusted_cas":
+            await deploy_sensor_handler.ensure_current_helper(
+                context, connection, username, info
+            )
+            await trusted_cas.apply_assignment(context, connection, username)
         elif action.kind in {"configure", "restart_service"}:
             # The configuration transaction activates and restarts the service,
             # which covers both kinds in one honest operation.
@@ -636,6 +648,16 @@ async def unenroll(context: JobContext) -> dict[str, Any]:
         await context.step(UNINSTALL_MPP_STEP)
         package = await _uninstall_probe_software(
             context, _connection(context, username), username
+        )
+
+    # They stay in the host's store: the services checked against them did not
+    # change because the probe left this platform. Said here because nobody
+    # can remove them from the interface afterwards.
+    if trusted := context.runtime.assigned_trusted_cas(username):
+        await context.log(
+            "jobs.probe.trusted_cas_left_behind",
+            level=LogLevel.WARNING,
+            params={"probe": username, "count": len(trusted)},
         )
 
     await context.step("revoke_access")

@@ -75,6 +75,7 @@ import {
   ProbeEndpointsCard,
   useProbeEndpoints,
 } from '@/features/probes/ProbeEndpointsCard'
+import { ProbeTrustedCasCard } from '@/features/probes/ProbeTrustedCasCard'
 import { ReturnChannelRow } from '@/features/probes/ReturnChannelRow'
 import { MiniTimeline } from '@/features/sensorLogs/SensorTimeline'
 import { DataTable, type Column } from '@/components/ui/DataTable'
@@ -760,6 +761,7 @@ function OverviewTab({ detail, dated }: { detail: ProbeDetail; dated: boolean })
             </DetailRow>
           </dl>
         </Card>
+        <ProbeTrustedCasCard detail={detail} />
       </div>
 
       {revealingPassword && (
