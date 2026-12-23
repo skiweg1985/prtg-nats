@@ -4,7 +4,7 @@ Reads the state of a Synology NAS over SNMP v2c.
 
 | `--check` | Channels |
 | --- | --- |
-| `system` | system status, temperature, free memory, load average, CPU fan status |
+| `system` | system status, temperature, free and available memory, load average, CPU fan status |
 | `disk` | status and temperature of one disk |
 | `volume` | status of one volume or storage pool |
 
@@ -30,8 +30,11 @@ exist, the message lists what the NAS reports.
 The status channels use the lookups `prtg.standardlookups.Synology.Status`,
 `.DiskStatus` and `.RaidStatus` that ship with PRTG.
 
-**Memory Free** counts buffers and cache as free, because DSM gives them back
-on demand. **Load Average** is the one-minute load, not a percentage. PRTG's
+**Memory Free** is the unused share of memory and swap together, without
+cache. PRTG's own Synology system sensor shows the same figure, so its limits
+still fit. **Memory Available** is the share of memory alone that applications
+can still get. It includes buffers and cache, because DSM gives them back on
+demand. **Load Average** is the one-minute load, not a percentage. PRTG's
 own Synology system sensor shows the same number times 100 as "CPU Load".
 
 The sensor sets no limits. Add them to the channels in PRTG.
