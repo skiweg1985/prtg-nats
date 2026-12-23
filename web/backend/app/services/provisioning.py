@@ -138,6 +138,7 @@ class ProvisioningService:
             self._settings.probe_dir,
             self._settings.iperf_dir,
             self._settings.sensor_profile_dir,
+            self._settings.trusted_ca_dir,
             self._settings.runtime_dir / "archive",
             self._settings.runtime_dir / "conf",
             self._settings.public_dir,

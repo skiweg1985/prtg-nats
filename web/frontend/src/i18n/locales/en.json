@@ -861,7 +861,7 @@
       "activate": "Install and self-test",
       "commit": "Commit",
       "verify": "Verify",
-      "install_ca": "Install CA",
+      "install_ca": "Install NATS CA",
       "install_return_channel": "Set up the return channel",
       "collect_state": "Collect state",
       "evaluate": "Evaluate",
@@ -935,8 +935,8 @@
         "reachable": "{{probe}} answered, package {{package}}",
         "unreachable": "{{probe}} did not answer",
         "prepared": "{{probe}} prepared for sensors",
-        "ca_installed": "CA installed on {{probe}}",
-        "ca_verified": "{{probe}} now reports CA {{ca_sha256}}",
+        "ca_installed": "NATS CA installed on {{probe}}",
+        "ca_verified": "{{probe}} now reports NATS CA {{ca_sha256}}",
         "state_collected": "{{probe}}: service {{service}}, {{sensors}} sensors",
         "validated": "{{probe}} passed every check",
         "finding": "{{probe}}: {{finding}}",
@@ -989,7 +989,13 @@
         "mpp_waiting_for_token": "{{probe}}: the probe service is not running yet. It connects once the access token is entered in PRTG.",
         "mpp_provision_target": "{{probe}}: probe software 4.x connects to the PRTG core {{address}}, certificate name {{server_name}}",
         "mpp_provisioned": "{{probe}}: probe software {{to}} installed, connected to the PRTG core over {{protocol}} ({{via}})",
-        "mpp_provision_current": "{{probe}}: probe software {{version}} is already set up"
+        "mpp_provision_current": "{{probe}}: probe software {{version}} is already set up",
+        "trusted_cas_applied": "Trusted CAs updated on {{probe}}, count: {{count}}",
+        "trusted_cas_unchanged": "Trusted CAs on {{probe}} were already current, count: {{count}}",
+        "trusted_cas_verified": "{{probe}} reports the assigned CAs, count: {{count}}",
+        "trusted_ca_expired": "\"{{subject}}\" has expired and was left out on {{probe}}",
+        "trusted_ca_still_trusted": "{{probe}} still trusts \"{{subject}}\" because the CA is also installed there by other means",
+        "trusted_cas_left_behind": "Trusted CAs stay on the host of {{probe}}, count: {{count}}"
       },
       "sensor": {
         "resolved_one": "{{sensor}} version {{version}} for {{probes}} probe",
@@ -1168,14 +1174,15 @@
         "configure": "Configure a probe",
         "enroll": "Enroll a probe",
         "helper_update": "Update the helper",
-        "install_ca": "Install the CA",
+        "install_ca": "Install the NATS CA",
         "reconcile": "Reconcile a probe",
         "refresh": "Check the state",
         "unenroll": "Unenroll a probe",
         "validate": "Create a check report",
         "channel_repair": "Set up the return channel again",
         "mpp_upgrade": "Upgrade the probe software",
-        "mpp_migrate": "Move to probe software 4.x"
+        "mpp_migrate": "Move to probe software 4.x",
+        "trusted_cas": "Deploy trusted CAs"
       },
       "sensor": {
         "deploy": "Deploy a sensor",
@@ -1258,7 +1265,7 @@
         "configure": "Probe configured",
         "delete": "Probe unenrolled",
         "helper_update": "Helper updated",
-        "install_ca": "CA installed",
+        "install_ca": "NATS CA installed",
         "reconcile": "Probe reconciled",
         "refresh": "State checked",
         "set_desired_state": "Desired state changed",
@@ -1267,7 +1274,8 @@
         "channel_repair": "Return channel set up again",
         "mpp_upgrade": "Probe software upgraded",
         "mpp_migrate": "Probe moved to probe software 4.x",
-        "mpp_migrate_check": "Move to probe software 4.x checked"
+        "mpp_migrate_check": "Move to probe software 4.x checked",
+        "trusted_cas": "Trusted CAs deployed"
       },
       "sensor": {
         "deploy": "Sensor deployed",
@@ -1297,6 +1305,10 @@
         "create": "User created",
         "delete": "User deleted",
         "update": "User updated"
+      },
+      "trusted_ca": {
+        "add": "Trusted CA added",
+        "remove": "Trusted CA removed"
       }
     }
   },
@@ -1684,8 +1696,8 @@
     "profile_missing": "An assigned variant or endpoint no longer exists",
     "profile_missing_variant": "Variant \"{{variant}}\" of {{sensor}} is assigned to this probe but no longer exists - rollouts skip it",
     "profile_missing_endpoint": "Endpoint \"{{endpoint}}\" is assigned to this probe but no longer exists - rollouts skip it",
-    "ca_missing": "The CA certificate is missing",
-    "ca_mismatched": "The probe carries a different CA",
+    "ca_missing": "The NATS CA is missing",
+    "ca_mismatched": "The probe carries a different NATS CA",
     "service_inactive": "The probe service is not running",
     "probe_name_mismatch": "The probe name differs from the desired one",
     "interface_missing": "Sensor \"{{sensor}}\" needs a reserved wireless interface but holds none",
@@ -1695,7 +1707,7 @@
     "atLeast": "at least {{value}}",
     "aspect": {
       "service": "Probe service",
-      "ca_sha256": "CA fingerprint",
+      "ca_sha256": "NATS CA fingerprint",
       "probe_name": "Probe name",
       "sensor_version": "Version",
       "script_sha256": "Script fingerprint",
@@ -1710,7 +1722,8 @@
       "tool_compatible": "{{tool}} on the probe",
       "tool_sha256": "{{tool}} fingerprint",
       "tool_unsupported": "There is no approved source of {{tool}} for platform {{platform}}",
-      "toolFallback": "the tool"
+      "toolFallback": "the tool",
+      "trusted_ca": "CA"
     },
     "value": {
       "service": {
@@ -1726,23 +1739,26 @@
     "remediation": {
       "probe": {
         "restart_service": "Fix: restart the probe service (fix deviations).",
-        "install_ca": "Fix: install the CA again (fix deviations).",
-        "configure": "Fix: configure the probe again (fix deviations)."
+        "install_ca": "Fix: install the NATS CA again (fix deviations).",
+        "configure": "Fix: configure the probe again (fix deviations).",
+        "trusted_cas": "Fix: deploy the CAs again (fix deviations)."
       },
       "sensor": {
         "deploy": "Fix: deploy the sensor again.",
         "reserve_interface": "Fix: reserve a wireless interface for the sensor on the Sensors tab."
       }
-    }
+    },
+    "trusted_cas_differ": "The trusted CAs differ from the assignment"
   },
   "plan": {
     "restart_service": "Restart the probe service on {{probe}}",
-    "install_ca": "Install the current CA on {{probe}}",
+    "install_ca": "Install the current NATS CA on {{probe}}",
     "configure": "Write the configuration on {{probe}}",
     "deploy_sensor": "Deploy {{sensor}} version {{version}} to {{probe}}",
     "risk": {
       "service_interruption": "The probe stops reporting for a few seconds."
-    }
+    },
+    "trusted_cas": "Deploy the assigned CAs to {{probe}}"
   },
   "errors": {
     "title": "Something went wrong",
@@ -1885,6 +1901,20 @@
       "object_not_found.action": "Open the probe in PRTG and take the number after id= from its address.",
       "object_id_taken": "The PRTG object {{object_id}} is already linked to {{probe}}.",
       "object_id_taken.action": "Remove that link first, or pick another probe."
+    },
+    "trusted_ca": {
+      "invalid_file": "The file holds no readable certificate.",
+      "invalid_file.action": "Choose a CA file in PEM or DER format, for example .crt, .cer or .pem.",
+      "private_key": "The file holds a private key and was not stored.",
+      "private_key.action": "Export the certificate alone and upload that file.",
+      "not_an_authority": "\"{{subject}}\" is not a CA certificate.",
+      "not_an_authority.action": "Upload the root or intermediate CA that issued the server certificate.",
+      "expired": "\"{{subject}}\" expired on {{not_after}}.",
+      "expired.action": "Upload the current CA.",
+      "limit_reached": "More than {{limit}} CAs are not possible.",
+      "limit_reached.action": "Remove CAs you no longer need.",
+      "in_use": "\"{{subject}}\" is still assigned to probes, count: {{count}}.",
+      "in_use.action": "Remove the CA from these probes first."
     }
   },
   "validation": {

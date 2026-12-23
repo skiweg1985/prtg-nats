@@ -1,7 +1,7 @@
 ---
 title: REST API
 role: developer
-updated: 2026-12-16
+updated: 2026-12-23
 ---
 
 # REST API
@@ -288,7 +288,7 @@ wants a look rather than a blind redeploy. Every deviation also carries
 `values` lists every aspect that differs as `{aspect, expected, actual}`, in
 the order the comparison checks them; `expected` and `actual` on the deviation
 repeat the first entry. `aspect` is a token the interface translates -
-`service`, `ca_sha256`, `probe_name`, `sensor_version`, `script_sha256`,
+`service`, `ca_sha256`, `trusted_ca`, `probe_name`, `sensor_version`, `script_sha256`,
 `helper_sha256`, `helper_state`, `tool_name`, `tool_version`,
 `tool_min_version` (a system tool, where `expected` is a minimum),
 `tool_platform`, `tool_source`, `tool_path`, `tool_compatible` (`true` or
@@ -353,6 +353,7 @@ shapes:
 | `POST /probes/actions/refresh` | ask a selection now → job |
 | `POST /probes/actions/validate` | → job |
 | `POST /probes/actions/install-ca` | → job |
+| `POST /probes/actions/trusted-cas` | change which outside CAs a selection's hosts trust → job, [see below](#trusted-cas) |
 | `POST /probes/actions/helper-update` | renew the helper on a selection → job |
 | `POST /probes/actions/mpp-upgrade` | upgrade the probe package on a selection → job |
 | `POST /probes/actions/mpp-migrate` | move a selection from prtgmpprobe 3.x to 4.x → job |
@@ -1280,6 +1281,9 @@ for synchronous requests, the job error code for rotation). See
 | --- | --- |
 | `GET /certificates` | CA and server certificate |
 | `POST /certificates/server/renew` | → job, restarts NATS |
+| `GET /trusted-cas` | outside CAs on record and the probes each is assigned to |
+| `POST /trusted-cas` | add the CAs of one file |
+| `DELETE /trusted-cas/{sha256}` | remove one that no probe is assigned |
 | `GET /iperf-endpoints` | measurement endpoints and who holds credentials |
 | `GET /iperf-endpoints/{name}` | one of them, same shape as a list entry |
 | `GET /overlay` | the hub, its peers and the path each one is on |
@@ -1334,6 +1338,51 @@ port and user out of it and `parameter_line` is empty - which is the answer,
 not a missing one. From two on the alias is gone and the line names the
 profile, `--profile berlin`. The selector comes from the sensor's own parameter
 declaration, so a sensor calling it `--variant` is quoted with `--variant`.
+
+#### Trusted CAs
+
+CAs from outside this platform that the hosts of probes trust, such as the
+root and intermediate CA of a company PKI. They have nothing to do with the
+CA in `GET /certificates` and `install-ca`, which NATS and the probes use
+between themselves.
+
+`GET /trusted-cas` needs `certificate.read`. Each entry has `sha256` (of the
+DER certificate), `subject`, `issuer`, `not_before`, `not_after`, `status`
+(`valid`, `expiring_soon` or `expired`) and `probes`, the NATS accounts of the
+probes it is assigned to.
+
+`POST /trusted-cas` and `DELETE /trusted-cas/{sha256}` need
+`certificate.trust`. The upload takes `{"content_base64": "..."}`: PEM with
+one or more certificates, or a single DER certificate. It answers `201` with
+the fingerprints as `added` and `known`. The file is accepted or refused as a
+whole, and nothing of a refused file is stored:
+
+| Code | HTTP | Reason |
+| --- | --- | --- |
+| `trusted_ca.invalid_file` | 422 | not X.509, or something else beside the certificates |
+| `trusted_ca.private_key` | 422 | the file holds a private key |
+| `trusted_ca.not_an_authority` | 422 | a certificate without `CA:TRUE` |
+| `trusted_ca.expired` | 422 | a certificate that has expired |
+| `trusted_ca.limit_reached` | 409 | more than 32 CAs on record |
+| `trusted_ca.in_use` | 409 | on removal: still assigned to probes |
+
+`POST /probes/actions/trusted-cas` needs `probe.update` and takes
+`{"probe_ids": [...], "assign": [...], "unassign": [...]}` with fingerprints.
+The assignment is stored with the request; the job then brings each host to
+its whole assigned set. A probe that did not answer keeps its assignment and
+shows the difference as a deviation once it answers again: repeat the action,
+with both lists empty if nothing else changes. A CA that expired after it was assigned is left
+out with a warning in the job log. The job renews the probe helper first where
+it is older than version 33, the first one that knows the command.
+
+`GET /probes/{id}` lists `trusted_cas` with `sha256`, `subject`, `not_after`
+and `state`: `installed`, `missing`, `expired` (assigned, but no longer
+rolled out), `unexpected` (rolled out by the platform earlier and not assigned
+now) or `unknown` while no helper of version 33 has reported. `subject` and
+`not_after` are `null` for a CA that is no longer on record. Certificates that
+somebody placed on the host by hand are not listed. `missing` and `unexpected`
+also raise the deviation `trusted_cas_differ`, which the reconciliation plan
+fixes.
 
 ### Web accounts
 

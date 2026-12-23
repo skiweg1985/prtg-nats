@@ -33,6 +33,11 @@ class Permission(StrEnum):
 
     CERTIFICATE_READ = "certificate.read"
     CERTIFICATE_RENEW = "certificate.renew"
+    # Deciding which outside CAs probe hosts may be told to trust.
+    # Administrator only, and not part of OPERATOR_PERMISSIONS: a trusted CA
+    # can vouch for any name to every program on such a host. Putting one that
+    # was admitted here onto a probe is probe.update, like the platform's own.
+    CERTIFICATE_TRUST = "certificate.trust"
 
     IPERF_READ = "iperf.read"
     IPERF_MANAGE = "iperf.manage"

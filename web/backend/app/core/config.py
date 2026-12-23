@@ -191,6 +191,11 @@ class Settings(BaseSettings):
         return self.runtime_dir / "sensor-profiles"
 
     @property
+    def trusted_ca_dir(self) -> Path:
+        """CA certificates from outside that probe hosts are to trust."""
+        return self.runtime_dir / "trusted-cas"
+
+    @property
     def sensor_log_dir(self) -> Path:
         """What probes report over the return channel, one file per day.
 

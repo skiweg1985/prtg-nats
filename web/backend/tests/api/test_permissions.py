@@ -304,6 +304,7 @@ def test_operator_cannot_touch_credentials_or_users() -> None:
     for forbidden in (
         Permission.CREDENTIAL_ROTATE,
         Permission.CERTIFICATE_RENEW,
+        Permission.CERTIFICATE_TRUST,
         Permission.USER_MANAGE,
         Permission.SYSTEM_RESTART,
         Permission.SYSTEM_RESTORE,
@@ -367,6 +368,38 @@ async def test_only_an_administrator_may_renew_a_certificate(
     await _sign_in_as(client, session_factory, role)
     response = await client.post("/api/v1/certificates/server/renew")
     assert response.status_code == expected
+
+
+@pytest.mark.parametrize(
+    ("role", "admit", "roll_out"),
+    [
+        (RoleName.VIEWER, 403, 403),
+        (RoleName.OPERATOR, 403, 404),
+        (RoleName.ADMINISTRATOR, 422, 404),
+    ],
+)
+async def test_admitting_a_trusted_ca_is_not_rolling_it_out(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    role: RoleName,
+    admit: int,
+    roll_out: int,
+) -> None:
+    """Which CAs may be trusted at all is the administrator's decision; an
+    operator puts the admitted ones onto probes. 422 and 404 are the answers
+    to a request that got past the permission."""
+    await _sign_in_as(client, session_factory, role)
+    assert (await client.get("/api/v1/trusted-cas")).status_code == 200
+    response = await client.post("/api/v1/trusted-cas", json={"content_base64": "AA=="})
+    assert response.status_code == admit
+    assert (await client.delete(f"/api/v1/trusted-cas/{'a' * 64}")).status_code in {
+        403,
+        404,
+    }
+    response = await client.post(
+        "/api/v1/probes/actions/trusted-cas", json={"probe_ids": ["unknown"]}
+    )
+    assert response.status_code == roll_out
 
 
 @pytest.mark.parametrize(

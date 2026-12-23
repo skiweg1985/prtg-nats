@@ -19,6 +19,7 @@ from app.api.v1.routes import (
     sensor_logs,
     sensors,
     system,
+    trusted_cas,
     users,
 )
 
@@ -38,5 +39,6 @@ api_router.include_router(jobs.router)
 api_router.include_router(iperf.router)
 api_router.include_router(overlay.router)
 api_router.include_router(credentials.router)
+api_router.include_router(trusted_cas.router)
 api_router.include_router(audit.router)
 api_router.include_router(users.router)

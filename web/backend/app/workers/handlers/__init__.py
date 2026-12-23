@@ -24,6 +24,7 @@ from app.workers.handlers import (
     sensor_actions,
     stack_update,
     system_actions,
+    trusted_cas,
 )
 
 Handler = Callable[[JobContext], Awaitable[dict[str, Any]]]
@@ -100,6 +101,12 @@ REGISTRY: dict[str, JobDefinition] = {
         type=probe_actions.INSTALL_CA_JOB_TYPE,
         steps=probe_actions.INSTALL_CA_STEPS,
         handler=probe_actions.install_ca,
+        permission="probe.update",
+    ),
+    trusted_cas.JOB_TYPE: JobDefinition(
+        type=trusted_cas.JOB_TYPE,
+        steps=trusted_cas.STEPS,
+        handler=trusted_cas.run,
         permission="probe.update",
     ),
     probe_actions.VALIDATE_JOB_TYPE: JobDefinition(
