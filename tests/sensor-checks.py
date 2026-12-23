@@ -4860,8 +4860,9 @@ PALO_ANSWERS = {
         <entry><ip>192.0.2.7</ip></entry></interface></result></response>""",
     "routes": """<response status="success"><result>
         <entry name="a"><All-Routes><total>100</total><active>90</active></All-Routes>
-        <ALL-IPV4><total>88</total></ALL-IPV4></entry>
-        <entry name="b"><All-Routes total="29" active="29"/><ALL-IPV4 total="29"/>
+        <All-IPv4><total>88</total></All-IPv4>
+        <All-IPv6><total>12</total></All-IPv6></entry>
+        <entry name="b"><All-Routes total="29" active="29"/><All-IPv4 total="29"/>
         <BGP-Routes><total>7</total></BGP-Routes></entry></result></response>""",
     "user-ids": """<response status="success"><result><entry><ip>192.0.2.7</ip>
         </entry><count>42</count></result></response>""",
@@ -4966,7 +4967,7 @@ def check_palo_firewall():
         check("an interface without DHCP server", code(interface="ethernet1/2.1"),
               "no-dhcp-server")
         check("routes are summed over all routers", code(check="routes"),
-              {"routers": 2, "active": 119, "total": 129, "ipv4": 117, "ipv6": 0,
+              {"routers": 2, "active": 119, "total": 129, "ipv4": 117, "ipv6": 12,
                "static": 0, "bgp": 7, "connected": 0})
         check("User-ID count", code(check="user-ids"), {"count": 42})
         check("a rejected key", code(profile="bad-key"), "auth-failed")
@@ -5017,8 +5018,9 @@ def nas_objects():
     """SNMP objects of a NAS as OID, BER tag and value."""
     synology, ucd = "1.3.6.1.4.1.6574.", "1.3.6.1.4.1.2021."
     objects = {synology + "1.1.0": 1, synology + "1.2.0": 44,
-               synology + "1.4.2.0": 1, ucd + "4.5.0": 8000000,
-               ucd + "4.6.0": 400000, ucd + "4.14.0": 100000,
+               synology + "1.4.2.0": 1, ucd + "4.3.0": 2000000,
+               ucd + "4.5.0": 8000000, ucd + "4.6.0": 400000,
+               ucd + "4.11.0": 2300000, ucd + "4.14.0": 100000,
                ucd + "4.15.0": 3000000, ucd + "10.1.5.1": 840}
     # 25 rows do not fit into one GETBULK, and row 300 needs two bytes.
     for row in list(range(24)) + [300]:
@@ -5108,8 +5110,8 @@ def check_synology_health():
             return failure.code + ": " + failure.message
 
     check("system", measure(), {
-        "System Status": 1, "Temperature": 44, "Memory Free": 43.75,
-        "Load Average": 8.4, "CPU Fan Status": 1})
+        "System Status": 1, "Temperature": 44, "Memory Free": 23.0,
+        "Load Average": 8.4, "CPU Fan Status": 1, "Memory Available": 43.75})
     check("a disk is found by name", measure(check="disk", name="disk 2"),
           {"Disk Status": 5, "Temperature": 30})
     check("also past the first table page",

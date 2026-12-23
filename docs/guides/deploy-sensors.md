@@ -304,7 +304,7 @@ gateway replies. Diagnostic text gives way first at the size limit.
 | `iperf-throughput` | `endpoint`, `protocol`, `directions` and `hold_seconds` describe the test. `fallback_age_seconds` is present when PRTG got an older value after a busy endpoint. |
 | `aruba-uplink` | `gateway`, `primary` and `backup` identify the paths. Uplink states are individual readings; path quality and LTE figures use the uplink kind. |
 | `palo-firewall` | `firewall`, `check` and `interface` name the query. All numbers of the check are readings. |
-| `synology-health` | `nas`, `check` and `name` name the component. States are the raw SNMP values; `memory_unused` leaves out cache, `memory_available` includes it. |
+| `synology-health` | `nas`, `check` and `name` name the component. States are the raw SNMP values; `memory_free` covers memory and swap without cache, `memory_unused` only memory without cache, `memory_available` memory including cache. |
 | `smtp-check` | `endpoint` and `security` describe the connection, `response_time` covers everything up to the greeting over TLS. |
 | `wlan-auth` | `ssid`, `profile`, stage timings, radio details and cleaned transcripts remain available alongside the common fields. Older records have no `schema_version`. |
 

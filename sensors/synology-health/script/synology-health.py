@@ -51,8 +51,10 @@ SYSTEM = {
     "status": "1.3.6.1.4.1.6574.1.1.0",
     "temperature": "1.3.6.1.4.1.6574.1.2.0",
     "cpu_fan": "1.3.6.1.4.1.6574.1.4.2.0",
+    "swap_total": "1.3.6.1.4.1.2021.4.3.0",
     "memory_total": "1.3.6.1.4.1.2021.4.5.0",
     "memory_unused": "1.3.6.1.4.1.2021.4.6.0",
+    "total_free": "1.3.6.1.4.1.2021.4.11.0",
     "memory_buffers": "1.3.6.1.4.1.2021.4.14.0",
     "memory_cached": "1.3.6.1.4.1.2021.4.15.0",
     "load": "1.3.6.1.4.1.2021.10.1.5.1",
@@ -343,9 +345,14 @@ def read_system(client: Client) -> dict[str, Any]:
     total, unused = values.pop("memory_total"), values.pop("memory_unused")
     buffers = values.pop("memory_buffers") or 0
     cached = values.pop("memory_cached") or 0
+    swap, free = values.pop("swap_total"), values.pop("total_free")
+    if total and free is not None:
+        # The same figure as PRTG's own Synology system sensor: memory and
+        # swap together, without cache.
+        values["memory_free"] = min(100.0, 100.0 * free / (total + (swap or 0)))
     if total and unused is not None:
         # Linux fills free memory with cache and gives it back on demand.
-        # Counting only the unused part would alarm on a healthy NAS.
+        # This is what applications can still get.
         values["memory_available"] = min(
             100.0, 100.0 * (unused + buffers + cached) / total)
         values["memory_unused"] = 100.0 * unused / total
@@ -402,8 +409,11 @@ def present(args: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
         channels = [lookup(10, "System Status", status, STATUS_LOOKUP)]
         if temperature is not None:
             channels.append(reading(11, "Temperature", temperature, **celsius))
+        if values.get("memory_free") is not None:
+            channels.append(reading(12, "Memory Free", values["memory_free"],
+                                    kind="percent"))
         if values.get("memory_available") is not None:
-            channels.append(reading(12, "Memory Free",
+            channels.append(reading(15, "Memory Available",
                                     values["memory_available"], kind="percent"))
         if values["load"] is not None:
             channels.append(reading(13, "Load Average", values["load"]))
@@ -448,8 +458,8 @@ def measure(args: dict[str, Any], community: str) -> dict[str, Any]:
         client.close()
 
 
-UNITS = {"temperature": "°C", "memory_available": "%", "memory_unused": "%",
-         "load": "load"}
+UNITS = {"temperature": "°C", "memory_free": "%", "memory_available": "%",
+         "memory_unused": "%", "load": "load"}
 
 
 def work(args: dict[str, Any]):

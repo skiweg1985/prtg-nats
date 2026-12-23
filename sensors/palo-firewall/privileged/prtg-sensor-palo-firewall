@@ -51,8 +51,8 @@ COMMANDS = {
 ROUTES = (
     ("active", "All-Routes", "active"),
     ("total", "All-Routes", "total"),
-    ("ipv4", "ALL-IPV4", "total"),
-    ("ipv6", "ALL-IPV6", "total"),
+    ("ipv4", "All-IPv4", "total"),
+    ("ipv6", "All-IPv6", "total"),
     ("static", "Static-Routes", "total"),
     ("bgp", "BGP-Routes", "total"),
     ("connected", "Connect-Routes", "total"),
