@@ -38,8 +38,9 @@ checks:
 # from its own checkout while it updates.
 build: null
 
-# Roles, not machines. "hosts" is left out on purpose, which means unknown, not
-# "none": ask the maintainer before a rollout.
+# The one installation in use counts as the test system. There is no production
+# system yet. "hosts" is left out on purpose, which means unknown, not "none":
+# ask the maintainer before a rollout.
 systems:
   tst:
     kind: TST
@@ -65,24 +66,6 @@ systems:
       manual: docs/releases.md#rolling-back
       restores_data: true # From the runtime export. Later changes are lost.
 
-  prod:
-    kind: PROD
-    docs: docs/releases.md#rolling-out
-    requires: null
-    status:
-      manual: "Updates page: Running, Code on the host and Latest version in the channel"
-    rollout:
-      manual: docs/releases.md#rolling-out
-      auto: false
-    direct: null
-    backup: automatic
-    smoke:
-      manual: docs/releases.md#rolling-out
-    rollback:
-      on_failure: until-app-start
-      manual: docs/releases.md#rolling-back
-      restores_data: true
-
 # The maintainer has given no standing approval: ask before every step.
 approvals:
   merge_release: { mode: ask }
@@ -90,4 +73,3 @@ approvals:
   rollout_tst: { mode: ask }
   merge_stable: { mode: ask }
   release: { mode: ask }
-  rollout_prod: { mode: ask }

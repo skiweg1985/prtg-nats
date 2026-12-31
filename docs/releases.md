@@ -25,9 +25,10 @@ process and its special cases.
   from `origin/dev`, not from a checkout. A change to it counts once it is
   merged there, and the repository owner decides individually on every merge
   that changes approvals or systems.
-- `tst` and `prod` are roles, not machines. This repository is public, so host
-  names stay out of it. Whoever prepares a rollout asks the repository owner
-  which installation is meant.
+- The one installation in use counts as the test system, `tst`. A production
+  system is added to the file once there is one. This repository is public, so
+  host names stay out of it: whoever prepares a rollout asks the repository
+  owner for the host.
 - `ask` means asking before that step, every time. A merge into `main`, a
   release and a rollout to production are asked individually in any case.
 
