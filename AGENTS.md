@@ -25,6 +25,7 @@ NATS server and the tooling around it.
 | `web/frontend/` | the interface - React 19, Vite, Tailwind, i18next |
 | `tests/` | static checks, the end-to-end rollout, sensor checks |
 | `docs/` | the documentation tree, organised by task |
+| `release.yml` | branches, version files, checks, systems and approvals for releases |
 
 ## Ground rules
 
@@ -171,9 +172,11 @@ The existing comments in `ci.yaml` and `prtg-nats` set the tone.
 ## Releases
 
 Before choosing a branch for a release, opening a release pull request,
-setting a version, tagging or rolling out, read
-[docs/releases.md](docs/releases.md) - it decides over any general release
-habit. Feature and fix pull requests keep targeting `dev` and leave the
+setting a version, tagging or rolling out, read [release.yml](release.yml)
+and [docs/releases.md](docs/releases.md) - they decide over any general
+release habit. The first holds branches, version files, checks, systems and
+approvals, the second the process and its special cases. Read both from
+`origin/dev`. Feature and fix pull requests keep targeting `dev` and leave the
 version files and `CHANGELOG.md` alone.
 
 ## Agent skills

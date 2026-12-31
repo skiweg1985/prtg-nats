@@ -1,0 +1,75 @@
+# Release data of this repository, for people and for the agent skill
+# sudo-release. Process, reasons and special cases: docs/releases.md.
+# null means "does not exist". Placeholders: {commit} = full SHA.
+# This repository is public: no host names, addresses or credentials here.
+schema: 1
+app: prtg-nats
+
+branches:
+  stable: main
+  # A fixed branch, not a pattern: dev is always open and takes the daily work
+  # and the test versions. The version of this file on dev is the valid one.
+  release: dev
+  merge: pr # Release and version pull requests with a merge commit.
+  docs: docs/releases.md#systems-and-approvals
+
+version:
+  files: # The first file provides the number.
+    - web/backend/pyproject.toml
+    - web/frontend/package.json
+    - web/frontend/package-lock.json # In two places, see docs/releases.md.
+    - CHANGELOG.md
+  update: []
+
+checks:
+  # security.yaml runs on the same pull requests.
+  ci: .github/workflows/ci.yaml
+  # Run what the change touched. "docs" adds the checks that need Docker.
+  docs: AGENTS.md#checks
+  local:
+    - ./tests/check-version.py
+    - ./tests/check-static.sh
+    - ./tests/check-job-messages.py
+    - npx --yes markdownlint-cli2 "**/*.md"
+    - (cd web/backend && ruff check . && ruff format --check . && mypy app && pytest -q -n auto)
+    - (cd web/frontend && npm run lint && npm run typecheck && npm run test && npm run i18n:check)
+
+# Nothing is built ahead of a rollout. Each installation builds its images
+# from its own checkout while it updates.
+build: null
+
+# The one installation in use counts as the test system. There is no production
+# system yet. "hosts" is left out on purpose, which means unknown, not "none":
+# ask the maintainer before a rollout.
+systems:
+  tst:
+    kind: TST
+    docs: docs/releases.md#rolling-out # Which update channel brings what.
+    status:
+      manual: "Updates page: Running, Code on the host and Latest version in the channel"
+    rollout:
+      manual: docs/releases.md#rolling-out
+      # The hourly check only reports a new version. An administrator starts
+      # every update, on the Development channel too.
+      auto: false
+    # There is no documented way to test a commit before its merge.
+    direct: null
+    # The update from the interface exports the runtime first. The command
+    # line does not, and JetStream is never part of it.
+    backup: automatic
+    smoke:
+      manual: docs/releases.md#rolling-out
+    rollback:
+      # A failed build puts the checkout back. Once the containers are being
+      # replaced, nothing is undone automatically.
+      on_failure: until-app-start
+      manual: docs/releases.md#rolling-back
+      restores_data: true # From the runtime export. Later changes are lost.
+
+# The maintainer has given no standing approval: ask before every step.
+approvals:
+  merge_release: { mode: ask }
+  test_version: { mode: ask }
+  rollout_tst: { mode: ask }
+  merge_stable: { mode: ask }
+  release: { mode: ask }

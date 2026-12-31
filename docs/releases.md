@@ -1,7 +1,7 @@
 ---
 title: Releases
 role: maintainer
-updated: 2026-12-15
+updated: 2026-12-31
 ---
 
 # Releases
@@ -14,17 +14,29 @@ decided by the branch it follows, see [Rolling out](#rolling-out).
 While the project is a pilot, versions stay at `0.x`. The repository owner
 decides on `1.0.0` when the platform is accepted for regular operation.
 
+## Systems and approvals
+
+[release.yml](../release.yml) holds the branches, version files, checks,
+systems and approvals, and is authoritative for them. This page explains the
+process and its special cases.
+
+- `dev` stays open all the time; there are no `release/X.Y.Z` branches, and
+  `release/test-*` are work branches of past test versions. Read the file
+  from `origin/dev`, not from a checkout. A change to it counts once it is
+  merged there, and the repository owner decides individually on every merge
+  that changes approvals or systems.
+- The one installation in use counts as the test system, `tst`. A production
+  system is added to the file once there is one. This repository is public, so
+  host names stay out of it: whoever prepares a rollout asks the repository
+  owner for the host.
+- `ask` means asking before that step, every time. A merge into `main`, a
+  release and a rollout to production are asked individually in any case.
+
 ## Version numbers
 
-The version is written in these places, and all of them carry the same
-number:
-
-- `web/backend/pyproject.toml` - `version`
-- `web/frontend/package.json` - `version`
-- `web/frontend/package-lock.json` - `version` at the top and under
-  `packages[""]`
-- `CHANGELOG.md` - the first `##` heading
-
+All files under `version.files` in [release.yml](../release.yml) carry the same
+number. `package-lock.json` has it twice, at the top and under
+`packages[""]`; in `CHANGELOG.md` it is the first `##` heading.
 `./tests/check-version.py` compares them and runs in CI with the static
 checks. `grep -rn '<old version>'` finds a place the list forgot.
 
@@ -152,6 +164,8 @@ Before and after, compare what the page reports: the version shown must be
 the tag, and the running image, the checkout and the offered version must
 name the same commit. Then check the API log for errors and a probe for a
 current reading.
+
+### Rolling back
 
 A rollback is the rollout of the previous tag from the command line, after
 restoring the runtime archive the update took if the newer version migrated
