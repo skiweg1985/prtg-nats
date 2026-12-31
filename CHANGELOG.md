@@ -3,6 +3,47 @@
 How versions are numbered and released is described in
 [docs/releases.md](docs/releases.md).
 
+## 0.2.0-dev.14 - test version (2026-12-31)
+
+This test version on `dev` installs your own CAs on the hosts of the probes
+and adds three sensors. After updating the platform, renew the helper on the
+probes to version 33. Trusted CAs and the logs of the new sensors need it.
+
+**Probes can trust your internal CA.** Until now, a sensor that checks TLS
+reported certificates of an internal PKI as untrusted until somebody
+installed the CA by hand on every probe. Under **Infrastructure** →
+**Certificates**, the new section **Trusted CAs** stores root and
+intermediate CAs and deploys them to the probes you select. With **Assign to
+new probes automatically**, every probe you enroll later gets the CA as well.
+The probe page shows whether a CA is present, missing or expired. Only
+administrators can add or remove a CA. Debian, Ubuntu, RHEL and relatives are
+supported. Unenrolling a probe leaves the CAs on its host.
+
+**Three new Script v2 sensors are available.** They replace sensors that need
+PowerShell or a Windows probe:
+
+- `palo-firewall` reads the DHCP pool of an interface, the routing table size
+  and the User-ID mappings of a Palo Alto firewall. It needs an API key,
+  which only root on the probe can read.
+- `synology-health` reads the state of the system, disks and volumes of a
+  Synology NAS over SNMP v2c.
+- `smtp-check` measures the response time of an SMTP server with STARTTLS or
+  TLS and checks its certificate. It sends no mail.
+
+If you already deployed `palo-firewall` or `synology-health` version 1 from
+`dev`, deploy version 2. The route totals for IPv4 and IPv6 were always 0
+before. **Memory Free** of the NAS now covers memory and swap without cache,
+like PRTG's own Synology sensor. The previous value moves to the new channel
+**Memory Available**.
+
+The interface now says **NATS CA** where it means the CA of this platform, so
+it cannot be confused with a trusted CA. Updates of `jsdom`, `js-yaml` and
+`ws` clear four advisories. They are only used in development.
+
+No database migration is required. To roll back, take the trusted CAs off the
+probes and remove the three new sensors first. Then restore the platform at
+`v0.2.0-dev.13`.
+
 ## 0.2.0-dev.13 - test version (2026-12-18)
 
 This test version on `dev` lets one site check profile fit sites whose
